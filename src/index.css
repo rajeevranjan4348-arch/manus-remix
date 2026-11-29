@@ -1018,7 +1018,7 @@
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  transition: all 0.25s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
 }
 
 .container-chat-options:focus-within {
@@ -1076,7 +1076,7 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.7);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .btns-add button:hover {
@@ -1098,7 +1098,7 @@
   color: #ffffff;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-  transition: all 0.2s ease;
+  transition: transform 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
 .btn-submit:hover:not(:disabled) {
@@ -1146,7 +1146,7 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .tags span:hover {
@@ -1423,6 +1423,8 @@ input,
 textarea,
 select,
 [role="tab"],
+[role="menuitem"],
+[role="option"],
 [data-state] {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -1433,6 +1435,19 @@ select,
     box-shadow var(--manus-motion-normal) var(--manus-motion-ease),
     opacity var(--manus-motion-normal) var(--manus-motion-ease),
     transform var(--manus-motion-fast) var(--manus-motion-ease);
+}
+
+/* Prevent accidental OS text selection or callout menus on interactive controls */
+button,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+[role="option"],
+nav a,
+header button {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 [role="dialog"],
@@ -1687,6 +1702,91 @@ html {
   }
 }
 
+/* Specific pulse animation on .manus-input-container when voice-activated video search trigger is active */
+.manus-input-container[data-listening="true"][data-video-search-trigger="true"] {
+  border-color: #000000;
+  animation: manus-video-search-listening-pulse 1.25s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.dark .manus-input-container[data-listening="true"][data-video-search-trigger="true"] {
+  border-color: #FFFFFF;
+  animation-name: manus-video-search-listening-pulse-dark;
+}
+
+.manus-input-container[data-listening="true"][data-video-search-trigger="true"] .manus-mic-button,
+.manus-input-container[data-listening="true"][data-video-search-trigger="true"] [data-testid="voice-input-button"] {
+  animation: manus-video-search-mic-pulse 1.05s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.dark .manus-input-container[data-listening="true"][data-video-search-trigger="true"] .manus-mic-button,
+.dark .manus-input-container[data-listening="true"][data-video-search-trigger="true"] [data-testid="voice-input-button"] {
+  animation-name: manus-video-search-mic-pulse-dark;
+}
+
+@keyframes manus-video-search-listening-pulse {
+  0% {
+    box-shadow:
+      0 10px 26px -6px rgba(0, 0, 0, 0.18),
+      0 0 0 2px rgba(0, 0, 0, 0.72),
+      0 0 0 0 rgba(0, 0, 0, 0.34);
+  }
+  55% {
+    box-shadow:
+      0 16px 36px -6px rgba(0, 0, 0, 0.28),
+      0 0 0 3px rgba(0, 0, 0, 0.88),
+      0 0 0 11px rgba(0, 0, 0, 0);
+  }
+  100% {
+    box-shadow:
+      0 10px 26px -6px rgba(0, 0, 0, 0.18),
+      0 0 0 2px rgba(0, 0, 0, 0.72),
+      0 0 0 0 rgba(0, 0, 0, 0);
+  }
+}
+
+@keyframes manus-video-search-listening-pulse-dark {
+  0% {
+    box-shadow:
+      0 12px 30px -6px rgba(0, 0, 0, 0.78),
+      0 0 0 2px rgba(255, 255, 255, 0.78),
+      0 0 0 0 rgba(255, 255, 255, 0.36);
+  }
+  55% {
+    box-shadow:
+      0 18px 40px -6px rgba(0, 0, 0, 0.9),
+      0 0 0 3px rgba(255, 255, 255, 0.94),
+      0 0 0 11px rgba(255, 255, 255, 0);
+  }
+  100% {
+    box-shadow:
+      0 12px 30px -6px rgba(0, 0, 0, 0.78),
+      0 0 0 2px rgba(255, 255, 255, 0.78),
+      0 0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+@keyframes manus-video-search-mic-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0.58);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 10px rgba(0, 0, 0, 0);
+  }
+}
+
+@keyframes manus-video-search-mic-pulse-dark {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.62);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 10px rgba(255, 255, 255, 0);
+  }
+}
+
 .manus-voice-banner-enter {
   animation: manus-voice-banner-spring 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   transform-origin: top center;
@@ -1744,6 +1844,54 @@ html {
   50% {
     transform: scaleY(1.08);
     opacity: 1;
+  }
+}
+
+/* Dynamic Web Audio API waveform visualizer inside .manus-input-container */
+.manus-input-waveform {
+  transition: border-color 180ms ease-out, box-shadow 180ms ease-out, background-color 180ms ease-out;
+}
+
+.manus-input-waveform[data-video-search-trigger="true"] {
+  border-color: #000000;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+.dark .manus-input-waveform[data-video-search-trigger="true"] {
+  border-color: #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.manus-input-waveform__bar {
+  display: inline-block;
+  width: 3px;
+  height: 100%;
+  border-radius: 9999px;
+  background: currentColor;
+  transform-origin: center center;
+  transform: scaleY(0.22);
+  opacity: 0.45;
+  will-change: transform, opacity;
+  animation: manus-waveform-idle 1.25s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.manus-input-waveform[data-live-signal="true"] .manus-input-waveform__bar {
+  animation: none;
+  transition: transform 65ms cubic-bezier(0.22, 1, 0.36, 1), opacity 80ms ease-out;
+}
+
+.manus-input-waveform[data-speaking="true"] .manus-input-waveform__bar {
+  transition-duration: 50ms;
+}
+
+@keyframes manus-waveform-idle {
+  0%, 100% {
+    transform: scaleY(0.2);
+    opacity: 0.36;
+  }
+  50% {
+    transform: scaleY(0.46);
+    opacity: 0.68;
   }
 }
 
@@ -2012,17 +2160,13 @@ html {
   }
 }
 
-/* Interactive card 3D hover lift */
+/* Interactive card 3D hover lift (hover gated to fine pointers to prevent sticky touch states) */
 .manus-hover-lift {
   transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease,
-    background-color 180ms ease;
-}
-
-.manus-hover-lift:hover {
-  transform: translate3d(0, -2px, 0) scale(1.01);
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    background-color 160ms ease;
 }
 
 .manus-hover-lift:active {
@@ -2031,38 +2175,44 @@ html {
 
 /* Icon spring micro-interaction on parent group hover */
 .manus-icon-spring {
-  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.group:hover .manus-icon-spring {
-  transform: scale(1.12) rotate(-4deg);
+  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 /* Plus attachment button 90-degree spring rotation */
 .manus-plus-rotate {
-  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.group:hover .manus-plus-rotate,
-button:hover > .manus-plus-rotate {
-  transform: rotate(90deg) scale(1.08);
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 /* Sidebar item smooth slide micro-interaction */
 .manus-sidebar-item-slide {
   transition:
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms ease,
-    color 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.manus-sidebar-item-slide:hover {
-  transform: translate3d(2px, 0, 0);
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .manus-sidebar-item-slide:active {
   transform: translate3d(0, 0, 0) scale(0.985);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .manus-hover-lift:hover {
+    transform: translate3d(0, -2px, 0) scale(1.01);
+  }
+
+  .group:hover .manus-icon-spring {
+    transform: scale(1.12) rotate(-4deg);
+  }
+
+  .group:hover .manus-plus-rotate,
+  button:hover > .manus-plus-rotate {
+    transform: rotate(90deg) scale(1.08);
+  }
+
+  .manus-sidebar-item-slide:hover {
+    transform: translate3d(2px, 0, 0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2082,8 +2232,12 @@ button:hover > .manus-plus-rotate {
   .manus-thought-step-enter,
   .manus-voice-banner-enter,
   .manus-input-container[data-listening="true"],
+  .manus-input-container[data-listening="true"][data-video-search-trigger="true"],
   .manus-input-container[data-listening="true"] .manus-mic-button,
-  .manus-input-container[data-listening="true"] [data-testid="voice-input-button"] { animation: none; }
+  .manus-input-container[data-listening="true"] [data-testid="voice-input-button"],
+  .manus-input-container[data-listening="true"][data-video-search-trigger="true"] .manus-mic-button,
+  .manus-input-container[data-listening="true"][data-video-search-trigger="true"] [data-testid="voice-input-button"],
+  .manus-input-waveform__bar { animation: none; }
   .ultra-smooth-composer:focus-within,
   .manus-hover-lift:hover,
   .manus-sidebar-item-slide:hover,
@@ -2234,32 +2388,48 @@ button[aria-label]:has(> svg:only-child),
   justify-content: center;
 }
 
-/* Mobile 44x44px (2.75rem) minimum accessibility touch hit-area standard for sidebar & chat composer controls */
+/* Mobile 44x44px (2.75rem) minimum accessibility touch hit-area standard across navigation, menus, dialogs & chat composer */
 @media (max-width: 767px), (pointer: coarse) {
   :root {
     --mobile-touch-target: 2.75rem;
   }
 
+  header button,
+  header [role="button"],
   aside button,
   aside [role="button"],
   .manus-input-container button,
   .manus-input-container [role="button"],
+  [role="menuitem"],
+  [role="option"],
+  [role="tab"],
   .manus-touch-target {
     min-width: var(--mobile-touch-target);
     min-height: var(--mobile-touch-target);
   }
 
+  header button:has(> svg:only-child),
+  header button[aria-label]:has(> svg:only-child),
   aside button:has(> svg:only-child),
   aside button[aria-label]:has(> svg:only-child),
   aside [role="button"]:has(> svg:only-child),
   .manus-input-container button:has(> svg:only-child),
   .manus-input-container button[aria-label]:has(> svg:only-child),
   .manus-input-container [role="button"]:has(> svg:only-child),
+  [role="dialog"] button[aria-label*="Close" i]:has(> svg:only-child),
   button.manus-touch-target:has(> svg:only-child) {
     width: var(--mobile-touch-target);
     min-width: var(--mobile-touch-target);
     height: var(--mobile-touch-target);
     min-height: var(--mobile-touch-target);
+  }
+
+  /* Instant tactile press response on coarse touch pointers */
+  button:active:not(:disabled),
+  [role="button"]:active:not(:disabled),
+  [role="menuitem"]:active:not(:disabled) {
+    transform: scale(0.965) translate3d(0, 0.5px, 0);
+    transition-duration: 45ms;
   }
 }
 
@@ -2367,7 +2537,9 @@ select,
   transform: none !important;
 }
 
-[data-perf-mode="ultra-lite"] .manus-message-block {
+/* Layout & paint containment for chat message blocks across all Android devices */
+.manus-message-block,
+[data-message-group] {
   contain: layout style;
 }
 
@@ -2391,19 +2563,25 @@ select,
   min-height: 0;
 }
 
-/* High-refresh-rate touch & momentum scrolling optimizations */
+/* High-refresh-rate touch & momentum scrolling optimizations.
+   Keep scroller scroll-behavior: auto so rapid streaming updates never queue conflicting smooth-scroll animations. */
 .custom-scrollbar,
 [data-virtuoso-scroller="true"] {
   -webkit-overflow-scrolling: touch;
   overflow-anchor: auto;
-  scroll-behavior: smooth;
+  overscroll-behavior-y: contain;
+  scroll-behavior: auto;
 }
 
-[data-perf-mode="ultra-lite"] .custom-scrollbar,
-[data-perf-mode="ultra-lite"] [data-virtuoso-scroller="true"],
-[data-perf-mode="saver"] .custom-scrollbar,
-[data-perf-mode="saver"] [data-virtuoso-scroller="true"] {
-  scroll-behavior: auto;
+/* Prevent scroll bleed when mobile overlays/context menus are active */
+.manus-context-menu-backdrop {
+  touch-action: none;
+}
+
+/* Safe-area aware mobile viewport container */
+:root {
+  --app-viewport-height: 100dvh;
+  --keyboard-inset-height: 0px;
 }
 
 /* Real-Time Agent Activity Feed: Subtle Text Shimmer & Expressive Eye Animation */

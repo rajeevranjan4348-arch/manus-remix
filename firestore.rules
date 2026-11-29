@@ -515,6 +515,17 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
+    function isValidTaskNote(data, ownerId, noteId) {
+      return data.keys().hasAll(['noteId', 'taskId', 'userId', 'content', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['noteId', 'taskId', 'userId', 'content', 'createdAt', 'updatedAt']) &&
+        data.noteId is string && isValidId(data.noteId) && data.noteId == noteId &&
+        data.taskId is string && isValidId(data.taskId) &&
+        data.userId is string && data.userId == ownerId &&
+        data.content is string && data.content.size() <= 50000 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     match /test/connection {
       allow get: if isSignedIn() || request.time != null;
     }
@@ -793,6 +804,19 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(eventId) && isValidSyncEvent(incoming(), userId, eventId);
         allow update, delete: if false;
+      }
+
+      match /task_notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(noteId) && isValidTaskNote(incoming(), userId, noteId);
+        allow update: if isOwner(userId) && isValidId(noteId) &&
+          isValidTaskNote(incoming(), userId, noteId) &&
+          incoming().noteId == existing().noteId &&
+          incoming().taskId == existing().taskId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(noteId);
       }
     }
 

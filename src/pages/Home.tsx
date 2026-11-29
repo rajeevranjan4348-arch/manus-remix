@@ -38,6 +38,8 @@ import {
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
 import { VoiceInputButton, formatSpeechAutoFill } from '@/components/voice/VoiceInputButton';
 import { VoiceTranscriptionIndicator } from '@/components/voice/VoiceTranscriptionIndicator';
+import { DynamicVoiceWaveform } from '@/components/voice/DynamicVoiceWaveform';
+import { normalizeVideoSearchSilenceTimeout } from '@/lib/voiceVideoSearch';
 import { saveSharedFileToLibrary } from '@/lib/libraryStore';
 import { validateFile, formatFileSize, compressImageForAI } from '@/lib/fileValidation';
 import { ConnectorsPopupMenu } from '@/components/chat/ConnectorsPopupMenu';
@@ -59,6 +61,11 @@ import {
   loadGoogleDrivePickerModal,
   preloadChatView,
 } from '@/lib/instantPreload';
+import {
+  createActionTapGuard,
+  getScreenScrollPosition,
+  saveScreenScrollPosition,
+} from '@/lib/touchOptimization';
 
 const ConnectorsStorePanel = React.lazy(loadConnectorsStorePanel);
 const ConnectorConfigModal = React.lazy(loadConnectorConfigModal);
@@ -298,8 +305,11 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
   const [mentionQuery, setMentionQuery] = useState<string>('');
   const [mentionIndex, setMentionIndex] = useState<number>(0);
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [isVideoSearchTriggerActive, setIsVideoSearchTriggerActive] = useState<boolean>(false);
   const [interimSpeech, setInterimSpeech] = useState<string>('');
   const [voiceAudioLevel, setVoiceAudioLevel] = useState<number>(0);
+  const [voiceFrequencyBands, setVoiceFrequencyBands] = useState<number[]>([0, 0, 0, 0, 0]);
+  const [voiceWaveformBars, setVoiceWaveformBars] = useState<number[]>([]);
 
   const [chatWorkMode, setChatWorkMode] = useState<PersonalityMode>(() => {
     try {
@@ -630,7 +640,27 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
     onPersonalityChange?.(mode);
   };
 
+  const startTapGuardRef = useRef(createActionTapGuard(450));
+
+  React.useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const saved = getScreenScrollPosition('screen:home');
+    if (typeof saved === 'number' && saved > 0) {
+      el.scrollTop = saved;
+    }
+    const onScroll = () => {
+      saveScreenScrollPosition('screen:home', el.scrollTop);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      saveScreenScrollPosition('screen:home', el.scrollTop);
+      el.removeEventListener('scroll', onScroll);
+    };
+  }, []);
+
   const handleStart = (overridePrompt?: string | React.MouseEvent) => {
+    if (!startTapGuardRef.current.canFire()) return;
     if (isListening) {
       window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
     }
@@ -698,7 +728,11 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
   });
 
   return (
-    <div ref={containerRef} className="w-full h-full overflow-y-auto overscroll-y-contain flex flex-col items-center px-4 py-6 sm:px-6 md:py-10 bg-manus-cream dark:bg-background">
+    <div
+      ref={containerRef}
+      style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
+      className="w-full h-full overflow-y-auto overscroll-y-contain touch-pan-y flex flex-col items-center px-4 py-6 sm:px-6 md:py-10 bg-manus-cream dark:bg-background"
+    >
       <div className="w-full max-w-4xl space-y-5 sm:space-y-7 my-auto">
         <div className="flex flex-col items-center animate-on-load" aria-label="Deku AI robot assistant">
           <div
@@ -773,6 +807,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
           <div 
             data-testid="manus-input-container"
             data-listening={isListening ? "true" : "false"}
+            data-video-search-trigger={isListening && isVideoSearchTriggerActive ? "true" : "false"}
             onDragEnter={handleDragEnter}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -817,6 +852,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
               interimSpeech={interimSpeech}
               currentText={prompt}
               audioLevel={voiceAudioLevel}
+              frequencyBands={voiceFrequencyBands}
               canSendNow={Boolean(prompt.trim())}
               onClear={() => {
                 setPrompt('');
@@ -828,6 +864,14 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                 window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
                 handleStart(prompt);
               }}
+              className="mb-1"
+            />
+            <DynamicVoiceWaveform
+              isListening={isListening}
+              waveformBars={voiceWaveformBars}
+              audioLevel={voiceAudioLevel}
+              isVideoSearchTriggerActive={isVideoSearchTriggerActive}
+              silenceTimeoutSeconds={normalizeVideoSearchSilenceTimeout(getSettings().videoSearchSilenceTimeout)}
               className="mb-1"
             />
 
@@ -1015,14 +1059,20 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                     if (listening) {
                       speechBasePromptRef.current = prompt.trim();
                     } else {
+                      setIsVideoSearchTriggerActive(false);
                       setInterimSpeech('');
                       setVoiceAudioLevel(0);
+                      setVoiceFrequencyBands([0, 0, 0, 0, 0]);
+                      setVoiceWaveformBars([]);
                     }
                   }}
+                  onVideoSearchTriggerActiveChange={setIsVideoSearchTriggerActive}
                   onInterimChange={(interim) => {
                     setInterimSpeech(interim);
                   }}
                   onAudioLevelChange={setVoiceAudioLevel}
+                  onFrequencyDataChange={setVoiceFrequencyBands}
+                  onWaveformBarsChange={setVoiceWaveformBars}
                   onTranscript={(dictatedText) => {
                     const base = speechBasePromptRef.current;
                     setPrompt(formatSpeechAutoFill(base, dictatedText));

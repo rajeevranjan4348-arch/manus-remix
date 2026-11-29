@@ -43,6 +43,7 @@ import {
   refreshUserConnectorToken,
 } from './server/connectorsService';
 import { handleCloudSqlApiRequest } from './server/cloudSqlRoutes';
+import { sanitizeVideoSearchQueryContext } from './src/lib/voiceVideoSearch';
 import { searchVerifiedEntityImages } from './server/visualSearchService';
 import { resolveBackendGoogleIntegrations } from './server/workspaceIntegrationsHandler';
 import { checkSharedRateLimit } from './server/distributedRateLimiter';
@@ -1318,6 +1319,7 @@ function geminiApiPlugin(): Plugin {
                     systemInstruction: body.systemInstruction,
                     model: body.model || 'gemini-3-flash-preview',
                     thinkHarder: Boolean(body.thinkHarder),
+                    videoSearchContext: sanitizeVideoSearchQueryContext(body.videoSearchContext),
                     onExecutionMetadata: (meta) => {
                       capturedMeta = meta;
                     },
@@ -1553,6 +1555,7 @@ function geminiApiPlugin(): Plugin {
                   systemInstruction: body.systemInstruction,
                   model: body.model || 'gemini-3-flash-preview',
                   thinkHarder: Boolean(body.thinkHarder),
+                  videoSearchContext: sanitizeVideoSearchQueryContext(body.videoSearchContext),
                   signal: abortController.signal,
                   taskId,
                   onResearchProgress: (stageEvent) => {

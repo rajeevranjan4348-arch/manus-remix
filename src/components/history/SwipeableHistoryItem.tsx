@@ -34,30 +34,49 @@ export function SwipeableHistoryItem({
   const containerRef = useRef<HTMLDivElement>(null);
   const startPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const startOffsetRef = useRef(0);
+  const offsetXRef = useRef(0);
   const directionRef = useRef<'horizontal' | 'vertical' | null>(null);
   const hasMovedRef = useRef(false);
+  const cleanupMouseListenersRef = useRef<(() => void) | null>(null);
+  const deleteTimerRef = useRef<number | null>(null);
 
-  // Measure initial height for smooth exit animation collapse
+  const updateOffsetX = useCallback((value: number) => {
+    offsetXRef.current = value;
+    setOffsetX(value);
+  }, []);
+
+  // Clean up any active global drag listeners or pending delete timer on unmount
   useEffect(() => {
-    if (containerRef.current) {
-      setItemHeight(containerRef.current.offsetHeight);
-    }
-  }, [children]);
+    return () => {
+      if (cleanupMouseListenersRef.current) {
+        cleanupMouseListenersRef.current();
+        cleanupMouseListenersRef.current = null;
+      }
+      if (deleteTimerRef.current !== null) {
+        window.clearTimeout(deleteTimerRef.current);
+        deleteTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const triggerDelete = useCallback(() => {
     if (isDeleting) return;
+    if (containerRef.current) {
+      setItemHeight(containerRef.current.offsetHeight);
+    }
     setIsDeleting(true);
-    setOffsetX(-400);
+    updateOffsetX(-400);
     // Haptic feedback if supported on mobile
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
         navigator.vibrate?.(35);
       } catch {}
     }
-    setTimeout(() => {
+    deleteTimerRef.current = window.setTimeout(() => {
+      deleteTimerRef.current = null;
       onDelete();
     }, 280);
-  }, [isDeleting, onDelete]);
+  }, [isDeleting, onDelete, updateOffsetX]);
 
   // Touch handlers: only enter dragging state when horizontal intent is confirmed
   // so vertical touch scrolling on Android/mobile is never interrupted.
@@ -92,13 +111,15 @@ export function SwipeableHistoryItem({
     }
 
     if (directionRef.current === 'horizontal') {
+      // Prevent parent drawer/edge swipe handlers from competing once horizontal item swipe locks
+      e.stopPropagation();
       hasMovedRef.current = true;
       let targetOffset = startOffsetRef.current + deltaX;
       // Resistance on right swipe
       if (targetOffset > 0) {
         targetOffset = Math.min(18, targetOffset * 0.15);
       }
-      setOffsetX(targetOffset);
+      updateOffsetX(targetOffset);
     }
   };
 
@@ -108,17 +129,18 @@ export function SwipeableHistoryItem({
     setIsDragging(false);
 
     if (directionRef.current === 'horizontal') {
-      if (offsetX <= -confirmThreshold) {
+      const currentOffset = offsetXRef.current;
+      if (currentOffset <= -confirmThreshold) {
         // Full swipe-to-delete
         triggerDelete();
-      } else if (offsetX <= -revealThreshold) {
+      } else if (currentOffset <= -revealThreshold) {
         // Snap open to revealed delete button
         setIsOpen(true);
-        setOffsetX(-revealedWidth);
+        updateOffsetX(-revealedWidth);
       } else {
         // Snap closed
         setIsOpen(false);
-        setOffsetX(0);
+        updateOffsetX(0);
       }
     }
     directionRef.current = null;
@@ -131,6 +153,11 @@ export function SwipeableHistoryItem({
     const target = e.target as HTMLElement;
     if (target.closest('button') || target.closest('input') || target.closest('a') || target.closest('[data-no-swipe]')) {
       return;
+    }
+
+    if (cleanupMouseListenersRef.current) {
+      cleanupMouseListenersRef.current();
+      cleanupMouseListenersRef.current = null;
     }
 
     startPosRef.current = { x: e.clientX, y: e.clientY };
@@ -159,31 +186,38 @@ export function SwipeableHistoryItem({
         if (targetOffset > 0) {
           targetOffset = Math.min(18, targetOffset * 0.15);
         }
-        setOffsetX(targetOffset);
+        updateOffsetX(targetOffset);
       }
     };
 
-    const onMouseUp = () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      cleanupMouseListenersRef.current = null;
+    };
+
+    const onMouseUp = () => {
+      cleanup();
       setIsDragging(false);
 
       if (directionRef.current === 'horizontal') {
-        if (offsetX <= -confirmThreshold) {
+        const currentOffset = offsetXRef.current;
+        if (currentOffset <= -confirmThreshold) {
           triggerDelete();
-        } else if (offsetX <= -revealThreshold) {
+        } else if (currentOffset <= -revealThreshold) {
           setIsOpen(true);
-          setOffsetX(-revealedWidth);
+          updateOffsetX(-revealedWidth);
         } else {
           setIsOpen(false);
-          setOffsetX(0);
+          updateOffsetX(0);
         }
       }
       directionRef.current = null;
     };
 
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    cleanupMouseListenersRef.current = cleanup;
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('mouseup', onMouseUp, { passive: true });
   };
 
   const isPastConfirm = offsetX <= -confirmThreshold;
@@ -191,6 +225,7 @@ export function SwipeableHistoryItem({
   return (
     <div
       ref={containerRef}
+      data-swipeable-item="true"
       style={{
         maxHeight: isDeleting ? '0px' : itemHeight ? `${itemHeight + 30}px` : undefined,
         opacity: isDeleting ? 0 : 1,
@@ -198,7 +233,7 @@ export function SwipeableHistoryItem({
         transform: isDeleting ? 'scale(0.96)' : 'none',
       }}
       className={cn(
-        "relative overflow-hidden transition-all duration-200 ease-out",
+        "relative overflow-hidden transition-[max-height,opacity,transform,margin] duration-200 ease-out",
         isDeleting && "pointer-events-none",
         className
       )}
@@ -223,7 +258,7 @@ export function SwipeableHistoryItem({
               e.stopPropagation();
               triggerDelete();
             }}
-            className="flex items-center gap-1.5 font-semibold text-xs py-1.5 px-2.5 rounded-lg transition-all cursor-pointer"
+            className="flex items-center justify-center gap-1.5 font-semibold text-xs min-h-[44px] min-w-[44px] py-1.5 px-2.5 rounded-lg transition-[transform,opacity,background-color] duration-150 cursor-pointer"
             title={deleteLabel}
             aria-label={deleteLabel}
           >
@@ -251,7 +286,7 @@ export function SwipeableHistoryItem({
             e.stopPropagation();
             e.preventDefault();
             setIsOpen(false);
-            setOffsetX(0);
+            updateOffsetX(0);
           }
         }}
         style={{

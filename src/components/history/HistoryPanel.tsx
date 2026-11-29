@@ -50,6 +50,12 @@ import { useUltraLiteImage } from '@/hooks/useUltraLiteImage';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo, type Variants } from 'framer-motion';
 import { shouldDismissRightDrawerOnSwipe } from '@/lib/swipeToDismiss';
 import {
+  evaluatePullToRefreshGesture,
+  getScreenScrollPosition,
+  saveScreenScrollPosition,
+  triggerLightHaptic,
+} from '@/lib/touchOptimization';
+import {
   WORKSPACE_RIGHT_SHEET_SPRING_VARIANTS,
   WORKSPACE_REDUCED_MOTION_VARIANTS,
   WORKSPACE_TAB_HEADER_SPRING,
@@ -470,6 +476,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
   const prefersReducedMotion = useReducedMotion();
   const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
   const [openAnimationCycle, setOpenAnimationCycle] = useState(isOpen ? 1 : 0);
+  const [listLoadCycle, setListLoadCycle] = useState(0);
   if (isOpen !== prevIsOpen) {
     setPrevIsOpen(isOpen);
     if (isOpen) {
@@ -515,7 +522,90 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const historyScrollRef = useRef<HTMLDivElement>(null);
+  const pullStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [pullDistancePx, setPullDistancePx] = useState(0);
+  const [pullReady, setPullReady] = useState(false);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const pullReadyRef = useRef(false);
   const navigate = useNavigate();
+
+  // Preserve & restore HistoryPanel scroll position passively
+  useEffect(() => {
+    if (!isOpen) return;
+    const el = historyScrollRef.current;
+    if (!el) return;
+    const saved = getScreenScrollPosition('screen:history');
+    if (typeof saved === 'number' && saved > 0) {
+      requestAnimationFrame(() => {
+        if (historyScrollRef.current) {
+          historyScrollRef.current.scrollTop = saved;
+        }
+      });
+    }
+    const onScroll = () => {
+      saveScreenScrollPosition('screen:history', el.scrollTop);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      saveScreenScrollPosition('screen:history', el.scrollTop);
+      el.removeEventListener('scroll', onScroll);
+    };
+  }, [isOpen]);
+
+  const handlePullTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isPullRefreshing || e.touches.length !== 1) return;
+    const el = historyScrollRef.current;
+    if (!el || el.scrollTop > 2) {
+      pullStartRef.current = null;
+      return;
+    }
+    pullStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    pullReadyRef.current = false;
+  };
+
+  const handlePullTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!pullStartRef.current || isPullRefreshing || e.touches.length !== 1) return;
+    const el = historyScrollRef.current;
+    if (!el) return;
+    const deltaX = e.touches[0].clientX - pullStartRef.current.x;
+    const deltaY = e.touches[0].clientY - pullStartRef.current.y;
+    const evalRes = evaluatePullToRefreshGesture({
+      scrollTop: el.scrollTop,
+      deltaX,
+      deltaY,
+      isRefreshing: isPullRefreshing,
+    });
+    if (!evalRes.active) {
+      if (pullDistancePx !== 0) setPullDistancePx(0);
+      if (pullReady) setPullReady(false);
+      pullReadyRef.current = false;
+      return;
+    }
+    setPullDistancePx(evalRes.pullDistancePx);
+    if (evalRes.readyToTrigger && !pullReadyRef.current) {
+      triggerLightHaptic(10);
+    }
+    pullReadyRef.current = evalRes.readyToTrigger;
+    setPullReady(evalRes.readyToTrigger);
+  };
+
+  const handlePullTouchEnd = async () => {
+    if (!pullStartRef.current) return;
+    pullStartRef.current = null;
+    const shouldRefresh = pullReadyRef.current;
+    pullReadyRef.current = false;
+    setPullReady(false);
+    setPullDistancePx(0);
+    if (shouldRefresh && !isPullRefreshing) {
+      setIsPullRefreshing(true);
+      try {
+        await loadLibraryData();
+      } finally {
+        setIsPullRefreshing(false);
+      }
+    }
+  };
 
   useEffect(() => {
     const handleSummariesUpdated = () => {
@@ -559,6 +649,12 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
       window.removeEventListener('manus_library_updated', handleLibraryUpdate);
     };
   }, [isOpen, initialTab]);
+
+  // Replay staggered card cascade smoothly when switching date or tag filters
+  useEffect(() => {
+    if (!isOpen || tasks.length === 0) return;
+    setListLoadCycle((prev) => prev + 1);
+  }, [dateFilter, selectedTagFilter]);
 
   const loadLibraryData = async () => {
     setIsLoading(true);
@@ -633,6 +729,9 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
       // Sort newest first
       combined.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       setTasks(combined);
+      if (combined.length > 0) {
+        setListLoadCycle((prev) => prev + 1);
+      }
 
       // Automatically convert task artifacts & shared docs into Library items
       if (combined.length > 0) {
@@ -1258,9 +1357,39 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
 
         {/* Single Primary Vertical Scroll Container */}
         <div
+          ref={historyScrollRef}
           data-testid="history-panel-scroll-container"
+          onTouchStart={handlePullTouchStart}
+          onTouchMove={handlePullTouchMove}
+          onTouchEnd={handlePullTouchEnd}
+          onTouchCancel={handlePullTouchEnd}
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y custom-scrollbar px-3.5 sm:px-5 py-3.5 pb-24 sm:pb-12 space-y-3.5"
         >
+          {(pullDistancePx > 8 || isPullRefreshing) && (
+            <div
+              data-testid="history-pull-to-refresh-indicator"
+              style={{
+                height: isPullRefreshing ? '36px' : `${Math.min(52, Math.round(pullDistancePx * 0.65))}px`,
+              }}
+              className="flex items-center justify-center gap-2 text-[11px] font-semibold text-[#555555] dark:text-[#AAAAAA] overflow-hidden transition-[height] duration-150 select-none"
+              aria-live="polite"
+            >
+              <Loader2
+                size={14}
+                className={cn(
+                  'shrink-0',
+                  (isPullRefreshing || pullReady) && 'animate-spin'
+                )}
+              />
+              <span>
+                {isPullRefreshing
+                  ? 'Refreshing history...'
+                  : pullReady
+                  ? 'Release to refresh'
+                  : 'Pull to refresh'}
+              </span>
+            </div>
+          )}
           {/* Compact 4 Statistic Cards */}
           <div className="grid grid-cols-4 gap-2">
             {[
@@ -1936,7 +2065,28 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   </div>
                 )}
 
-                {groupedTasks.length === 0 ? (
+                {isLoading && tasks.length === 0 ? (
+                  <div
+                    data-testid="history-task-list-skeleton"
+                    className="space-y-2.5 pt-1"
+                    aria-label="Loading task history"
+                  >
+                    {[0, 1, 2].map((idx) => (
+                      <div
+                        key={`skeleton-card-${idx}`}
+                        className="p-3 rounded-xl border border-[#E0E0E0] dark:border-[#262626] bg-[#FFFFFF] dark:bg-[#111111] space-y-2 animate-pulse"
+                      >
+                        <div className="flex items-center gap-2">
+                          <div className="h-4 w-12 rounded-full bg-[#EFEFEF] dark:bg-[#1E1E1E]" />
+                          <div className="h-4 w-16 rounded-full bg-[#EFEFEF] dark:bg-[#1E1E1E]" />
+                          <div className="h-3 w-10 rounded bg-[#F5F5F5] dark:bg-[#1A1A1A] ml-auto" />
+                        </div>
+                        <div className="h-3.5 w-3/4 rounded bg-[#EAEAEA] dark:bg-[#222222]" />
+                        <div className="h-3 w-11/12 rounded bg-[#F2F2F2] dark:bg-[#1A1A1A]" />
+                      </div>
+                    ))}
+                  </div>
+                ) : groupedTasks.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-14 text-center px-4 space-y-3">
                     <div className="w-11 h-11 rounded-2xl bg-[#F2F2F2] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] text-[#777777] flex items-center justify-center">
                       {searchQuery ? <Search animated={false} size={18} /> : <MessageSquare animated={false} size={18} />}
@@ -1965,9 +2115,10 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   </div>
                 ) : (
                   <motion.div
-                    key={`history-task-list-${openAnimationCycle}`}
+                    key={`history-task-list-${openAnimationCycle}-${listLoadCycle}`}
                     data-testid="history-task-list-container"
                     data-stagger-open-cycle={openAnimationCycle}
+                    data-stagger-load-cycle={listLoadCycle}
                     variants={prefersReducedMotion ? undefined : HISTORY_TASK_LIST_CONTAINER_VARIANTS}
                     initial={prefersReducedMotion ? false : 'hidden'}
                     animate="visible"
@@ -2198,7 +2349,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                           const staggerDelayMs = Math.round(getHistoryItemStaggerDelay(staggerIndex) * 1000);
                           return (
                             <motion.div
-                              key={`session-${openAnimationCycle}-${task.id}`}
+                              key={`session-${openAnimationCycle}-${listLoadCycle}-${task.id}`}
                               data-testid="history-session-list-item"
                               data-stagger-index={staggerIndex}
                               data-stagger-delay-ms={staggerDelayMs}

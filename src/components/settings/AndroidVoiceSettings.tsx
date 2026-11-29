@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getSettings, saveSettings } from '@/lib/settingsStore';
+import {
+  MIN_VIDEO_SEARCH_SILENCE_TIMEOUT,
+  MAX_VIDEO_SEARCH_SILENCE_TIMEOUT,
+  VIDEO_SEARCH_SILENCE_PRESETS,
+  normalizeVideoSearchSilenceTimeout,
+} from '@/lib/voiceVideoSearch';
 import { UserSettings, VoicePersona } from '@/types/settings';
 import { speakCleanHumanVoice, stopCleanSpeech } from '@/lib/speechSynthesis';
 import { getPermissionsStatus, requestMicrophonePermission, PermissionState } from '@/lib/permissionsManager';
@@ -92,6 +98,9 @@ export function AndroidVoiceSettings({ onBack }: AndroidVoiceSettingsProps) {
   const [bargeIn, setBargeIn] = useState(true);
   const [wakeWord, setWakeWord] = useState(true);
   const [autoSubmitSilence, setAutoSubmitSilence] = useState(settings.autoSubmitVoiceAfterSilence ?? true);
+  const [videoSearchSilenceTimeout, setVideoSearchSilenceTimeout] = useState<number>(
+    normalizeVideoSearchSilenceTimeout(settings.videoSearchSilenceTimeout)
+  );
 
   // Hardware permissions
   const [micState, setMicState] = useState<PermissionState>('prompt');
@@ -206,6 +215,13 @@ export function AndroidVoiceSettings({ onBack }: AndroidVoiceSettingsProps) {
     setAutoSubmitSilence(nextVal);
     handleUpdate('autoSubmitVoiceAfterSilence', nextVal);
     toast.success(nextVal ? 'Auto-submit speech after 7s silence enabled' : 'Auto-submit on silence disabled');
+  };
+
+  const handleChangeVideoSearchSilenceTimeout = (seconds: number) => {
+    const normalized = normalizeVideoSearchSilenceTimeout(seconds);
+    setVideoSearchSilenceTimeout(normalized);
+    handleUpdate('videoSearchSilenceTimeout', normalized);
+    toast.success(`Video search silence timeout set to ${normalized}s`);
   };
 
   const handleToggleAudioFilter = () => {
@@ -508,6 +524,60 @@ export function AndroidVoiceSettings({ onBack }: AndroidVoiceSettingsProps) {
                     }`}
                   />
                 </button>
+              </div>
+
+              {/* Configurable Silence Timeout for Video Search Listening Mode */}
+              <div className="p-3.5 flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start space-x-3.5 min-w-0 flex-1">
+                    <div className="w-8 h-8 rounded-xl bg-[#202225] flex items-center justify-center text-white shrink-0 mt-0.5">
+                      <span className="material-symbols-outlined text-[20px]">hourglass_bottom</span>
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <div className="flex items-center space-x-2">
+                        <span className="text-[16px] text-white font-medium">Silence Timeout</span>
+                        <span
+                          data-testid="video-search-silence-timeout-value"
+                          className="text-[11px] text-white font-mono font-semibold bg-[#202225] px-2 py-0.5 rounded-full border border-[#2A2C30]/40"
+                        >
+                          {videoSearchSilenceTimeout}s
+                        </span>
+                      </div>
+                      <span className="text-[13px] text-[#92959C]">
+                        Automatically stop video search listening mode after user silence
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="pl-11 flex flex-col gap-2">
+                  <input
+                    type="range"
+                    data-testid="video-search-silence-timeout-input"
+                    aria-label="Silence Timeout in seconds"
+                    min={MIN_VIDEO_SEARCH_SILENCE_TIMEOUT}
+                    max={MAX_VIDEO_SEARCH_SILENCE_TIMEOUT}
+                    step={1}
+                    value={videoSearchSilenceTimeout}
+                    onChange={(e) => handleChangeVideoSearchSilenceTimeout(Number(e.target.value))}
+                    className="w-full accent-white cursor-pointer"
+                  />
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {VIDEO_SEARCH_SILENCE_PRESETS.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => handleChangeVideoSearchSilenceTimeout(sec)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                          videoSearchSilenceTimeout === sec
+                            ? 'bg-white text-black'
+                            : 'bg-[#202225] text-[#92959C] hover:text-white'
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               {/* Wake Word row with switch and status */}

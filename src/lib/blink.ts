@@ -10,6 +10,7 @@ import {
   parseBackendExecutionMetadata,
   VerifiedExecutionMetadata,
 } from './modelIdentity';
+import { consumePendingVoiceVideoContext } from './voiceVideoSearch';
 
 const PROJECT_ID = (import.meta as any).env?.VITE_BLINK_PROJECT_ID || 'manus-agent-clone-tkzhogvs';
 const PUBLISHABLE_KEY = (import.meta as any).env?.VITE_BLINK_PUBLISHABLE_KEY || '';
@@ -335,6 +336,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             ? globalThis.fetch
             : nativeFetch;
 
+        const videoSearchContext = consumePendingVoiceVideoContext(lastUserMsg);
         const payloadStr = JSON.stringify({
           requestId,
           taskId: activeTaskId,
@@ -346,6 +348,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             return m === 'gemini-2.5-flash' || m === 'gemini-3-flash' || m === 'gemini-3.0-flash' ? 'gemini-3.8-flash' : m;
           })(),
           thinkHarder: Boolean(normalizedOptions.thinkHarder),
+          ...(videoSearchContext ? { videoSearchContext } : {}),
         });
 
         const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);

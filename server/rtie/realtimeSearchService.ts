@@ -11,6 +11,7 @@
  * 7. Public Real-Time Feeds Adapter (Open-Meteo, Frankfurter, CoinGecko, Hacker News, Spaceflight News, USGS, Wikipedia, DuckDuckGo)
  */
 
+import { searchYouTubeLatest, youtubeResultsToRaw, type YouTubeSearchOutcome } from './youtubeAdapter';
 import { GoogleGenAI } from '@google/genai';
 import {
   fetchLiveCryptoPrices,
@@ -25,6 +26,7 @@ import { fetchAndExtractWebPage, validateSafeExternalUrl } from './contentExtrac
 import { QueryRouteDecision, RawSearchResult } from './types';
 
 export interface DomainLiveSnapshots {
+  youtube?: import('./youtubeAdapter').YouTubeSearchOutcome;
   weather?: LiveWeatherSnapshot | null;
   currency?: LiveCurrencySnapshot | null;
   crypto?: LiveCryptoItem[];
@@ -480,6 +482,18 @@ export async function executeMultiProviderResearch(
   // D. Official AI Model Documentation Adapter
   if (route.category === 'ai_models') {
     rawResults.push(...getOfficialAiModelDocsSnapshot(rawQuery));
+  }
+
+  // D2. YouTube video adapter for current video requests
+  if (entities.videoRequest) {
+    jobs.push(
+      searchYouTubeLatest(entities.videoRequest.topic, { maxResults: 5, signal: options?.signal }).then(
+        (outcome: YouTubeSearchOutcome) => {
+          domainSnapshots.youtube = outcome;
+          rawResults.push(...youtubeResultsToRaw(outcome));
+        }
+      )
+    );
   }
 
   // E. Weather Snapshot Adapter

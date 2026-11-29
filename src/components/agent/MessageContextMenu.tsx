@@ -497,11 +497,16 @@ export function useLongPress(
   const timerRef = useRef<number | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
   const triggeredRef = useRef(false);
+  const scrollCleanupRef = useRef<(() => void) | null>(null);
 
   const clearTimer = () => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+    if (scrollCleanupRef.current) {
+      scrollCleanupRef.current();
+      scrollCleanupRef.current = null;
     }
   };
 
@@ -522,7 +527,17 @@ export function useLongPress(
     triggeredRef.current = false;
 
     clearTimer();
+    const onScrollCancel = () => {
+      clearTimer();
+      startPointRef.current = null;
+    };
+    window.addEventListener('scroll', onScrollCancel, { capture: true, passive: true });
+    scrollCleanupRef.current = () => {
+      window.removeEventListener('scroll', onScrollCancel, { capture: true });
+    };
+
     timerRef.current = window.setTimeout(() => {
+      clearTimer();
       triggeredRef.current = true;
       const domRect = targetEl?.getBoundingClientRect?.();
       try {
@@ -745,18 +760,25 @@ export function MessageContextMenu({
       const el = menuRef.current;
       const menuWidth = el?.offsetWidth || 236;
       const menuHeight = el?.offsetHeight || (canEdit && role === 'user' ? 244 : 196);
+      const vv = window.visualViewport;
+      const viewportWidth = vv ? Math.round(vv.width) : window.innerWidth;
+      const viewportHeight = vv ? Math.round(vv.height) : window.innerHeight;
       const nextPos = clampMenuPosition(
         anchor,
         { width: menuWidth, height: menuHeight },
-        { width: window.innerWidth, height: window.innerHeight },
+        { width: viewportWidth, height: viewportHeight },
         12
       );
       setPosition(nextPos);
     };
 
     compute();
-    window.addEventListener('resize', compute);
-    return () => window.removeEventListener('resize', compute);
+    window.addEventListener('resize', compute, { passive: true });
+    window.visualViewport?.addEventListener('resize', compute, { passive: true });
+    return () => {
+      window.removeEventListener('resize', compute);
+      window.visualViewport?.removeEventListener('resize', compute);
+    };
   }, [isOpen, anchor, canEdit, role]);
 
   useEffect(() => {
@@ -902,10 +924,8 @@ export function MessageContextMenu({
   return createPortal(
     <div
       data-testid="message-context-menu-backdrop"
-      className="manus-context-menu-backdrop fixed inset-0 z-[9990] bg-black/20 dark:bg-black/50 transition-opacity"
+      className="manus-context-menu-backdrop fixed inset-0 z-[9990] bg-black/20 dark:bg-black/50 transition-opacity touch-none"
       onPointerDown={handleBackdropPressStart}
-      onTouchStart={handleBackdropPressStart}
-      onMouseDown={handleBackdropPressStart}
       onClick={handleBackdropClick}
       onContextMenu={(e) => {
         e.preventDefault();

@@ -27,12 +27,14 @@ import {
   ResearchOrchestrationResult,
   ResearchProgressEvent,
   ResearchStageId,
+  VideoSearchQueryContext,
 } from './types';
 
 export interface OrchestrateResearchOptions {
   signal?: AbortSignal;
   bypassCache?: boolean;
   includeGoogleGroundingFetch?: boolean;
+  videoSearchContext?: VideoSearchQueryContext;
   onProgress?: (event: ResearchProgressEvent) => void;
 }
 
@@ -62,7 +64,9 @@ export async function orchestrateRealtimeResearch(
   };
 
   // Stage 1: Understanding the question
-  const route = routeQueryIntent(rawQuery);
+  const route = routeQueryIntent(rawQuery, {
+    videoSearchContext: options.videoSearchContext,
+  });
   emitStage(
     'understanding_question',
     'Understanding the question',

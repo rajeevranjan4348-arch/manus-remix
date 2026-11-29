@@ -7,6 +7,7 @@ import { speakCleanHumanVoice } from '@/lib/speechSynthesis';
 import { sendBackgroundNotification } from '@/lib/permissionsManager';
 import { emitRobotEvent } from '@/hooks/useRobotStateController';
 import { matchVoiceCommand, executeOpenUrl, executeDeviceCommand } from '@/lib/voiceCommands';
+import { parseVoiceVideoSearchTrigger } from '@/lib/voiceVideoSearch';
 import { detectToolIntent, executeConnectorTool, getConnectorState, handleConnectorError } from '@/lib/connectors';
 import { fetchWorkspaceContextSummary } from '@/lib/workspaceContextService';
 import { toast } from 'sonner';
@@ -1731,7 +1732,8 @@ export function useAgentTask() {
       }).catch(err => console.warn('Failed to save user message to DB:', err));
     }
 
-    const cmd = matchVoiceCommand(content);
+    const isVideoSearch = parseVoiceVideoSearchTrigger(content).triggered;
+    const cmd = isVideoSearch ? null : matchVoiceCommand(content);
     if (cmd && cmd.matched) {
       if (cmd.action === 'open_url' || cmd.action === 'search') {
         if (cmd.url) executeOpenUrl(cmd.url);
@@ -2313,7 +2315,8 @@ export function useAgentTask() {
 
     setSteps(initialSteps);
 
-    const cmd = matchVoiceCommand(prompt);
+    const isVideoSearch = parseVoiceVideoSearchTrigger(prompt).triggered;
+    const cmd = isVideoSearch ? null : matchVoiceCommand(prompt);
     if (cmd && cmd.matched) {
       if (cmd.action === 'open_url' || cmd.action === 'search') {
         if (cmd.url) executeOpenUrl(cmd.url);

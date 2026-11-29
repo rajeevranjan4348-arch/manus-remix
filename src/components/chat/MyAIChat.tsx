@@ -1,8 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ArrowLeft, Mic, MicOff, MoreVertical } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatSpokenPunctuation } from '@/components/voice/VoiceInputButton';
+import { formatSpokenPunctuation, computeFrequencyBands } from '@/components/voice/VoiceInputButton';
 import { VoiceTranscriptionIndicator } from '@/components/voice/VoiceTranscriptionIndicator';
+import { DynamicVoiceWaveform } from '@/components/voice/DynamicVoiceWaveform';
+import {
+  computeDynamicWaveformBars,
+  isVoiceVideoSearchTriggerActive,
+  normalizeVideoSearchSilenceTimeout,
+  parseVoiceVideoSearchTrigger,
+  setPendingVoiceVideoContext,
+  consumePendingVoiceVideoContext,
+} from '@/lib/voiceVideoSearch';
 import { getSettings } from '@/lib/settingsStore';
 import { getFirebaseAuthorizationHeader } from '@/lib/firebaseAuthorization';
 import { speakCleanHumanVoice } from '@/lib/speechSynthesis';
@@ -25,6 +34,11 @@ import { MessageEditController } from '../agent/MessageEditController';
 import { WritingBlock } from '../agent/WritingBlock';
 import { detectWritingBlock } from '@/lib/writingDetector';
 import { applyUserMessageEditBranch } from '@/lib/messageBranching';
+import {
+  createActionTapGuard,
+  getScreenScrollPosition,
+  saveScreenScrollPosition,
+} from '@/lib/touchOptimization';
 
 interface Message {
   id?: string;
@@ -45,9 +59,19 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const [input, setInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isVideoSearchTriggerActive, setIsVideoSearchTriggerActive] = useState(false);
   const [interimSpeech, setInterimSpeech] = useState('');
+  const [voiceAudioLevel, setVoiceAudioLevel] = useState(0);
+  const [voiceFrequencyBands, setVoiceFrequencyBands] = useState<number[]>([0, 0, 0, 0, 0]);
+  const [voiceWaveformBars, setVoiceWaveformBars] = useState<number[]>([]);
   const [silenceCountdown, setSilenceCountdown] = useState<number | null>(null);
   const recognitionRef = useRef<any>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioAnimFrameRef = useRef<number | null>(null);
+  const videoSearchActiveRef = useRef<boolean>(false);
+  const videoSearchSilenceTimerRef = useRef<any>(null);
+  const lastVideoSpeechResetRef = useRef<number>(0);
   const baseInputRef = useRef<string>('');
   const silenceTimerRef = useRef<any>(null);
   const countdownIntervalRef = useRef<any>(null);
@@ -125,13 +149,50 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     setInput(prev ?? '');
   };
 
-  const scrollToBottom = () => {
+  const userScrolledUpRef = useRef(false);
+  const isUserTouchingMainRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const submitTapGuardRef = useRef(createActionTapGuard(400));
+
+  const scrollToBottom = (force = false) => {
     requestAnimationFrame(() => {
-      if (mainRef.current && !hasActiveTextSelection(mainRef.current)) {
-        mainRef.current.scrollTop = mainRef.current.scrollHeight;
-      }
+      const el = mainRef.current;
+      if (!el || hasActiveTextSelection(el)) return;
+      if (!force && (userScrolledUpRef.current || isUserTouchingMainRef.current)) return;
+      el.scrollTop = el.scrollHeight;
     });
   };
+
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const saved = getScreenScrollPosition('screen:myai');
+    if (typeof saved === 'number' && saved > 0) {
+      el.scrollTop = saved;
+    }
+    const onScroll = () => {
+      saveScreenScrollPosition('screen:myai', el.scrollTop);
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      userScrolledUpRef.current = distanceFromBottom > 64;
+    };
+    const onTouchStart = () => {
+      isUserTouchingMainRef.current = true;
+    };
+    const onTouchEnd = () => {
+      isUserTouchingMainRef.current = false;
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      saveScreenScrollPosition('screen:myai', el.scrollTop);
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, []);
 
   useEffect(() => {
     scrollToBottom();
@@ -140,7 +201,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   useEffect(() => {
     const handleResize = () => scrollToBottom();
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', handleResize);
+      window.visualViewport.addEventListener('resize', handleResize, { passive: true });
       return () => window.visualViewport?.removeEventListener('resize', handleResize);
     }
   }, []);
@@ -187,6 +248,100 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     }, delaySec * 1000);
   };
 
+  const clearVideoSearchSilenceTimer = () => {
+    if (videoSearchSilenceTimerRef.current) {
+      clearTimeout(videoSearchSilenceTimerRef.current);
+      videoSearchSilenceTimerRef.current = null;
+    }
+  };
+
+  const stopAudioMeter = () => {
+    clearVideoSearchSilenceTimer();
+    if (audioAnimFrameRef.current) {
+      cancelAnimationFrame(audioAnimFrameRef.current);
+      audioAnimFrameRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (audioContextRef.current) {
+      try {
+        audioContextRef.current.close();
+      } catch (_) {}
+      audioContextRef.current = null;
+    }
+    setVoiceAudioLevel(0);
+    setVoiceFrequencyBands([0, 0, 0, 0, 0]);
+    setVoiceWaveformBars([]);
+  };
+
+  const scheduleVideoSearchSilenceTimeout = () => {
+    clearVideoSearchSilenceTimer();
+    if (!videoSearchActiveRef.current) return;
+    const timeoutSec = normalizeVideoSearchSilenceTimeout(getSettings().videoSearchSilenceTimeout);
+    videoSearchSilenceTimerRef.current = setTimeout(() => {
+      if (videoSearchActiveRef.current) {
+        videoSearchActiveRef.current = false;
+        setIsVideoSearchTriggerActive(false);
+        if (recognitionRef.current) {
+          try {
+            recognitionRef.current.stop();
+          } catch (_) {}
+        }
+        stopAudioMeter();
+        setIsListening(false);
+        setInterimSpeech('');
+        toast.info(`Video search listening stopped after ${timeoutSec}s of silence`, {
+          duration: 3000,
+        });
+      }
+    }, timeoutSec * 1000);
+  };
+
+  const startAudioMeter = async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioContextRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
+      const timeData = new Uint8Array(analyser.fftSize);
+
+      const sampleLoop = () => {
+        analyser.getByteFrequencyData(freqData);
+        analyser.getByteTimeDomainData(timeData);
+        let sum = 0;
+        for (let i = 0; i < freqData.length; i++) sum += freqData[i];
+        const avg = sum / freqData.length;
+        const normalized = Math.min(1, Math.max(0, (avg / 128) * 1.5));
+        setVoiceAudioLevel(normalized);
+        setVoiceFrequencyBands(computeFrequencyBands(freqData, 5));
+        setVoiceWaveformBars(computeDynamicWaveformBars(freqData, timeData, 16));
+
+        if (videoSearchActiveRef.current && normalized >= 0.08) {
+          const now = Date.now();
+          if (now - lastVideoSpeechResetRef.current > 350) {
+            lastVideoSpeechResetRef.current = now;
+            scheduleVideoSearchSilenceTimeout();
+          }
+        }
+        audioAnimFrameRef.current = requestAnimationFrame(sampleLoop);
+      };
+      sampleLoop();
+    } catch (_) {
+      // Graceful fallback when microphone meter is unavailable
+    }
+  };
+
   useEffect(() => {
     return () => {
       activeRequestIdRef.current += 1;
@@ -197,6 +352,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         abortControllerRef.current = null;
       }
       clearSilenceTimer();
+      stopAudioMeter();
       clearLongPressTimers();
       if (recognitionRef.current) {
         try {
@@ -208,13 +364,17 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
 
   const toggleListening = () => {
     clearSilenceTimer();
+    clearVideoSearchSilenceTimer();
     if (isListening) {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
         } catch (_) {}
       }
+      videoSearchActiveRef.current = false;
+      stopAudioMeter();
       setIsListening(false);
+      setIsVideoSearchTriggerActive(false);
       setInterimSpeech('');
       return;
     }
@@ -236,6 +396,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
 
       recognition.onstart = () => {
         setIsListening(true);
+        void startAudioMeter();
         toast.info('Listening... Speak your prompt.');
       };
 
@@ -263,10 +424,43 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
 
         const liveText = [baseInputRef.current.trim(), formattedInterim].filter(Boolean).join(' ');
         setInput(liveText);
+        const videoActiveNow = isVoiceVideoSearchTriggerActive(liveText);
+        videoSearchActiveRef.current = videoActiveNow;
+        setIsVideoSearchTriggerActive(videoActiveNow);
+        if (videoActiveNow) {
+          scheduleVideoSearchSilenceTimeout();
+        } else {
+          clearVideoSearchSilenceTimer();
+        }
 
         if (textareaRef.current) {
           textareaRef.current.style.height = 'auto';
           textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
+        }
+
+        // Voice-activated video search trigger sets structured query context for expandVideoSearchQuery
+        if (formattedFinal) {
+          const videoTrigger = parseVoiceVideoSearchTrigger(baseInputRef.current);
+          if (videoTrigger.triggered && videoTrigger.queryContext) {
+            clearSilenceTimer();
+            clearVideoSearchSilenceTimer();
+            videoSearchActiveRef.current = false;
+            setPendingVoiceVideoContext(videoTrigger);
+            baseInputRef.current = videoTrigger.queryContext;
+            setInput(videoTrigger.queryContext);
+            setInterimSpeech('');
+            setIsVideoSearchTriggerActive(false);
+            if (recognitionRef.current) {
+              try {
+                recognitionRef.current.stop();
+              } catch (_) {}
+            }
+            stopAudioMeter();
+            setIsListening(false);
+            toast.info(`Searching videos: ${videoTrigger.rawTopic}`, { duration: 2500 });
+            handleSubmit(undefined, videoTrigger.queryContext);
+            return;
+          }
         }
 
         // Automatic submission if silent for > 7 seconds
@@ -284,17 +478,23 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       recognition.onerror = (event: any) => {
         console.warn('[Web Speech Error]', event.error);
         clearSilenceTimer();
+        videoSearchActiveRef.current = false;
+        stopAudioMeter();
         if (event.error === 'not-allowed') {
           toast.error('Microphone permission was denied. Please allow microphone access.');
         } else if (event.error !== 'no-speech') {
           toast.error(`Voice input error: ${event.error}`);
         }
         setIsListening(false);
+        setIsVideoSearchTriggerActive(false);
         setInterimSpeech('');
       };
 
       recognition.onend = () => {
+        videoSearchActiveRef.current = false;
+        stopAudioMeter();
         setIsListening(false);
+        setIsVideoSearchTriggerActive(false);
         setInterimSpeech('');
         if (textareaRef.current) {
           textareaRef.current.focus();
@@ -336,7 +536,10 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     if (e) e.preventDefault();
     clearSilenceTimer();
     const query = (overrideText !== undefined ? overrideText : input).trim();
-    if (!query || isGenerating) return;
+    if (!query || isGenerating || isSubmittingRef.current) return;
+    if (!submitTapGuardRef.current.canFire()) return;
+    isSubmittingRef.current = true;
+    userScrolledUpRef.current = false;
 
     if (isListening && recognitionRef.current) {
       try {
@@ -447,10 +650,14 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         throw new Error('Authentication required.');
       }
       const requestIdStr = `myai_${Date.now()}_${reqId}`;
+      const latestUserContent =
+        [...payloadMessages].reverse().find((m) => m.role === 'user')?.content || '';
+      const videoSearchContext = consumePendingVoiceVideoContext(latestUserContent);
       const requestBody = JSON.stringify({
         requestId: requestIdStr,
         messages: payloadMessages,
         systemInstruction,
+        ...(videoSearchContext ? { videoSearchContext } : {}),
       });
       const endpoints = ['/api/gemini/stream', '/.netlify/functions/agent'];
       let res: Response | null = null;
@@ -587,6 +794,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         });
       }
     } finally {
+      isSubmittingRef.current = false;
       if (inactivityTimerId !== null) clearTimeout(inactivityTimerId);
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
@@ -601,9 +809,12 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const showWelcome = messages.length === 0;
 
   return (
-    <div className="h-screen h-[100dvh] flex flex-col overflow-hidden bg-background text-foreground antialiased font-sans">
+    <div className="h-screen h-[100dvh] h-[var(--app-viewport-height,100dvh)] flex flex-col overflow-hidden bg-background text-foreground antialiased font-sans">
       {/* Header */}
-      <header className="min-h-[54px] max-h-[54px] flex items-center justify-between px-4 border-b border-border bg-background z-10 shrink-0">
+      <header
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        className="min-h-[54px] flex items-center justify-between px-4 border-b border-border bg-background z-10 shrink-0"
+      >
         <div className="flex items-center gap-2">
           {onBack && (
             <button
@@ -626,7 +837,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       </header>
 
       {/* Main chat area */}
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth flex flex-col">
+      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y flex flex-col">
         {showWelcome ? (
           <section className="min-h-full flex flex-col items-center justify-center p-6 text-center m-auto animate-in fade-in duration-300 manus-welcome-enter">
             <div className="text-[64px] mb-3 select-none manus-float-soft">🤖</div>
@@ -797,6 +1008,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
           onSubmit={handleSubmit}
           data-testid="manus-input-container"
           data-listening={isListening ? 'true' : 'false'}
+          data-video-search-trigger={isListening && isVideoSearchTriggerActive ? 'true' : 'false'}
           data-generating={isGenerating ? 'true' : 'false'}
           className="manus-input-container max-w-[760px] mx-auto flex flex-col gap-2 border border-border rounded-[24px] px-3.5 py-2 shadow-xs bg-background focus-within:ring-1 focus-within:ring-foreground/20"
         >
@@ -815,6 +1027,8 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
             isListening={isListening}
             interimSpeech={interimSpeech}
             currentText={input}
+            audioLevel={voiceAudioLevel}
+            frequencyBands={voiceFrequencyBands}
             silenceCountdown={silenceCountdown}
             canSendNow={Boolean(input.trim() && !isGenerating)}
             onClear={() => {
@@ -825,6 +1039,13 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
             }}
             onStop={toggleListening}
             onSendNow={() => handleSubmit()}
+          />
+          <DynamicVoiceWaveform
+            isListening={isListening}
+            waveformBars={voiceWaveformBars}
+            audioLevel={voiceAudioLevel}
+            isVideoSearchTriggerActive={isVideoSearchTriggerActive}
+            silenceTimeoutSeconds={normalizeVideoSearchSilenceTimeout(getSettings().videoSearchSilenceTimeout)}
           />
           <div className="flex items-end gap-2.5 w-full">
             <textarea

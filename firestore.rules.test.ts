@@ -131,4 +131,19 @@ describe('Firestore security rules contract', () => {
     expect(scheduleRuns).toContain('allow update, delete: if false;');
     expect(notifications).toContain('isValidNotification(incoming(), userId, notificationId)');
   });
+
+  it('enforces owner-only access, bounded markdown content, and immutable identity for task_notes', () => {
+    const taskNotes = ruleBlock('match /task_notes/{noteId}', 'match /projects/{projectId}');
+    const validator = ruleBlock('function isValidTaskNote(', 'match /test/connection');
+
+    expect(taskNotes).toContain('isOwner(userId)');
+    expect(taskNotes).toContain('isValidTaskNote(incoming(), userId, noteId)');
+    expect(taskNotes).toContain('incoming().noteId == existing().noteId');
+    expect(taskNotes).toContain('incoming().taskId == existing().taskId');
+    expect(taskNotes).toContain('incoming().userId == existing().userId');
+    expect(taskNotes).toContain('incoming().createdAt == existing().createdAt');
+    expect(validator).toContain('data.noteId == noteId');
+    expect(validator).toContain('data.userId == ownerId');
+    expect(validator).toContain('data.content.size() <= 50000');
+  });
 });

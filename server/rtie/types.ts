@@ -25,6 +25,14 @@ export interface ResearchProgressEvent {
   timestamp: string;
 }
 
+export interface VideoSearchQueryContext {
+  source?: 'voice' | 'text';
+  rawTopic?: string;
+  triggerPhrase?: string;
+  preferLatest?: boolean;
+  originalTranscript?: string;
+}
+
 export interface QueryRouteDecision {
   category: QueryCategory;
   requiresLiveResearch: boolean;
@@ -41,6 +49,8 @@ export interface QueryRouteDecision {
     targetUrls?: string[];
     programmingTopic?: string;
     aiModelTopic?: string;
+    videoRequest?: { topic: string };
+    videoSearchContext?: VideoSearchQueryContext;
   };
   freshnessTtlMs: number;
 }

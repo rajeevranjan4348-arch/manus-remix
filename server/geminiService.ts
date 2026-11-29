@@ -8,6 +8,7 @@ import {
   orchestrateRealtimeResearch,
   ResearchProgressEvent,
   routeQueryIntent,
+  type VideoSearchQueryContext,
 } from './rtie';
 import {
   agentActivityHub,
@@ -84,6 +85,7 @@ export interface StreamChatOptions {
   mode?: 'chat' | 'work';
   signal?: AbortSignal;
   taskId?: string;
+  videoSearchContext?: VideoSearchQueryContext;
   onResearchProgress?: (event: ResearchProgressEvent) => void;
   onActivity?: (event: AgentActivityEvent) => void;
   onUsage?: (usage: StreamTokenUsage) => void;
@@ -336,9 +338,9 @@ export function generateResilientResponse(
     return `Here is a clean TypeScript implementation for **${raw || 'your request'}**:\n\n\`\`\`typescript\nexport interface TaskResult {\n  status: 'success' | 'pending';\n  timestamp: string;\n  query: string;\n}\n\nexport function executeTask(query = ${JSON.stringify(raw || 'task')}): TaskResult {\n  return {\n    status: 'success',\n    timestamp: new Date().toISOString(),\n    query,\n  };\n}\n\`\`\`\n\nLet me know if you'd like this adapted to a specific framework or signature.`;
   }
 
-  // Concise, natural response for general questions
-  const previousTurns = messages.filter(m => m.role === 'user').length;
-  return `Here is a direct answer regarding **${raw || 'your question'}** *(as of ${temporal.istDate})*:\n\n- **Summary:** ${raw || 'Your request'} is a topic I can help explain, break down, or research in detail.${previousTurns > 1 ? ' Following up on our conversation, I can tailor this to your specific context.' : ''}\n- **How we can proceed:** Ask a specific follow-up question, or let me know if you want a deeper breakdown, examples, or step-by-step details.`;
+  // Never answer a clear request with a canned template. If the request needed live data
+  // and nothing was retrieved, say so plainly instead of pretending to research it.
+  return `I couldn't retrieve live results for **${raw || 'that request'}** just now, so I won't guess at titles, dates, or links. Please try again in a moment, or rephrase with a specific name, topic, or source.`;
 }
 
 export async function* streamGeminiResponse(options: StreamChatOptions) {
@@ -412,7 +414,9 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     return;
   }
 
-  const preRoute = routeQueryIntent(latestUserText);
+  const preRoute = routeQueryIntent(latestUserText, {
+    videoSearchContext: options.videoSearchContext,
+  });
   analyzeHandle.complete(
     `Intent: ${preRoute.category}${preRoute.requiresLiveResearch ? ' (live web search required)' : ' (direct reasoning)'}`
   );
@@ -444,6 +448,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
   try {
     rtieResult = await orchestrateRealtimeResearch(latestUserText, {
       signal: researchScope.controller.signal,
+      videoSearchContext: options.videoSearchContext,
       onProgress: (stageEvent) => {
         options.onResearchProgress?.(stageEvent);
         if (stageEvent.stage === 'completed') {

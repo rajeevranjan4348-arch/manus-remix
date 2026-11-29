@@ -33,6 +33,7 @@ import {
   detectThreeDSceneIntent,
   formatProcedural3DSceneMarkdown,
 } from '../../src/lib/threeSceneSpec';
+import { sanitizeVideoSearchQueryContext } from '../../src/lib/voiceVideoSearch';
 import {
   buildDekuIdentitySystemInstruction,
   buildUnavailableExecutionMetadata,
@@ -339,9 +340,11 @@ export default async (req: Request) => {
       req.signal,
       'RTIE research budget exceeded'
     );
+    const videoSearchContext = sanitizeVideoSearchQueryContext(body.videoSearchContext);
     try {
       realtimeSnapshot = await orchestrateRealtimeResearch(latestUserText, {
         signal: researchScope.controller.signal,
+        videoSearchContext,
         onProgress: (ev) => {
           collectedStages.push(ev);
           agentActivityHub.emit({

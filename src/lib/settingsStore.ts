@@ -1,6 +1,10 @@
 import { UserSettings } from '@/types/settings';
 import { setPerformanceProfileConfiguration, getActivePerformanceProfile } from '@/lib/performanceEngine';
 import { applyViewDensityToDocument, DEFAULT_VIEW_DENSITY, normalizeViewDensity } from '@/lib/viewDensity';
+import {
+  DEFAULT_VIDEO_SEARCH_SILENCE_TIMEOUT,
+  normalizeVideoSearchSilenceTimeout,
+} from '@/lib/voiceVideoSearch';
 
 const SETTINGS_KEY = 'manus_user_settings';
 
@@ -53,6 +57,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableHandsFreeVoice: false,
   autoSubmitVoiceAfterSilence: true,
   autoSubmitSilenceDelay: 7,
+  videoSearchSilenceTimeout: DEFAULT_VIDEO_SEARCH_SILENCE_TIMEOUT,
 
   // Security, Authorization & Permissions
   toolApprovalPolicy: 'ask_sensitive',
@@ -85,6 +90,7 @@ export function getSettings(): UserSettings {
     cachedSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      videoSearchSilenceTimeout: normalizeVideoSearchSilenceTimeout(parsed?.videoSearchSilenceTimeout),
     };
     return cachedSettings;
   } catch (err) {
@@ -99,6 +105,9 @@ export function saveSettings(updates: Partial<UserSettings>): UserSettings {
     const updated: UserSettings = {
       ...current,
       ...updates,
+      videoSearchSilenceTimeout: normalizeVideoSearchSilenceTimeout(
+        updates.videoSearchSilenceTimeout ?? current.videoSearchSilenceTimeout
+      ),
       lastUpdated: new Date().toISOString(),
     };
     cachedSettings = updated;

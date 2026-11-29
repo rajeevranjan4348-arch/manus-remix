@@ -34,6 +34,12 @@ import {
 // Removed import AndroidGeneralSettings
 import { useFirebase } from '@/context/FirebaseContext';
 import { GitHubRepositoryBrowser } from './GitHubRepositoryBrowser';
+import {
+  MIN_VIDEO_SEARCH_SILENCE_TIMEOUT,
+  MAX_VIDEO_SEARCH_SILENCE_TIMEOUT,
+  VIDEO_SEARCH_SILENCE_PRESETS,
+  normalizeVideoSearchSilenceTimeout,
+} from '@/lib/voiceVideoSearch';
 import { 
   UserSettings, 
   AppTheme, 
@@ -1459,6 +1465,60 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                         Automatically sends the transcribed prompt to the AI assistant if you remain silent for more than 7 seconds after speaking.
                       </p>
                     </label>
+                  </div>
+
+                  {/* Video Search Silence Timeout */}
+                  <div className="flex flex-col gap-2.5 p-3 mt-2.5 rounded-xl border border-border/60 bg-card/40 hover:bg-card/70 transition-colors">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="video-search-silence-timeout" className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                        Silence Timeout
+                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.2 rounded font-semibold bg-primary/10 text-primary font-mono">
+                          {normalizeVideoSearchSilenceTimeout(settings.videoSearchSilenceTimeout)}s
+                        </span>
+                      </label>
+                      <span className="text-[10px] text-muted-foreground font-mono">
+                        {MIN_VIDEO_SEARCH_SILENCE_TIMEOUT}s – {MAX_VIDEO_SEARCH_SILENCE_TIMEOUT}s
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Automatically stops voice-activated video search listening mode after the selected period of user silence.
+                    </p>
+                    <input
+                      id="video-search-silence-timeout"
+                      data-testid="settings-video-search-silence-timeout"
+                      type="range"
+                      min={MIN_VIDEO_SEARCH_SILENCE_TIMEOUT}
+                      max={MAX_VIDEO_SEARCH_SILENCE_TIMEOUT}
+                      step={1}
+                      value={normalizeVideoSearchSilenceTimeout(settings.videoSearchSilenceTimeout)}
+                      onChange={(e) => {
+                        const nextSec = normalizeVideoSearchSilenceTimeout(Number(e.target.value));
+                        updateSetting('videoSearchSilenceTimeout', nextSec);
+                      }}
+                      className="w-full accent-foreground cursor-pointer"
+                    />
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {VIDEO_SEARCH_SILENCE_PRESETS.map((sec) => {
+                        const active = normalizeVideoSearchSilenceTimeout(settings.videoSearchSilenceTimeout) === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => {
+                              updateSetting('videoSearchSilenceTimeout', sec);
+                              toast.success(`Video search silence timeout set to ${sec}s`);
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-foreground text-background border-foreground'
+                                : 'bg-background text-muted-foreground border-border hover:text-foreground'
+                            }`}
+                          >
+                            {sec}s
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* Experimental Frame Rate Boost (120 FPS) */}

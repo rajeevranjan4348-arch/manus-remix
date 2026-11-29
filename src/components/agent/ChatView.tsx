@@ -41,6 +41,9 @@ import { WritingBlock } from './WritingBlock';
 import { detectWritingBlock } from '@/lib/writingDetector';
 import { VoiceInputButton, formatSpeechAutoFill } from '../voice/VoiceInputButton';
 import { VoiceTranscriptionIndicator } from '../voice/VoiceTranscriptionIndicator';
+import { DynamicVoiceWaveform } from '../voice/DynamicVoiceWaveform';
+import { normalizeVideoSearchSilenceTimeout } from '@/lib/voiceVideoSearch';
+import { getSettings } from '@/lib/settingsStore';
 import { SourceCitations, parseSourcesFromMarkdown, resolveMessageSourcesAndQueries } from './SourceCitations';
 import { WeatherWidgetCard } from './WeatherWidgetCard';
 import { ToolApprovalCard } from './ToolApprovalCard';
@@ -79,6 +82,11 @@ import {
   deduplicateDisplayMessages,
   groupConsecutiveMessages,
 } from '@/lib/messageGrouping';
+import {
+  createActionTapGuard,
+  getScreenScrollPosition,
+  saveScreenScrollPosition,
+} from '@/lib/touchOptimization';
 
 // Lazy-load heavy chart, map, Drive picker, and connector store modals
 const ChartResult = React.lazy(() =>
@@ -648,9 +656,11 @@ export function ChatView({
   const [mentionQuery, setMentionQuery] = useState<string>('');
   const [mentionIndex, setMentionIndex] = useState<number>(0);
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [isVideoSearchTriggerActive, setIsVideoSearchTriggerActive] = useState<boolean>(false);
   const [interimSpeech, setInterimSpeech] = useState<string>('');
   const [voiceAudioLevel, setVoiceAudioLevel] = useState<number>(0);
   const [voiceFrequencyBands, setVoiceFrequencyBands] = useState<number[]>([0, 0, 0, 0, 0]);
+  const [voiceWaveformBars, setVoiceWaveformBars] = useState<number[]>([]);
   const dragCounterRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const chatWrapperRef = useRef<HTMLDivElement>(null);
@@ -891,79 +901,94 @@ export function ChatView({
     }
   }, [editingTarget, isAssistantWorking, input, onEditMessage, onSubmit]);
 
+  const isSendingRef = React.useRef(false);
+  const sendTapGuardRef = React.useRef(createActionTapGuard(400));
+
   const handleSend = async () => {
-    if (isAssistantWorking) return;
+    if (isAssistantWorking || isSendingRef.current) return;
     if (editingTarget) {
-      await confirmEditMessage();
+      if (!sendTapGuardRef.current.canFire()) return;
+      isSendingRef.current = true;
+      try {
+        await confirmEditMessage();
+      } finally {
+        isSendingRef.current = false;
+      }
       return;
     }
     if (!input.trim() && !attachedFile && activeConnectorTags.length === 0) return;
-    let message = input.trim();
+    if (!sendTapGuardRef.current.canFire()) return;
+    isSendingRef.current = true;
+    try {
+      let message = input.trim();
 
-    // Check input or active tags for connectors (@calendar, @gmail, @drive, @workspace, @docs, @sheets, @tasks)
-    const detectedTags = new Set<string>(activeConnectorTags);
-    const mentions = message.match(/@(github|calendar|gmail|drive|docs|sheets|tasks|workspace|all|schedule|mail)/gi);
-    if (mentions) {
-      mentions.forEach(m => detectedTags.add(m.replace('@', '').toLowerCase()));
-    }
+      // Check input or active tags for connectors (@calendar, @gmail, @drive, @workspace, @docs, @sheets, @tasks)
+      const detectedTags = new Set<string>(activeConnectorTags);
+      const mentions = message.match(/@(github|calendar|gmail|drive|docs|sheets|tasks|workspace|all|schedule|mail)/gi);
+      if (mentions) {
+        mentions.forEach(m => detectedTags.add(m.replace('@', '').toLowerCase()));
+      }
 
-    if (detectedTags.size > 0) {
-      const tagsArray = Array.from(detectedTags);
-      const workspaceTags = tagsArray.filter(tag =>
-        ['calendar', 'gmail', 'drive', 'docs', 'sheets', 'tasks', 'workspace', 'all', 'schedule', 'mail'].includes(tag)
-      );
-      const appConnectorTags = tagsArray.filter(tag => !workspaceTags.includes(tag));
-      if (workspaceTags.length > 0) {
-        const toastId = toast.loading(`Fetching live ${workspaceTags.join(', ')} context...`);
+      if (detectedTags.size > 0) {
+        const tagsArray = Array.from(detectedTags);
+        const workspaceTags = tagsArray.filter(tag =>
+          ['calendar', 'gmail', 'drive', 'docs', 'sheets', 'tasks', 'workspace', 'all', 'schedule', 'mail'].includes(tag)
+        );
+        const appConnectorTags = tagsArray.filter(tag => !workspaceTags.includes(tag));
+        if (workspaceTags.length > 0) {
+          const toastId = toast.loading(`Fetching live ${workspaceTags.join(', ')} context...`);
+          try {
+            const workspaceContext = await fetchWorkspaceContextSummary(workspaceTags);
+            if (workspaceContext) {
+              message = `${message}\n${workspaceContext}`.trim();
+              toast.success(`Connected Google Workspace context (${workspaceTags.join(', ')})`, { id: toastId });
+            } else {
+              toast.dismiss(toastId);
+            }
+          } catch (err: any) {
+            toast.error(`Workspace Context Warning: ${err.message || 'Failed to pull Google context'}`, { id: toastId });
+          }
+        }
+
+        // Keep non-Workspace connector selections attached to the request instead of
+        // silently dropping them when there is no Google Workspace context to append.
+        if (appConnectorTags.length > 0) {
+          const connectorNames = appConnectorTags.map(tag => {
+            const option = WORKSPACE_CONNECTOR_OPTIONS.find(item => item.id === tag) ||
+              CONNECTOR_CATALOG.find(item => item.id === tag);
+            return option && 'label' in option ? option.label : (option && 'name' in option ? option.name : tag);
+          });
+          message = `[Requested connectors: ${connectorNames.join(', ')}. Use only integrations/tools that are actually connected and available. If an integration is unavailable, say so clearly and do not claim to have accessed it.]\n${message}`.trim();
+        }
+      }
+
+      if (attachedFile) {
         try {
-          const workspaceContext = await fetchWorkspaceContextSummary(workspaceTags);
-          if (workspaceContext) {
-            message = `${message}\n${workspaceContext}`.trim();
-            toast.success(`Connected Google Workspace context (${workspaceTags.join(', ')})`, { id: toastId });
+          const aiFile = await readFileForAI(attachedFile);
+          if (aiFile.dataUrl) {
+            // Multimodal image attachment for vision analysis
+            const userQuestion = message || 'Analyze this image and answer any questions about it.';
+            message = `[Attached Image: ${attachedFile.name}]\n[IMAGE_DATA_URL:${aiFile.dataUrl}]\n${userQuestion}`.trim();
           } else {
-            toast.dismiss(toastId);
+            message = `${aiFile.summary}\n${message || `Analyze ${attachedFile.name}`}`.trim();
           }
         } catch (err: any) {
-          toast.error(`Workspace Context Warning: ${err.message || 'Failed to pull Google context'}`, { id: toastId });
+          console.warn('File reading error:', err);
+          message = `[Attached File: ${attachedFile.name} (${formatFileSize(attachedFile.size)})]\n${message || `Analyze ${attachedFile.name}`}`.trim();
         }
       }
-
-      // Keep non-Workspace connector selections attached to the request instead of
-      // silently dropping them when there is no Google Workspace context to append.
-      if (appConnectorTags.length > 0) {
-        const connectorNames = appConnectorTags.map(tag => {
-          const option = WORKSPACE_CONNECTOR_OPTIONS.find(item => item.id === tag) ||
-            CONNECTOR_CATALOG.find(item => item.id === tag);
-          return option && 'label' in option ? option.label : (option && 'name' in option ? option.name : tag);
-        });
-        message = `[Requested connectors: ${connectorNames.join(', ')}. Use only integrations/tools that are actually connected and available. If an integration is unavailable, say so clearly and do not claim to have accessed it.]\n${message}`.trim();
+      if (isThinkHarder) {
+        message = `[Think Harder / Deep Reasoning Mode]\n${message}`;
       }
+      onSubmit(message);
+      clearChatViewDraft();
+      setInput('');
+      setAttachedFile(null);
+      setActiveConnectorTags([]);
+      setShowMentionPicker(false);
+    } finally {
+      isSendingRef.current = false;
     }
-
-    if (attachedFile) {
-      try {
-        const aiFile = await readFileForAI(attachedFile);
-        if (aiFile.dataUrl) {
-          // Multimodal image attachment for vision analysis
-          const userQuestion = message || 'Analyze this image and answer any questions about it.';
-          message = `[Attached Image: ${attachedFile.name}]\n[IMAGE_DATA_URL:${aiFile.dataUrl}]\n${userQuestion}`.trim();
-        } else {
-          message = `${aiFile.summary}\n${message || `Analyze ${attachedFile.name}`}`.trim();
-        }
-      } catch (err: any) {
-        console.warn('File reading error:', err);
-        message = `[Attached File: ${attachedFile.name} (${formatFileSize(attachedFile.size)})]\n${message || `Analyze ${attachedFile.name}`}`.trim();
-      }
-    }
-    if (isThinkHarder) {
-      message = `[Think Harder / Deep Reasoning Mode]\n${message}`;
-    }
-    onSubmit(message);
-    clearChatViewDraft();
-    setInput('');
-    setAttachedFile(null);
-    setActiveConnectorTags([]);
-    setShowMentionPicker(false);
   };
 
   // Smart auto-follow: follow streamed output while the reader stays near the bottom.
@@ -1047,6 +1072,11 @@ export function ChatView({
   }, [isStreamingResponse]);
 
   const lastScrollEventTimeRef = React.useRef<number>(0);
+  const isUserTouchingScrollerRef = React.useRef<boolean>(false);
+  const scrollerCleanupRef = React.useRef<(() => void) | null>(null);
+  const taskIdRef = React.useRef<string | undefined>(taskId);
+  taskIdRef.current = taskId;
+
   const handleConversationScroll = React.useCallback(() => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (lastScrollEventTimeRef.current > 0) {
@@ -1059,6 +1089,9 @@ export function ChatView({
 
     const container = containerRef.current;
     if (!container) return;
+    if (taskIdRef.current) {
+      saveScreenScrollPosition(`chat:${taskIdRef.current}`, container.scrollTop);
+    }
     const nextState = evaluateAutoScrollState({
       scrollTop: container.scrollTop,
       scrollHeight: container.scrollHeight,
@@ -1080,14 +1113,72 @@ export function ChatView({
     const prevEl = containerRef.current;
     const nextEl = (el as HTMLDivElement | null);
     if (prevEl === nextEl) return;
-    if (prevEl) {
-      prevEl.removeEventListener('scroll', handleConversationScroll);
+    if (scrollerCleanupRef.current) {
+      scrollerCleanupRef.current();
+      scrollerCleanupRef.current = null;
     }
     containerRef.current = nextEl;
     if (nextEl) {
+      const onTouchStart = (e: TouchEvent) => {
+        if (e.touches.length > 0) {
+          isUserTouchingScrollerRef.current = true;
+          touchStartYRef.current = e.touches[0].clientY;
+        }
+      };
+      const onTouchMove = (e: TouchEvent) => {
+        if (e.touches.length > 0 && touchStartYRef.current !== null) {
+          const deltaY = e.touches[0].clientY - touchStartYRef.current;
+          // Swiping finger down (scrolling upward to earlier content) pauses auto-scroll immediately
+          if (deltaY > 8) {
+            pauseAutoScroll();
+          } else if (deltaY < -8) {
+            handleConversationScroll();
+          }
+        }
+      };
+      const onTouchEndOrCancel = () => {
+        isUserTouchingScrollerRef.current = false;
+        touchStartYRef.current = null;
+      };
+
       nextEl.addEventListener('scroll', handleConversationScroll, { passive: true });
+      nextEl.addEventListener('touchstart', onTouchStart, { passive: true });
+      nextEl.addEventListener('touchmove', onTouchMove, { passive: true });
+      nextEl.addEventListener('touchend', onTouchEndOrCancel, { passive: true });
+      nextEl.addEventListener('touchcancel', onTouchEndOrCancel, { passive: true });
+
+      scrollerCleanupRef.current = () => {
+        nextEl.removeEventListener('scroll', handleConversationScroll);
+        nextEl.removeEventListener('touchstart', onTouchStart);
+        nextEl.removeEventListener('touchmove', onTouchMove);
+        nextEl.removeEventListener('touchend', onTouchEndOrCancel);
+        nextEl.removeEventListener('touchcancel', onTouchEndOrCancel);
+      };
     }
-  }, [handleConversationScroll]);
+  }, [handleConversationScroll, pauseAutoScroll]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollerCleanupRef.current) {
+        scrollerCleanupRef.current();
+        scrollerCleanupRef.current = null;
+      }
+    };
+  }, []);
+
+  // Restore saved scroll position when revisiting a non-streaming conversation
+  useEffect(() => {
+    if (!taskId || isStreamingResponse) return;
+    const saved = getScreenScrollPosition(`chat:${taskId}`);
+    if (typeof saved === 'number' && saved > 0 && containerRef.current) {
+      requestAnimationFrame(() => {
+        if (containerRef.current && !isStreamingResponse) {
+          containerRef.current.scrollTop = saved;
+          lastScrollTopRef.current = saved;
+        }
+      });
+    }
+  }, [taskId]);
 
   // When a new user message is submitted, reset auto-scroll lock and align to bottom
   const prevStreamingRef = useRef(false);
@@ -1105,17 +1196,18 @@ export function ChatView({
     if (newTurnStarted) {
       resumeAutoScroll();
       requestAnimationFrame(() => {
-        if (containerRef.current && shouldAutoScrollRef.current && !userScrolledUpRef.current) {
+        if (containerRef.current && shouldAutoScrollRef.current && !userScrolledUpRef.current && !isUserTouchingScrollerRef.current) {
           containerRef.current.scrollTop = containerRef.current.scrollHeight;
           lastScrollTopRef.current = containerRef.current.scrollTop;
         }
       });
-    } else if (msgCountIncreased && shouldAutoScrollRef.current && !userScrolledUpRef.current) {
+    } else if (msgCountIncreased && shouldAutoScrollRef.current && !userScrolledUpRef.current && !isUserTouchingScrollerRef.current) {
       requestAnimationFrame(() => {
         if (
           containerRef.current &&
           shouldAutoScrollRef.current &&
           !userScrolledUpRef.current &&
+          !isUserTouchingScrollerRef.current &&
           !hasActiveTextSelection(containerRef.current)
         ) {
           containerRef.current.scrollTop = containerRef.current.scrollHeight;
@@ -1126,7 +1218,7 @@ export function ChatView({
     prevStreamingRef.current = isStreamingResponse;
   }, [isStreamingResponse, displayMessages, resumeAutoScroll]);
 
-  // Keep scroll position at the bottom during active streaming token/step updates ONLY if user hasn't scrolled up or selected text.
+  // Keep scroll position at the bottom during active streaming token/step updates ONLY if user hasn't scrolled up, touched scroller, or selected text.
   // Coalesce frame updates via requestAnimationFrame for 60/120fps smoothness without double synchronous reflows.
   const scrollRafRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1134,6 +1226,7 @@ export function ChatView({
       isStreamingResponse &&
       shouldAutoScrollRef.current &&
       !userScrolledUpRef.current &&
+      !isUserTouchingScrollerRef.current &&
       containerRef.current &&
       !hasActiveTextSelection(containerRef.current)
     ) {
@@ -1144,6 +1237,7 @@ export function ChatView({
             containerRef.current &&
             shouldAutoScrollRef.current &&
             !userScrolledUpRef.current &&
+            !isUserTouchingScrollerRef.current &&
             !hasActiveTextSelection(containerRef.current)
           ) {
             containerRef.current.scrollTop = containerRef.current.scrollHeight;
@@ -1975,22 +2069,6 @@ export function ChatView({
             handleConversationScroll();
           }
         }}
-        onTouchStart={(e) => {
-          if (e.touches.length > 0) {
-            touchStartYRef.current = e.touches[0].clientY;
-          }
-        }}
-        onTouchMove={(e) => {
-          if (e.touches.length > 0 && touchStartYRef.current !== null) {
-            const deltaY = e.touches[0].clientY - touchStartYRef.current;
-            // Swiping finger down (scrolling upward to earlier content)
-            if (deltaY > 8) {
-              pauseAutoScroll();
-            } else if (deltaY < -8 && containerRef.current) {
-              handleConversationScroll();
-            }
-          }
-        }}
       >
         <div
           ref={handleScrollerRef}
@@ -2028,35 +2106,36 @@ export function ChatView({
         </div>
       </div>
 
-      {/* Floating Scroll-to-bottom button with spring entrance/exit */}
-      <AnimatePresence>
-        {showScrollToBottom && (
-          <motion.button
-            key="scroll-to-bottom-fab"
-            type="button"
-            variants={prefersReducedMotion ? WORKSPACE_REDUCED_MOTION_VARIANTS : WORKSPACE_FLOATING_BUTTON_SPRING_VARIANTS}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            onClick={() => scrollToBottom('smooth')}
-            className="absolute bottom-28 sm:bottom-32 right-4 sm:right-8 z-30 flex items-center gap-2 px-3.5 py-2 rounded-full bg-foreground text-background shadow-xl hover:shadow-2xl hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer border border-border/30 backdrop-blur-md will-change-transform"
-            title="Scroll to latest message"
-            aria-label="Scroll to latest message"
-          >
-            <ArrowDown size={14} strokeWidth={2.4} className="shrink-0" />
-            <span className="whitespace-nowrap">{isStreamingResponse ? 'Jump to live response' : 'Scroll to bottom'}</span>
-            {isStreamingResponse && (
-              <span className="w-1.5 h-1.5 rounded-full bg-background/85 ml-0.5 shrink-0" aria-hidden="true" />
-            )}
-          </motion.button>
-        )}
-      </AnimatePresence>
-
       {/* Input Area — cleanly anchored within ChatView column with soft fade scrim */}
       <div 
         className="absolute bottom-0 inset-x-0 px-4 pb-3 pt-7 flex flex-col items-center gap-2 z-30 bg-gradient-to-t from-manus-cream via-manus-cream/95 to-transparent dark:from-background dark:via-background/95 dark:to-transparent pointer-events-none"
         style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
       >
+        {/* Floating Scroll-to-bottom button anchored cleanly above composer so it never blocks touch targets */}
+        <div className="w-full max-w-3xl flex justify-end px-1 pointer-events-none">
+          <AnimatePresence>
+            {showScrollToBottom && (
+              <motion.button
+                key="scroll-to-bottom-fab"
+                type="button"
+                variants={prefersReducedMotion ? WORKSPACE_REDUCED_MOTION_VARIANTS : WORKSPACE_FLOATING_BUTTON_SPRING_VARIANTS}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                onClick={() => scrollToBottom('smooth')}
+                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground text-background shadow-xl hover:shadow-2xl hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer border border-border/30 backdrop-blur-md"
+                title="Scroll to latest message"
+                aria-label="Scroll to latest message"
+              >
+                <ArrowDown size={14} strokeWidth={2.4} className="shrink-0" />
+                <span className="whitespace-nowrap">{isStreamingResponse ? 'Jump to live response' : 'Scroll to bottom'}</span>
+                {isStreamingResponse && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-background/85 ml-0.5 shrink-0" aria-hidden="true" />
+                )}
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
         {(attachedFile || isThinkHarder) && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
             {isThinkHarder && (
@@ -2095,6 +2174,7 @@ export function ChatView({
         <div 
           data-testid="manus-input-container"
           data-listening={isListening ? "true" : "false"}
+          data-video-search-trigger={isListening && isVideoSearchTriggerActive ? "true" : "false"}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -2149,6 +2229,13 @@ export function ChatView({
               window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
               handleSend();
             }}
+          />
+          <DynamicVoiceWaveform
+            isListening={isListening}
+            waveformBars={voiceWaveformBars}
+            audioLevel={voiceAudioLevel}
+            isVideoSearchTriggerActive={isVideoSearchTriggerActive}
+            silenceTimeoutSeconds={normalizeVideoSearchSilenceTimeout(getSettings().videoSearchSilenceTimeout)}
           />
 
           {/* Composer Edit Mode Bar when editing a previous user message */}
@@ -2334,16 +2421,20 @@ export function ChatView({
                   if (listening) {
                     speechBaseInputRef.current = input.trim();
                   } else {
+                    setIsVideoSearchTriggerActive(false);
                     setInterimSpeech('');
                     setVoiceAudioLevel(0);
                     setVoiceFrequencyBands([0, 0, 0, 0, 0]);
+                    setVoiceWaveformBars([]);
                   }
                 }}
+                onVideoSearchTriggerActiveChange={setIsVideoSearchTriggerActive}
                 onInterimChange={(interim) => {
                   setInterimSpeech(interim);
                 }}
                 onAudioLevelChange={setVoiceAudioLevel}
                 onFrequencyDataChange={setVoiceFrequencyBands}
+                onWaveformBarsChange={setVoiceWaveformBars}
                 onTranscript={(dictatedText) => {
                   const base = speechBaseInputRef.current;
                   setInput(formatSpeechAutoFill(base, dictatedText));

@@ -54,6 +54,7 @@ export interface UserSettings {
   enableHandsFreeVoice?: boolean; // Mic input immediately sends to Gemini and plays audio
   autoSubmitVoiceAfterSilence?: boolean; // Automatically submit speech to AI if user remains silent for > 7s
   autoSubmitSilenceDelay?: number; // Inactivity delay in seconds (default: 7)
+  videoSearchSilenceTimeout?: number; // Automatically stop video search listening mode after N seconds of silence (default: 5)
 
   // Security, Authorization & Permissions
   toolApprovalPolicy?: 'ask_all' | 'ask_sensitive' | 'auto_approve';

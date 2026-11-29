@@ -30,7 +30,7 @@ export function getVoiceCallStatusLabel(state: VoiceCallState): string {
 }
 
 const SEARCH_INTENT_PATTERN =
-  /\b(weather|forecast|temperature|rain|humidity|news|latest|today|current|price|stock|score|search|look up|find online|google|email|gmail|calendar|schedule|drive|file|sheet|document)\b/i;
+  /\b(weather|forecast|temperature|rain|humidity|news|latest|today|current|price|stock|score|search|look up|find online|google|email|gmail|calendar|schedule|drive|file|sheet|document|videos?|youtube|vlog|trailer|upload(?:ed|s)?)\b/i;
 
 export function detectVoiceSearchIntent(query: string): boolean {
   const normalized = (query || '').trim();

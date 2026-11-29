@@ -1,7 +1,10 @@
 import React, { useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
+import { FileText } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
+import { TaskNotesPanel } from './components/agent/TaskNotesPanel';
+import { getLocalTaskNote, TASK_NOTES_UPDATED_EVENT } from './lib/taskNotesService';
 import { useAgentTask } from './hooks/useAgentTask';
 import { useWebsiteBuilder } from './hooks/useWebsiteBuilder';
 import { BlinkProvider, BlinkAuthProvider, useBlinkAuth } from '@blinkdotnew/react';
@@ -17,6 +20,12 @@ import {
 import { startRecoveryMonitoring } from './lib/recoveryController';
 import { getSettings } from './lib/settingsStore';
 import { applyViewDensityToDocument } from './lib/viewDensity';
+import {
+  evaluateEdgeSwipeGesture,
+  initMobileViewportSync,
+  isWithinHorizontalScrollable,
+  triggerLightHaptic,
+} from './lib/touchOptimization';
 
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import {
@@ -71,7 +80,7 @@ function RouteLoadingFallback() {
 const PROJECT_ID = (import.meta as any).env?.VITE_BLINK_PROJECT_ID || 'manus-agent-clone-tkzhogvs';
 const PUBLISHABLE_KEY = (import.meta as any).env?.VITE_BLINK_PUBLISHABLE_KEY || '';
 
-// Wrapper for ChatView to handle params
+// Wrapper for ChatView to handle params and per-task persistent markdown notes
 function TaskView({ 
   useAgentTaskResult, 
   onReset 
@@ -81,12 +90,38 @@ function TaskView({
 }) {
   const { taskId } = useParams();
   const { loadTask, resetTask, stopTask, currentTask, messages, steps, reorderSteps, result, chartData, taskStatus, phase, exportToPDF, sendMessage, editMessage, appendVoiceExchange, isLoading, activities } = useAgentTaskResult;
+  const activeTaskId = taskId || useAgentTaskResult.taskId || '';
+  const [isNotesOpen, setIsNotesOpen] = React.useState(false);
+  const [hasNote, setHasNote] = React.useState(() => Boolean(activeTaskId && getLocalTaskNote(activeTaskId)?.content?.trim()));
 
   useEffect(() => {
     if (taskId) {
       loadTask(taskId);
     }
   }, [taskId]);
+
+  useEffect(() => {
+    setHasNote(Boolean(activeTaskId && getLocalTaskNote(activeTaskId)?.content?.trim()));
+    const handleNotesEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail || detail.taskId === activeTaskId) {
+        setHasNote(Boolean(activeTaskId && getLocalTaskNote(activeTaskId)?.content?.trim()));
+      }
+    };
+    window.addEventListener(TASK_NOTES_UPDATED_EVENT, handleNotesEvent);
+    return () => window.removeEventListener(TASK_NOTES_UPDATED_EVENT, handleNotesEvent);
+  }, [activeTaskId]);
+
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setIsNotesOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
 
   if (!currentTask && !taskId) return null;
 
@@ -96,25 +131,66 @@ function TaskView({
       description="We encountered a problem loading this chat session. You can try reloading the view or creating a new task."
       onReset={resetTask}
     >
-      <ChatView
-        taskId={taskId || useAgentTaskResult.taskId}
-        activities={activities}
-        prompt={currentTask?.prompt || ''}
-        messages={messages}
-        steps={steps}
-        onReorderSteps={reorderSteps}
-        result={result}
-        chartData={chartData}
-        status={isLoading && taskStatus === 'idle' ? 'running' : taskStatus as any}
-        phase={phase}
-        onReset={onReset}
-        onExport={exportToPDF}
-        onSubmit={sendMessage}
-        onEditMessage={editMessage}
-        onVoiceExchangeComplete={appendVoiceExchange}
-        onStop={stopTask}
-        isLoading={isLoading}
-      />
+      <div className="flex h-full w-full min-w-0 relative overflow-hidden">
+        <div className="flex-1 min-w-0 h-full relative flex flex-col">
+          {activeTaskId && (
+            <div className="absolute top-3 right-3 sm:right-5 z-30 pointer-events-auto">
+              <button
+                type="button"
+                data-testid="task-notes-toggle-btn"
+                onClick={() => setIsNotesOpen((prev) => !prev)}
+                aria-expanded={isNotesOpen}
+                aria-label={isNotesOpen ? 'Hide task notes' : 'Open task notes'}
+                title="Task Markdown Notes (Alt+N)"
+                className={
+                  isNotesOpen
+                    ? 'inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] text-xs font-semibold shadow-sm hover:opacity-90 active:scale-[0.98] transition-[transform,opacity] cursor-pointer'
+                    : 'inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#FFFFFF]/95 dark:bg-[#141414]/95 backdrop-blur-md text-[#000000] dark:text-[#FFFFFF] border border-[#E0E0E0] dark:border-[#2E2E2E] hover:border-[#000000] dark:hover:border-[#FFFFFF] text-xs font-semibold shadow-xs active:scale-[0.98] transition-[transform,border-color] cursor-pointer'
+                }
+              >
+                <FileText size={14} />
+                <span>Notes</span>
+                {hasNote && !isNotesOpen && (
+                  <span
+                    aria-label="Has saved notes"
+                    className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF]"
+                  />
+                )}
+              </button>
+            </div>
+          )}
+
+          <ChatView
+            taskId={activeTaskId}
+            activities={activities}
+            prompt={currentTask?.prompt || ''}
+            messages={messages}
+            steps={steps}
+            onReorderSteps={reorderSteps}
+            result={result}
+            chartData={chartData}
+            status={isLoading && taskStatus === 'idle' ? 'running' : taskStatus as any}
+            phase={phase}
+            onReset={onReset}
+            onExport={exportToPDF}
+            onSubmit={sendMessage}
+            onEditMessage={editMessage}
+            onVoiceExchangeComplete={appendVoiceExchange}
+            onStop={stopTask}
+            isLoading={isLoading}
+          />
+        </div>
+
+        {activeTaskId && (
+          <TaskNotesPanel
+            taskId={activeTaskId}
+            taskTitle={currentTask?.prompt || ''}
+            isOpen={isNotesOpen}
+            onClose={() => setIsNotesOpen(false)}
+            onNotePresenceChange={setHasNote}
+          />
+        )}
+      </div>
     </ErrorBoundary>
   );
 }
@@ -249,6 +325,77 @@ function AppContent() {
     window.addEventListener('manus_settings_updated', handleSettingsUpdated);
     return () => window.removeEventListener('manus_settings_updated', handleSettingsUpdated);
   }, []);
+
+  // Synchronize Android/iOS VisualViewport & virtual keyboard height so composers never get covered
+  React.useEffect(() => {
+    return initMobileViewportSync();
+  }, []);
+
+  // Conflict-free left-edge swipe to open mobile sidebar drawer on touchscreen devices
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let tracking = false;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (isSidebarOpen || activePanel || window.innerWidth >= 1024 || e.touches.length !== 1) {
+        tracking = false;
+        return;
+      }
+      const touch = e.touches[0];
+      if (touch.clientX > 28) {
+        tracking = false;
+        return;
+      }
+      if (isWithinHorizontalScrollable(e.target)) {
+        tracking = false;
+        return;
+      }
+      // Do not open sidebar while a modal/dialog/context menu is open
+      if (document.querySelector('[data-testid="message-context-menu"], [role="dialog"], [role="alertdialog"]')) {
+        tracking = false;
+        return;
+      }
+      startX = touch.clientX;
+      startY = touch.clientY;
+      startTime = Date.now();
+      tracking = true;
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (!tracking || e.changedTouches.length === 0) return;
+      tracking = false;
+      const touch = e.changedTouches[0];
+      if (
+        evaluateEdgeSwipeGesture({
+          mode: 'open',
+          startX,
+          startY,
+          endX: touch.clientX,
+          endY: touch.clientY,
+          durationMs: Date.now() - startTime,
+        })
+      ) {
+        triggerLightHaptic(10);
+        setIsSidebarOpen(true);
+      }
+    };
+
+    const onTouchCancel = () => {
+      tracking = false;
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [isSidebarOpen, activePanel]);
 
   // Initialize Ultra-Lite Performance Engine (2GB RAM Android Target) & adaptive battery/visibility hooks
   React.useEffect(() => {
@@ -452,7 +599,7 @@ function AppContent() {
   const hasSentMessage = !isHomePage || isWebsiteActive || Boolean(agentTask.currentTask) || agentTask.messages.length > 0 || agentTask.isLoading;
 
   return (
-    <div className="flex h-[100dvh] w-full max-w-full bg-background overflow-hidden">
+    <div className="flex h-[100dvh] h-[var(--app-viewport-height,100dvh)] w-full max-w-full bg-background overflow-hidden">
       <Sidebar 
         isOpen={isSidebarOpen} 
         onToggle={handleToggleSidebar} 
@@ -487,7 +634,8 @@ function AppContent() {
         {!isWebsiteActive && (
           <Topbar 
             onToggleSidebar={handleToggleSidebar}
-            onOpenHistory={handleOpenHistory} 
+            onOpenHistory={handleOpenHistory}
+            onSelectTask={(id) => navigate(`/task/${id}`)}
             onNewTask={handleReset}
             onOpenSettings={handleOpenSettings}
             onExport={agentTask.exportToPDF}

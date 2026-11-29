@@ -16,7 +16,8 @@ import {
   detectCurrencyQuery,
   detectWeatherCity,
 } from '../realtimeDataService';
-import { QueryCategory, QueryRouteDecision } from './types';
+import { QueryCategory, QueryRouteDecision, VideoSearchQueryContext } from './types';
+import { parseVoiceVideoSearchTrigger } from '../../src/lib/voiceVideoSearch';
 
 export const CATEGORY_TTL_MS: Record<QueryCategory, number> = {
   general_knowledge: 24 * 60 * 60 * 1000, // 24 hours
@@ -193,10 +194,75 @@ function isStaticHistoricalOrConceptualQuery(clean: string): boolean {
   return false;
 }
 
+
+const VIDEO_INTENT_RE = /\b(videos?|vids?|youtube|yt|channel|vlog|upload(?:ed|s)?|clip|stream(?:s|er)?|trailer)\b/i;
+const CURRENT_INTENT_RE = /\b(latest|current|currently|today|recent|recently|newest|new|trending|live|this\s+(?:week|month|year))\b/i;
+const FILLER_RE = /\b(please|pls|can\s+you|could\s+you|show\s+me|find|give\s+me|tell\s+me|what\s+is|what's|whats|the|a|an|of|for|me|some|any|on|about)\b/gi;
+const VOICE_WAKE_PREFIX_RE = /^(?:(?:hey|ok|okay|hi|yo)\s+(?:deku|deku\s+ai|assistant|ai)[,\s]+)+/i;
+const VOICE_VIDEO_COMMAND_WRAPPER_RE =
+  /^(?:(?:video|youtube|yt)\s+search(?:\s+(?:for|about|of|on))?|(?:search|look\s+up|pull\s+up|bring\s+up|fetch|watch|play)\s+(?:(?:youtube|yt)\s+)?(?:for|about|of)?|(?:open|launch|go\s+to|start)\s+(?:youtube|yt)\s+(?:and\s+)?(?:search|find|play|watch|look\s+for)(?:\s+(?:for|a|the))?)\s+/i;
+
+/**
+ * Turns a short natural-language or voice-to-text video request into a YouTube search phrase.
+ * "Latest MrBeast video" -> "Latest MrBeast video youtube"
+ * "Techno gamer current video" -> "Techno gamer current video youtube"
+ * With voice context { rawTopic: "MrBeast", preferLatest: true } -> "MrBeast latest video youtube"
+ */
+export function expandVideoSearchQuery(
+  clean: string,
+  context?: VideoSearchQueryContext
+): string {
+  const rawInput = context?.rawTopic?.trim()
+    ? context.rawTopic.trim()
+    : String(clean || '')
+        .replace(VOICE_WAKE_PREFIX_RE, '')
+        .replace(VOICE_VIDEO_COMMAND_WRAPPER_RE, '')
+        .trim();
+
+  const core = rawInput
+    .replace(FILLER_RE, ' ')
+    .replace(/[?!.,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const hasCurrent =
+    Boolean(context?.preferLatest) ||
+    CURRENT_INTENT_RE.test(clean) ||
+    CURRENT_INTENT_RE.test(rawInput);
+
+  const parts = core ? [core] : [];
+  if (hasCurrent && !/\b(latest|current)\b/i.test(core)) parts.push('latest');
+  if (!/\bvideo/i.test(core)) parts.push('video');
+  if (!/\byoutube\b/i.test(core)) parts.push('youtube');
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Classifies a video or voice-activated video query into a video request, or returns undefined.
+ */
+export function detectVideoRequest(
+  clean: string,
+  context?: VideoSearchQueryContext
+): { topic: string } | undefined {
+  if (context?.rawTopic?.trim()) {
+    const topic = expandVideoSearchQuery(clean, context);
+    return topic ? { topic } : undefined;
+  }
+  if (!VIDEO_INTENT_RE.test(clean)) return undefined;
+  return { topic: expandVideoSearchQuery(clean, context) };
+}
+
+export interface RouteQueryOptions {
+  videoSearchContext?: VideoSearchQueryContext;
+}
+
 /**
  * Classifies a user prompt into one of the 7 RTIE routing categories and prepares search queries.
  */
-export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
+export function routeQueryIntent(
+  rawQuery: string,
+  options?: RouteQueryOptions
+): QueryRouteDecision {
   const clean = String(rawQuery || '')
     .replace(/\[IMAGE_DATA_URL:[^\]]+\]\s*/gi, '')
     .replace(/\[Attached Image:[^\]]*\]\s*/gi, '')
@@ -204,7 +270,7 @@ export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
     .replace(/^\[Think Harder[^\]]*\]\s*/i, '')
     .trim();
 
-  if (!clean) {
+  if (!clean && !options?.videoSearchContext?.rawTopic?.trim()) {
     return {
       category: 'general_knowledge',
       requiresLiveResearch: false,
@@ -216,8 +282,24 @@ export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
     };
   }
 
+  // Detect explicit voice-activated or command-style video search context early
+  // so scientific/historical video searches (e.g. "video search photosynthesis") are not short-circuited.
+  const parsedVideoTrigger = parseVoiceVideoSearchTrigger(clean);
+  const explicitCommandVideoContext: VideoSearchQueryContext | undefined =
+    options?.videoSearchContext?.rawTopic?.trim()
+      ? options.videoSearchContext
+      : parsedVideoTrigger.triggered && parsedVideoTrigger.triggerPhrase !== 'latest video'
+        ? {
+            source: options?.videoSearchContext?.source || 'text',
+            rawTopic: parsedVideoTrigger.rawTopic,
+            triggerPhrase: parsedVideoTrigger.triggerPhrase,
+            preferLatest: parsedVideoTrigger.isCurrentRequest,
+            originalTranscript: parsedVideoTrigger.originalTranscript,
+          }
+        : undefined;
+
   // 1. Check greetings, self-identity, pure math, or timeless historical facts -> A. general_knowledge
-  if (isSimpleGreetingOrSelfIdentity(clean)) {
+  if (!explicitCommandVideoContext && isSimpleGreetingOrSelfIdentity(clean)) {
     return {
       category: 'general_knowledge',
       requiresLiveResearch: false,
@@ -229,7 +311,7 @@ export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
     };
   }
 
-  if (isPureMathOrLogicQuery(clean)) {
+  if (!explicitCommandVideoContext && isPureMathOrLogicQuery(clean)) {
     return {
       category: 'general_knowledge',
       requiresLiveResearch: false,
@@ -241,7 +323,7 @@ export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
     };
   }
 
-  if (isStaticHistoricalOrConceptualQuery(clean)) {
+  if (!explicitCommandVideoContext && isStaticHistoricalOrConceptualQuery(clean)) {
     return {
       category: 'general_knowledge',
       requiresLiveResearch: false,
@@ -342,6 +424,31 @@ export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
     };
   }
 
+  // 4b. Voice-activated / explicit video searches or recency-cued video requests -> YouTube search
+  const videoEarly = detectVideoRequest(clean, explicitCommandVideoContext);
+  if (
+    videoEarly &&
+    (Boolean(explicitCommandVideoContext) ||
+      CURRENT_INTENT_RE.test(clean) ||
+      /\b(202[5-9]|203\d)\b/.test(clean))
+  ) {
+    return {
+      category: 'current_information',
+      requiresLiveResearch: true,
+      confidence: explicitCommandVideoContext?.source === 'voice' ? 0.96 : 0.94,
+      reason: explicitCommandVideoContext
+        ? 'Voice-activated or explicit video search request; searching YouTube for matching uploads.'
+        : 'Current video request; searching YouTube for the latest matching uploads.',
+      searchQueries: [videoEarly.topic, clean].filter(Boolean),
+      extractedEntities: {
+        targetUrls,
+        videoRequest: videoEarly,
+        ...(explicitCommandVideoContext ? { videoSearchContext: explicitCommandVideoContext } : {}),
+      },
+      freshnessTtlMs: CATEGORY_TTL_MS.current_information,
+    };
+  }
+
   // 5. Check E. news (Today's news, AI news, breaking headlines, world/tech/science news)
   if (
     /\b(news|headlines|breaking|top\s+stories|today'?s\s+.*news|ai\s+news|tech\s+news|world\s+news|india\s+news|space\s+news|what\s+happened\s+today|what's\s+happening|whats\s+happening|press\s+release|journalism)\b/i.test(
@@ -400,14 +507,18 @@ export function routeQueryIntent(rawQuery: string): QueryRouteDecision {
     ) ||
     /\b(202[5-9]|203\d)\b/.test(clean)
   ) {
+    const videoRequest = detectVideoRequest(clean);
     return {
       category: 'current_information',
       requiresLiveResearch: true,
       confidence: 0.92,
-      reason: 'Query depends on current facts, live temporal state, or post-cutoff information.',
-      searchQueries: [clean],
+      reason: videoRequest
+        ? 'Current video request; searching YouTube for the latest matching uploads.'
+        : 'Query depends on current facts, live temporal state, or post-cutoff information.',
+      searchQueries: videoRequest ? [videoRequest.topic, clean] : [clean],
       extractedEntities: {
         targetUrls,
+        videoRequest,
       },
       freshnessTtlMs: CATEGORY_TTL_MS.current_information,
     };

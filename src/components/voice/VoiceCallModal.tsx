@@ -23,6 +23,10 @@ import {
   SentenceStreamQueue,
 } from '@/lib/voiceCallEngine';
 import { matchVoiceCommand, executeOpenUrl, executeDeviceCommand } from '@/lib/voiceCommands';
+import {
+  parseVoiceVideoSearchTrigger,
+  toVideoSearchQueryContextPayload,
+} from '@/lib/voiceVideoSearch';
 import { extractWeatherQuery, fetchWeatherByCity, type WeatherData } from '@/lib/weatherService';
 import { speakCleanHumanVoice, stopCleanSpeech } from '@/lib/speechSynthesis';
 import { createConversation, saveMessage } from '@/lib/chatDatabase';
@@ -514,8 +518,12 @@ export function VoiceCallModal({
         onVoiceExchangeComplete?.(query, replyClean);
       };
 
-      // 1. Check built-in voice commands (open website / device controls)
-      const voiceCmd = matchVoiceCommand(query);
+      // 1. Check voice-activated video search triggers before built-in navigation commands
+      const voiceVideoTrigger = parseVoiceVideoSearchTrigger(query);
+      const voiceVideoPayload = toVideoSearchQueryContextPayload(voiceVideoTrigger);
+
+      // 1b. Check built-in voice commands (open website / device controls)
+      const voiceCmd = voiceVideoTrigger.triggered ? null : matchVoiceCommand(query);
       if (voiceCmd?.matched) {
         if ((voiceCmd.action === 'open_url' || voiceCmd.action === 'search') && voiceCmd.url) {
           executeOpenUrl(voiceCmd.url);
@@ -560,7 +568,7 @@ export function VoiceCallModal({
         return;
       }
 
-      setCallState(detectVoiceSearchIntent(query) ? 'searching' : 'thinking');
+      setCallState(voiceVideoTrigger.triggered || detectVoiceSearchIntent(query) ? 'searching' : 'thinking');
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -583,7 +591,11 @@ export function VoiceCallModal({
         const memoryContext = await longTermMemory
           .getRelevantContext(activeUserId, query)
           .catch(() => '');
-        const historyPayload = buildBackendHistory(query);
+        const effectiveVoiceQuery =
+          voiceVideoTrigger.triggered && voiceVideoTrigger.queryContext
+            ? voiceVideoTrigger.queryContext
+            : query;
+        const historyPayload = buildBackendHistory(effectiveVoiceQuery);
 
         const baseSystemInstruction =
           `You are a warm, intelligent voice assistant in a live full-screen voice call. Give concise, natural, clear spoken responses in 2 to 4 sentences without markdown tables, code fences, or bullet symbols. Answer the user's question directly without prepending unsolicited greetings or self-introductions; only greet when the user greets you, and only mention your name (Deku AI) if explicitly asked who you are.\n\n${MEMORY_BEHAVIOR_POLICY}`;
@@ -604,6 +616,7 @@ export function VoiceCallModal({
             messages: historyPayload,
             systemInstruction,
             mode: 'chat',
+            ...(voiceVideoPayload ? { videoSearchContext: voiceVideoPayload } : {}),
           }),
           signal: controller.signal,
         });

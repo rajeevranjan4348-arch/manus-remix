@@ -814,6 +814,20 @@
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["eventId", "seq", "userId", "type", "title", "message", "severity", "notifyUser", "createdAt"]
+    },
+    "TaskNote": {
+      "title": "TaskNote",
+      "description": "Persistent per-user markdown note associated with a specific agent task",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "maxLength": 50000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["noteId", "taskId", "userId", "content", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -916,6 +930,10 @@
     "/users/{userId}/sync_events/{eventId}": {
       "schema": "SyncEvent",
       "description": "Stores append-only per-user live cross-device sync and notification events"
+    },
+    "/users/{userId}/task_notes/{noteId}": {
+      "schema": "TaskNote",
+      "description": "Stores persistent per-user markdown notes associated with specific agent tasks"
     },
     "/projects/{projectId}": {
       "schema": "Project",

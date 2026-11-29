@@ -89,6 +89,7 @@ const SettingsModal = React.lazy(loadSettingsModal);
 const TagAnalyticsModal = React.lazy(loadTagAnalyticsModal);
 
 import type { ActiveWorkspacePanel } from '@/lib/panelNavigation';
+import { evaluateEdgeSwipeGesture, triggerLightHaptic } from '@/lib/touchOptimization';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -549,11 +550,43 @@ export const Sidebar = React.memo(function Sidebar({
     dismissSidebarOnMobile();
   };
 
+  const sidebarSwipeStartRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleSidebarTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
+    if (e.touches.length !== 1) {
+      sidebarSwipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    sidebarSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const handleSidebarTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = sidebarSwipeStartRef.current;
+    sidebarSwipeStartRef.current = null;
+    if (!start || e.changedTouches.length === 0) return;
+    const touch = e.changedTouches[0];
+    if (
+      evaluateEdgeSwipeGesture({
+        mode: 'close',
+        startX: start.x,
+        startY: start.y,
+        endX: touch.clientX,
+        endY: touch.clientY,
+        durationMs: Date.now() - start.time,
+      })
+    ) {
+      triggerLightHaptic(8);
+      dismissSidebarOnMobile();
+    }
+  };
+
   return (
     <>
       {/* Collapsed Sidebar (Icon Mode) vs Expanded Sidebar */}
       {!isOpen ? (
-      <aside className="w-16 h-screen border-r border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#111111] flex flex-col items-center py-6 hidden lg:flex shrink-0 transition-colors">
+      <aside className="w-16 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#111111] flex flex-col items-center py-6 hidden lg:flex shrink-0 transition-colors">
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -730,10 +763,18 @@ export const Sidebar = React.memo(function Sidebar({
       {/* Mobile Backdrop */}
       <div 
         onClick={onCloseSidebar || onToggle}
-        className="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-xs transition-opacity duration-100 ease-out animate-in fade-in"
+        className="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-xs transition-opacity duration-100 ease-out animate-in fade-in touch-none overscroll-contain"
       />
 
-      <aside data-spring-transition="true" className="w-[82vw] max-w-[280px] sm:w-64 h-screen border-r border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#111111] flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 transition-[transform,width,colors] duration-150 ease-out shadow-2xl lg:shadow-none workspace-drawer-spring-left lg:animate-none gpu-accelerated">
+      <aside
+        data-spring-transition="true"
+        onTouchStart={handleSidebarTouchStart}
+        onTouchEnd={handleSidebarTouchEnd}
+        onTouchCancel={() => {
+          sidebarSwipeStartRef.current = null;
+        }}
+        className="w-[82vw] max-w-[280px] sm:w-64 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#111111] flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 transition-[transform,width,colors] duration-150 ease-out shadow-2xl lg:shadow-none workspace-drawer-spring-left lg:animate-none gpu-accelerated overscroll-contain touch-pan-y"
+      >
         {/* Header with Logo and Close Toggle */}
         <div className="p-4 sm:p-5 flex items-center justify-between">
           <ManusLogo showBadge={true} />
@@ -1240,7 +1281,10 @@ export const Sidebar = React.memo(function Sidebar({
         </div>
 
         {/* User Profile & Settings Footer */}
-        <div className="p-3 border-t border-border/40 bg-card/30 mt-auto">
+        <div
+          className="p-3 border-t border-border/40 bg-card/30 mt-auto"
+          style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
+        >
           {fbUser ? (
             <div
               data-testid="sidebar-profile-card"

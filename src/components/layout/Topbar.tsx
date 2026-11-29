@@ -19,10 +19,13 @@ import {
   preloadHistoryPanel,
   preloadSettingsModal,
 } from '@/lib/instantPreload';
+import { createActionTapGuard } from '@/lib/touchOptimization';
+import { GlobalTaskSearch } from '@/components/layout/GlobalTaskSearch';
 
 interface TopbarProps {
   onToggleSidebar?: () => void;
   onOpenHistory?: () => void;
+  onSelectTask?: (taskId: string) => void;
   onNewTask?: () => void;
   onOpenSettings?: () => void;
   onExport?: (format?: ChatExportFormat) => void;
@@ -36,7 +39,7 @@ const MODELS = [
   { id: 'claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', badge: 'Code', desc: 'Advanced coding & data synthesis', icon: Cpu },
 ];
 
-export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistory, onNewTask, onOpenSettings, onExport, showNewTask }: TopbarProps) {
+export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistory, onSelectTask, onNewTask, onOpenSettings, onExport, showNewTask }: TopbarProps) {
   const location = useLocation();
   const prefersReducedMotion = useReducedMotion();
   const isAtHome = location.pathname === '/';
@@ -70,6 +73,17 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
   const [generationMode, setGenerationMode] = useState<'chat' | 'website' | 'work'>('chat');
   const dropdownRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const robotTapGuardRef = useRef(createActionTapGuard(400));
+  const newTaskTapGuardRef = useRef(createActionTapGuard(450));
+  const happyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (happyTimerRef.current !== null) {
+        window.clearTimeout(happyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (robotSettings.robotPaused) return;
@@ -90,16 +104,16 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
   }, [robotSettings.robotPaused]);
 
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
+    function handlePointerOutside(event: PointerEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setShowOverflowMenu(false);
       }
     }
     if (showOverflowMenu) {
-      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
     }
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handlePointerOutside);
     };
   }, [showOverflowMenu]);
 
@@ -143,24 +157,30 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
   }, []);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    if (!isOpen) return;
+    const handlePointerOutside = (e: PointerEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setIsOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
+    return () => document.removeEventListener('pointerdown', handlePointerOutside);
+  }, [isOpen]);
 
   const handleRobotTap = () => {
+    if (!robotTapGuardRef.current.canFire()) return;
     setIsHappyExpression(true);
     toast.success("Robot is happy! 😊", {
       icon: "😊",
       duration: 2500,
     });
     window.dispatchEvent(new CustomEvent('manus_open_settings', { detail: { tab: 'robot' } }));
-    setTimeout(() => {
+    if (happyTimerRef.current !== null) {
+      window.clearTimeout(happyTimerRef.current);
+    }
+    happyTimerRef.current = window.setTimeout(() => {
       setIsHappyExpression(false);
+      happyTimerRef.current = null;
     }, 3500);
   };
 
@@ -186,9 +206,12 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
     : WORKSPACE_DROPDOWN_SPRING_VARIANTS;
 
   return (
-    <header className="h-16 bg-manus-cream/90 dark:bg-background/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40">
-      {/* Left section: Sidebar toggle */}
-      <div className="flex items-center gap-3 z-10">
+    <header
+      className="min-h-16 bg-manus-cream/90 dark:bg-background/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40 shrink-0"
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      {/* Left section: Sidebar toggle & Global task search */}
+      <div className="flex items-center gap-2 sm:gap-3 z-10">
         {onToggleSidebar && (
           <button
             onClick={onToggleSidebar}
@@ -199,6 +222,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             <PanelLeft size={22} strokeWidth={2.4} />
           </button>
         )}
+        <GlobalTaskSearch onSelectTask={onSelectTask} onOpenHistory={onOpenHistory} />
       </div>
 
       {/* Middle section: Centered Model Selection on Home OR Interactive Robot Head on Chat Page */}
@@ -325,6 +349,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
           <button
             type="button"
             onClick={() => {
+              if (!newTaskTapGuardRef.current.canFire()) return;
               setShowOverflowMenu(false);
               if (onNewTask) {
                 onNewTask();

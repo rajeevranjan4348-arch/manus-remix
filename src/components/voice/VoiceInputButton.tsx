@@ -9,6 +9,14 @@ import { getSettings } from '@/lib/settingsStore';
 import { emitRobotEvent } from '@/hooks/useRobotStateController';
 import { MicrophonePermissionModal } from './MicrophonePermissionModal';
 import { checkMicrophonePermissionState } from '@/lib/permissionsManager';
+import {
+  computeDynamicWaveformBars,
+  isVoiceVideoSearchTriggerActive,
+  normalizeVideoSearchSilenceTimeout,
+  parseVoiceVideoSearchTrigger,
+  setPendingVoiceVideoContext,
+  type VoiceVideoSearchContext,
+} from '@/lib/voiceVideoSearch';
 
 interface VoiceInputButtonProps {
   onTranscript: (text: string) => void;
@@ -16,9 +24,12 @@ interface VoiceInputButtonProps {
   onListeningStateChange?: (isListening: boolean) => void;
   onAudioLevelChange?: (level: number) => void;
   onFrequencyDataChange?: (bands: number[]) => void;
+  onWaveformBarsChange?: (bars: number[]) => void;
   onAutoSubmit?: (text: string) => void;
   onExecuteCommand?: (cmd: VoiceCommandResult) => void;
   onRequestApproval?: (cmd: VoiceCommandResult) => void;
+  onVideoSearchTrigger?: (context: VoiceVideoSearchContext) => void;
+  onVideoSearchTriggerActiveChange?: (active: boolean) => void;
   className?: string;
   size?: number;
   autoSubmitOnSpeech?: boolean;
@@ -138,18 +149,23 @@ export function VoiceInputButton({
   onListeningStateChange,
   onAudioLevelChange,
   onFrequencyDataChange,
+  onWaveformBarsChange,
   onAutoSubmit,
   onExecuteCommand,
   onRequestApproval,
+  onVideoSearchTrigger,
+  onVideoSearchTriggerActiveChange,
   className,
   size = 18,
   autoSubmitOnSpeech = false,
 }: VoiceInputButtonProps) {
   const [isListening, setIsListening] = useState(false);
+  const [isVideoSearchActive, setIsVideoSearchActive] = useState(false);
   const [showPermissionModal, setShowPermissionModal] = useState(false);
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const recognitionRef = useRef<any>(null);
   const isListeningRef = useRef<boolean>(false);
+  const videoSearchActiveRef = useRef<boolean>(false);
   const isExplicitStopRef = useRef<boolean>(false);
   const isRestartingRef = useRef<boolean>(false);
   const sessionCommittedTranscriptRef = useRef<string>('');
@@ -158,13 +174,23 @@ export function VoiceInputButton({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const silenceTimerRef = useRef<any>(null);
+  const videoSearchSilenceTimerRef = useRef<any>(null);
+  const lastVideoSearchSpeechResetRef = useRef<number>(0);
   const lastTranscriptRef = useRef<string>('');
+
+  const clearVideoSearchSilenceTimer = () => {
+    if (videoSearchSilenceTimerRef.current) {
+      clearTimeout(videoSearchSilenceTimerRef.current);
+      videoSearchSilenceTimerRef.current = null;
+    }
+  };
 
   const clearSilenceTimer = () => {
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
+    clearVideoSearchSilenceTimer();
   };
 
   const stopAudioMeter = () => {
@@ -186,41 +212,17 @@ export function VoiceInputButton({
     setAudioLevel(0);
     onAudioLevelChange?.(0);
     onFrequencyDataChange?.([0, 0, 0, 0, 0]);
+    onWaveformBarsChange?.([]);
   };
 
-  const startAudioMeter = async () => {
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      audioContextRef.current = ctx;
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.72;
-      source.connect(analyser);
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-      const checkVolume = () => {
-        if (!analyser) return;
-        analyser.getByteFrequencyData(dataArray);
-        let sum = 0;
-        for (let i = 0; i < dataArray.length; i++) {
-          sum += dataArray[i];
-        }
-        const avg = sum / dataArray.length;
-        const normalized = Math.min(1.0, Math.max(0, (avg / 128) * 1.5));
-        setAudioLevel(normalized);
-        onAudioLevelChange?.(normalized);
-        onFrequencyDataChange?.(computeFrequencyBands(dataArray, 5));
-        animationFrameRef.current = requestAnimationFrame(checkVolume);
-      };
-      checkVolume();
-    } catch {
-      // Audio level meter is an enhancement; gracefully fallback
+  const updateVideoSearchActive = (active: boolean) => {
+    if (videoSearchActiveRef.current !== active) {
+      videoSearchActiveRef.current = active;
+      setIsVideoSearchActive(active);
+      onVideoSearchTriggerActiveChange?.(active);
+    }
+    if (!active) {
+      clearVideoSearchSilenceTimer();
     }
   };
 
@@ -237,10 +239,74 @@ export function VoiceInputButton({
     }
     stopAudioMeter();
     setIsListening(false);
+    updateVideoSearchActive(false);
     onListeningStateChange?.(false);
     onInterimChange?.('');
     emitRobotEvent('VOICE_LISTENING_STOPPED');
     window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
+  };
+
+  const scheduleVideoSearchSilenceTimeout = () => {
+    clearVideoSearchSilenceTimer();
+    if (!videoSearchActiveRef.current || !isListeningRef.current) return;
+    const timeoutSec = normalizeVideoSearchSilenceTimeout(getSettings().videoSearchSilenceTimeout);
+    videoSearchSilenceTimerRef.current = setTimeout(() => {
+      if (isListeningRef.current && videoSearchActiveRef.current) {
+        stopListening();
+        toast.info(`Video search listening stopped after ${timeoutSec}s of silence`, {
+          duration: 3000,
+        });
+      }
+    }, timeoutSec * 1000);
+  };
+
+  const startAudioMeter = async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioContextRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      const freqDataArray = new Uint8Array(analyser.frequencyBinCount);
+      const timeDomainArray = new Uint8Array(analyser.fftSize);
+
+      const checkVolume = () => {
+        if (!analyser) return;
+        analyser.getByteFrequencyData(freqDataArray);
+        analyser.getByteTimeDomainData(timeDomainArray);
+        let sum = 0;
+        for (let i = 0; i < freqDataArray.length; i++) {
+          sum += freqDataArray[i];
+        }
+        const avg = sum / freqDataArray.length;
+        const normalized = Math.min(1.0, Math.max(0, (avg / 128) * 1.5));
+        setAudioLevel(normalized);
+        onAudioLevelChange?.(normalized);
+        onFrequencyDataChange?.(computeFrequencyBands(freqDataArray, 5));
+        onWaveformBarsChange?.(computeDynamicWaveformBars(freqDataArray, timeDomainArray, 16));
+
+        // Reset video-search silence timeout when active microphone speech is detected
+        if (videoSearchActiveRef.current && normalized >= 0.08) {
+          const now = Date.now();
+          if (now - lastVideoSearchSpeechResetRef.current > 350) {
+            lastVideoSearchSpeechResetRef.current = now;
+            scheduleVideoSearchSilenceTimeout();
+          }
+        }
+
+        animationFrameRef.current = requestAnimationFrame(checkVolume);
+      };
+      checkVolume();
+    } catch {
+      // Audio level meter is an enhancement; gracefully fallback
+    }
   };
 
   const toggleListeningRef = useRef<() => void>(() => {});
@@ -382,6 +448,13 @@ export function VoiceInputButton({
         // Provide real-time live transcription to input area (auto-filling)
         if (combinedFullTranscript) {
           onTranscript(combinedFullTranscript);
+          const videoTriggerActive = isVoiceVideoSearchTriggerActive(combinedFullTranscript);
+          updateVideoSearchActive(videoTriggerActive);
+          if (videoTriggerActive) {
+            scheduleVideoSearchSilenceTimeout();
+          }
+        } else {
+          updateVideoSearchActive(false);
         }
         if (onInterimChange) {
           onInterimChange(interimTranscript || combinedFullTranscript);
@@ -391,6 +464,23 @@ export function VoiceInputButton({
           const transcript = combinedFinalTranscript || finalTranscript.trim();
           const currentSettings = getSettings();
           const policy = currentSettings.toolApprovalPolicy || 'ask_sensitive';
+
+          // Check for voice-activated video search trigger first so spoken video queries
+          // set the exact query context for RTIE `expandVideoSearchQuery` instead of
+          // being hijacked into external popups or waiting 7s for silence.
+          const videoSearchTrigger = parseVoiceVideoSearchTrigger(transcript);
+          if (videoSearchTrigger.triggered && videoSearchTrigger.queryContext) {
+            setPendingVoiceVideoContext(videoSearchTrigger);
+            onTranscript(videoSearchTrigger.queryContext);
+            clearSilenceTimer();
+            stopListening();
+            toast.info(`Searching videos: ${videoSearchTrigger.rawTopic}`, { duration: 2500 });
+            onVideoSearchTrigger?.(videoSearchTrigger);
+            if (onAutoSubmit) {
+              onAutoSubmit(videoSearchTrigger.queryContext);
+            }
+            return;
+          }
 
           // Check for voice/device commands
           const cmd = matchVoiceCommand(finalTranscript.trim());
@@ -489,6 +579,7 @@ export function VoiceInputButton({
         isListeningRef.current = false;
         stopAudioMeter();
         setIsListening(false);
+        updateVideoSearchActive(false);
         onListeningStateChange?.(false);
         onInterimChange?.('');
       };
@@ -516,6 +607,7 @@ export function VoiceInputButton({
         isListeningRef.current = false;
         stopAudioMeter();
         setIsListening(false);
+        updateVideoSearchActive(false);
         onListeningStateChange?.(false);
         onInterimChange?.('');
         emitRobotEvent('VOICE_LISTENING_STOPPED');
@@ -548,6 +640,7 @@ export function VoiceInputButton({
         type="button"
         data-testid="voice-input-button"
         data-listening={isListening ? 'true' : 'false'}
+        data-video-search-trigger={isListening && isVideoSearchActive ? 'true' : 'false'}
         onClick={toggleListening}
         aria-label={isListening ? 'Stop voice recording' : 'Voice-to-text input (Speak your prompt)'}
         title={isListening ? 'Listening... click to stop' : 'Voice-to-text input: Speak your prompt instead of typing (Alt+V)'}
