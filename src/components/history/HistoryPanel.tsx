@@ -50,6 +50,8 @@ import { useUltraLiteImage } from '@/hooks/useUltraLiteImage';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo, type Variants } from 'framer-motion';
 import { shouldDismissRightDrawerOnSwipe } from '@/lib/swipeToDismiss';
 import {
+  attachTapScrollDisambiguation,
+  createActionTapGuard,
   evaluatePullToRefreshGesture,
   getScreenScrollPosition,
   saveScreenScrollPosition,
@@ -530,6 +532,20 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
   const pullReadyRef = useRef(false);
   const navigate = useNavigate();
 
+  // Guard against duplicate task navigation from rapid double-taps
+  const openTaskTapGuardRef = useRef(createActionTapGuard(300));
+
+  // Tap-vs-scroll disambiguation on the panel's primary scroll container:
+  // scrolling (or flicking) through 50+ history entries must never fire the
+  // synthetic click that opens a chat session when the finger lifts.
+  useEffect(() => {
+    const el = historyScrollRef.current;
+    if (!el || !isOpen) return;
+    return attachTapScrollDisambiguation(el, {
+      allowSelectors: ['input', 'textarea', 'select', '[contenteditable="true"]'],
+    });
+  }, [isOpen]);
+
   // Preserve & restore HistoryPanel scroll position passively
   useEffect(() => {
     if (!isOpen) return;
@@ -864,6 +880,8 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
   };
 
   const handleOpenTask = (taskId: string) => {
+    // One navigation per intentional tap; ignores scroll-born and rapid duplicate taps
+    if (!openTaskTapGuardRef.current.canFire()) return;
     if (onSelectTask) {
       onSelectTask(taskId);
     } else {
@@ -2548,4 +2566,5 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     </Sheet>
   );
 }
+
 

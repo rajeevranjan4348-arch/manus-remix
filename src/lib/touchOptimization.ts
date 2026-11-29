@@ -8,11 +8,14 @@
  * 3. Bounded screen scroll position preservation across navigation
  * 4. Conflict-free edge-swipe drawer & pull-to-refresh gesture evaluators
  * 5. Horizontal scrollable container detection to eliminate nested gesture conflicts
+ * 6. Tap-vs-scroll gesture discrimination (accidental tap prevention)
  */
 
 export const MIN_TOUCH_TARGET_PX = 44;
 export const PREFERRED_TOUCH_TARGET_PX = 48;
 export const DEFAULT_TAP_GUARD_COOLDOWN_MS = 360;
+export const TAP_MOVEMENT_SLOP_PX = 10;
+export const TAP_MAX_DURATION_MS = 600;
 export const EDGE_SWIPE_ZONE_PX = 28;
 export const EDGE_SWIPE_OPEN_THRESHOLD_PX = 52;
 export const EDGE_SWIPE_CLOSE_THRESHOLD_PX = 56;
@@ -135,6 +138,141 @@ export function isWithinHorizontalScrollable(target: EventTarget | null): boolea
   }
 
   return false;
+}
+
+export interface TapState {
+  pointerId: number | null;
+  startX: number;
+  startY: number;
+  startTime: number;
+  wasMoved: boolean;
+  /** True when the gesture was classified as a scroll/pan (not a tap). */
+  wasCancelled: boolean;
+  active: boolean;
+}
+
+/**
+ * Measures whether a completed gesture stayed within the tap slop radius
+ * (i.e. qualifies as an intentional tap rather than a scroll or swipe).
+ */
+export function isWithinTapSlop(state: Pick<TapState, 'startX' | 'startY'>, endX: number, endY: number, slopPx = TAP_MOVEMENT_SLOP_PX): boolean {
+  const dx = endX - state.startX;
+  const dy = endY - state.startY;
+  return Math.sqrt(dx * dx + dy * dy) <= slopPx;
+}
+
+/**
+ * Attaches passive, capture-phase touch tracking to a scrollable container and
+ * suppresses synthetic `click` events that follow a scroll gesture instead of a tap.
+ *
+ * Root cause it fixes: browsers fire `click` at the element under the finger when
+ * `touchend` happens, even after the finger has travelled a long distance during a
+ * scroll. That is what makes chat history entries open while scrolling the sidebar.
+ *
+ * Design constraints:
+ * - All listeners are `{ passive: true }` and capture-phase, so scrolling momentum
+ *   and nested scroll containers are never blocked or re-laid out.
+ * - Zero DOM writes during the gesture: tracking only records coordinates and flips
+ *   a flag, so there is no layout thrash and no jank on low-memory Android devices.
+ * - The suppression window is micro-short (cleared on the next real tap start), so
+ *   legitimate fast interactions are never delayed.
+ *
+ * Returns a cleanup function that detaches every listener.
+ */
+export function attachTapScrollDisambiguation(
+  container: HTMLElement,
+  options?: {
+    /** Max finger travel still considered a tap. Defaults to TAP_MOVEMENT_SLOP_PX. */
+    slopPx?: number;
+    /** Extra selectors whose click events should never be suppressed (e.g. inputs). */
+    allowSelectors?: string[];
+  }
+): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !container) {
+    return () => {};
+  }
+
+  const slopPx = options?.slopPx ?? TAP_MOVEMENT_SLOP_PX;
+  const activeTouches = new Map<number, { x: number; y: number; moved: boolean; startTime: number }>();
+  let suppressClickUntil = 0;
+
+  const handleTouchStart = (e: TouchEvent) => {
+    if (e.touches.length > 1) {
+      // Multi-touch (pinch) can never be a tap: cancel any in-flight tap tracking.
+      activeTouches.clear();
+      suppressClickUntil = Date.now() + 80;
+      return;
+    }
+    const t = e.touches[0];
+    if (!t) return;
+    // A new gesture begins: a click queued by a previous scroll gesture has already
+    // been dispatched by now, so re-arm tap handling immediately (keeps fast taps responsive).
+    suppressClickUntil = 0;
+    activeTouches.set(t.identifier, { x: t.clientX, y: t.clientY, moved: false, startTime: Date.now() });
+  };
+
+  const handleTouchMove = (e: TouchEvent) => {
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      const t = e.changedTouches[i];
+      const state = activeTouches.get(t.identifier);
+      if (!state) continue;
+      const dx = t.clientX - state.x;
+      const dy = t.clientY - state.y;
+      if (Math.sqrt(dx * dx + dy * dy) > slopPx) {
+        state.moved = true;
+      }
+    }
+  };
+
+  const handleTouchEnd = (e: TouchEvent) => {
+    const now = Date.now();
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      const t = e.changedTouches[i];
+      const state = activeTouches.get(t.identifier);
+      activeTouches.delete(t.identifier);
+      if (!state) continue;
+      const travelled = Math.abs(t.clientX - state.x) > slopPx || Math.abs(t.clientY - state.y) > slopPx;
+      const duration = now - state.startTime;
+      // A gesture that moved beyond tap slop, or lasted long enough to be a press-drag,
+      // must never emit the synthetic click that follows this touchend.
+      if (state.moved || travelled || duration > TAP_MAX_DURATION_MS) {
+        suppressClickUntil = now + 400;
+      }
+    }
+  };
+
+  const handleTouchCancel = () => {
+    activeTouches.clear();
+    suppressClickUntil = Date.now() + 200;
+  };
+
+  const handleClickCapture = (e: MouseEvent) => {
+    if (Date.now() > suppressClickUntil) return;
+    if (e.defaultPrevented) return;
+    const target = e.target as Element | null;
+    if (target && options?.allowSelectors?.length && target.closest(options.allowSelectors.join(', '))) {
+      return;
+    }
+    // Suppress the scroll-born synthetic click, then forget the flag immediately so
+    // the next genuine tap fires on the first attempt.
+    suppressClickUntil = 0;
+    e.stopPropagation();
+    e.preventDefault();
+  };
+
+  container.addEventListener('touchstart', handleTouchStart, { passive: true, capture: true });
+  container.addEventListener('touchmove', handleTouchMove, { passive: true, capture: true });
+  container.addEventListener('touchend', handleTouchEnd, { passive: true, capture: true });
+  container.addEventListener('touchcancel', handleTouchCancel, { passive: true, capture: true });
+  container.addEventListener('click', handleClickCapture, { capture: true });
+
+  return () => {
+    container.removeEventListener('touchstart', handleTouchStart, { capture: true } as EventListenerOptions);
+    container.removeEventListener('touchmove', handleTouchMove, { capture: true } as EventListenerOptions);
+    container.removeEventListener('touchend', handleTouchEnd, { capture: true } as EventListenerOptions);
+    container.removeEventListener('touchcancel', handleTouchCancel, { capture: true } as EventListenerOptions);
+    container.removeEventListener('click', handleClickCapture, { capture: true } as EventListenerOptions);
+  };
 }
 
 export interface EdgeSwipeInput {

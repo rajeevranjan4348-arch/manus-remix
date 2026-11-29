@@ -101,6 +101,9 @@ export function SwipeableHistoryItem({
     if (!directionRef.current) {
       if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 5) {
         directionRef.current = 'vertical';
+        // The gesture became a scroll: suppress the synthetic click that fires at
+        // touchend so scrolling over the row never opens/activates it.
+        hasMovedRef.current = true;
         isTouchActiveRef.current = false;
         return;
       }
@@ -304,3 +307,4 @@ export function SwipeableHistoryItem({
     </div>
   );
 }
+

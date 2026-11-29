@@ -9,6 +9,9 @@ import {
   evaluateEdgeSwipeGesture,
   evaluatePullToRefreshGesture,
   computeMobileViewportMetrics,
+  isWithinTapSlop,
+  TAP_MOVEMENT_SLOP_PX,
+  TAP_MAX_DURATION_MS,
   EDGE_SWIPE_ZONE_PX,
   PULL_TO_REFRESH_TRIGGER_PX,
   PULL_TO_REFRESH_MAX_PULL_PX,
@@ -242,6 +245,64 @@ describe('Master Touch Optimization — Core Primitives', () => {
   });
 });
 
+describe('Master Touch Optimization — Tap-vs-Scroll Disambiguation', () => {
+  describe('isWithinTapSlop (tap vs scroll gesture classification)', () => {
+    it('classifies a stationary finger lift as a tap', () => {
+      expect(isWithinTapSlop({ startX: 120, startY: 300 }, 121, 299)).toBe(true);
+      expect(isWithinTapSlop({ startX: 120, startY: 300 }, 120, 300)).toBe(true);
+    });
+
+    it('classifies finger travel beyond the slop radius as a scroll gesture', () => {
+      expect(
+        isWithinTapSlop({ startX: 120, startY: 300 }, 120, 300 + TAP_MOVEMENT_SLOP_PX + 1)
+      ).toBe(false);
+      expect(
+        isWithinTapSlop({ startX: 120, startY: 300 }, 120 + TAP_MOVEMENT_SLOP_PX + 6, 300)
+      ).toBe(false);
+    });
+
+    it('keeps movement exactly at the slop boundary within tap tolerance', () => {
+      expect(
+        isWithinTapSlop({ startX: 120, startY: 300 }, 120 + TAP_MOVEMENT_SLOP_PX, 300)
+      ).toBe(true);
+    });
+  });
+
+  it('exposes slop and duration constants tuned for accidental-tap prevention', () => {
+    expect(TAP_MOVEMENT_SLOP_PX).toBeGreaterThanOrEqual(8);
+    expect(TAP_MOVEMENT_SLOP_PX).toBeLessThanOrEqual(14);
+    expect(TAP_MAX_DURATION_MS).toBeGreaterThanOrEqual(400);
+  });
+
+  it('wires tap-scroll disambiguation into every scrollable interaction surface', () => {
+    // Mobile sidebar drawer: scrolling chat history must never open a conversation
+    const sidebar = readFile('src/components/layout/Sidebar.tsx');
+    expect(sidebar).toContain('attachTapScrollDisambiguation');
+    expect(sidebar).toContain('taskNavTapGuardRef');
+    expect(sidebar).toContain('createActionTapGuard(300)');
+
+    // HistoryPanel: flick through 50+ entries and release without opening a chat
+    const historyPanel = readFile('src/components/history/HistoryPanel.tsx');
+    expect(historyPanel).toContain('attachTapScrollDisambiguation');
+    expect(historyPanel).toContain('openTaskTapGuardRef');
+
+    // Main chat scroller and MyAIChat scroller: no accidental message actions
+    const chatView = readFile('src/components/agent/ChatView.tsx');
+    expect(chatView).toContain('attachTapScrollDisambiguation');
+    expect(chatView).toContain('detachTapGuard()');
+
+    const myAi = readFile('src/components/chat/MyAIChat.tsx');
+    expect(myAi).toContain('attachTapScrollDisambiguation');
+    expect(myAi).toContain('detachTapGuard()');
+
+    // Swipeable rows: vertical scroll locking must also kill the trailing click
+    const swipeItem = readFile('src/components/history/SwipeableHistoryItem.tsx');
+    const verticalLockBlock = swipeItem.match(/directionRef\.current = 'vertical';[\s\S]{0,200}/);
+    expect(verticalLockBlock).toBeTruthy();
+    expect(verticalLockBlock![0]).toContain('hasMovedRef.current = true');
+  });
+});
+
 describe('Master Touch Optimization — Application Integration & Preservation Checks', () => {
   it('configures Android safe-area and virtual-keyboard resize viewport meta in index.html', () => {
     const html = readFile('index.html');
@@ -324,3 +385,4 @@ describe('Master Touch Optimization — Application Integration & Preservation C
     expect(historyPanel).toContain("saveScreenScrollPosition('screen:history'");
   });
 });
+

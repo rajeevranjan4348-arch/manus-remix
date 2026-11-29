@@ -89,7 +89,12 @@ const SettingsModal = React.lazy(loadSettingsModal);
 const TagAnalyticsModal = React.lazy(loadTagAnalyticsModal);
 
 import type { ActiveWorkspacePanel } from '@/lib/panelNavigation';
-import { evaluateEdgeSwipeGesture, triggerLightHaptic } from '@/lib/touchOptimization';
+import {
+  attachTapScrollDisambiguation,
+  createActionTapGuard,
+  evaluateEdgeSwipeGesture,
+  triggerLightHaptic,
+} from '@/lib/touchOptimization';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -552,6 +557,21 @@ export const Sidebar = React.memo(function Sidebar({
 
   const sidebarSwipeStartRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
 
+  // Guard against duplicate navigations from rapid double-taps on chat history entries
+  const taskNavTapGuardRef = React.useRef(createActionTapGuard(300));
+
+  // Tap-vs-scroll disambiguation for the whole mobile drawer: a scroll gesture that
+  // ends over a nav button or chat history entry must never emit the browser's
+  // synthetic click and open a conversation by accident.
+  const mobileAsideRef = React.useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = mobileAsideRef.current;
+    if (!el || !isOpen) return;
+    return attachTapScrollDisambiguation(el, {
+      allowSelectors: ['input', 'textarea', 'select', '[contenteditable="true"]'],
+    });
+  }, [isOpen]);
+
   const handleSidebarTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
     if (e.touches.length !== 1) {
@@ -685,7 +705,10 @@ export const Sidebar = React.memo(function Sidebar({
                       onPointerEnter={preloadChatView}
                       onFocus={preloadChatView}
                       onTouchStart={preloadChatView}
-                      onClick={() => navigate(`/task/${task.id}`)}
+                      onClick={() => {
+                        if (!taskNavTapGuardRef.current.canFire()) return;
+                        navigate(`/task/${task.id}`);
+                      }}
                       className={cn(
                         "manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2.5 rounded-xl transition-[transform,background-color,color] duration-100 relative group cursor-pointer flex items-center justify-center",
                         isActive
@@ -767,6 +790,7 @@ export const Sidebar = React.memo(function Sidebar({
       />
 
       <aside
+        ref={mobileAsideRef}
         data-spring-transition="true"
         onTouchStart={handleSidebarTouchStart}
         onTouchEnd={handleSidebarTouchEnd}
@@ -1082,6 +1106,9 @@ export const Sidebar = React.memo(function Sidebar({
                         onFocus={preloadChatView}
                         onTouchStart={preloadChatView}
                         onClick={() => {
+                          // Activate only once per intentional tap; blocks duplicate
+                          // navigations from rapid double-taps on history entries
+                          if (!taskNavTapGuardRef.current.canFire()) return;
                           handleMobileSelect(() => navigate(`/task/${task.id}`));
                         }}
                         className={cn(
@@ -1581,3 +1608,4 @@ export const Sidebar = React.memo(function Sidebar({
     </>
   );
 });
+

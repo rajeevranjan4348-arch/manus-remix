@@ -83,6 +83,7 @@ import {
   groupConsecutiveMessages,
 } from '@/lib/messageGrouping';
 import {
+  attachTapScrollDisambiguation,
   createActionTapGuard,
   getScreenScrollPosition,
   saveScreenScrollPosition,
@@ -1119,6 +1120,11 @@ export function ChatView({
     }
     containerRef.current = nextEl;
     if (nextEl) {
+      // Suppress scroll-born synthetic clicks inside the chat scroller so scrolling
+      // messages never accidentally triggers copy/menu/approval buttons.
+      const detachTapGuard = attachTapScrollDisambiguation(nextEl, {
+        allowSelectors: ['input', 'textarea', 'select', '[contenteditable="true"]'],
+      });
       const onTouchStart = (e: TouchEvent) => {
         if (e.touches.length > 0) {
           isUserTouchingScrollerRef.current = true;
@@ -1153,6 +1159,7 @@ export function ChatView({
         nextEl.removeEventListener('touchmove', onTouchMove);
         nextEl.removeEventListener('touchend', onTouchEndOrCancel);
         nextEl.removeEventListener('touchcancel', onTouchEndOrCancel);
+        detachTapGuard();
       };
     }
   }, [handleConversationScroll, pauseAutoScroll]);
@@ -2548,5 +2555,6 @@ export function ChatView({
     </div>
   );
 }
+
 
 

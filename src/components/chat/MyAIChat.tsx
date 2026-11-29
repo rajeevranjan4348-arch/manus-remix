@@ -35,6 +35,7 @@ import { WritingBlock } from '../agent/WritingBlock';
 import { detectWritingBlock } from '@/lib/writingDetector';
 import { applyUserMessageEditBranch } from '@/lib/messageBranching';
 import {
+  attachTapScrollDisambiguation,
   createActionTapGuard,
   getScreenScrollPosition,
   saveScreenScrollPosition,
@@ -181,6 +182,11 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     const onTouchEnd = () => {
       isUserTouchingMainRef.current = false;
     };
+    // Suppress scroll-born synthetic clicks so scrolling messages never
+    // accidentally opens the message action menu or message action bars.
+    const detachTapGuard = attachTapScrollDisambiguation(el, {
+      allowSelectors: ['input', 'textarea', 'select', '[contenteditable="true"]'],
+    });
     el.addEventListener('scroll', onScroll, { passive: true });
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -191,6 +197,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
+      detachTapGuard();
     };
   }, []);
 
@@ -1111,6 +1118,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     </div>
   );
 }
+
 
 
 
