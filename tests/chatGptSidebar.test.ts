@@ -99,7 +99,11 @@ describe('Premium ChatGPT-Style Sidebar Architecture & UX Specification', () => 
     expect(sidebarSrc).toContain('bg-black/60');
     expect(sidebarSrc).toContain('data-mobile-expanded=');
     expect(sidebarSrc).toContain('data-testid="sidebar-mobile-expanded-indicator"');
-    expect(sidebarSrc).toContain('border-white/[0.18]');
+    expect(sidebarSrc).toContain('data-testid="sidebar-mobile-backdrop"');
+    expect(sidebarSrc).toContain('border-white/[0.16]');
+    expect(sidebarSrc).toContain('shadow-[12px_0_36px_rgba(0,0,0,0.58),2px_0_12px_rgba(0,0,0,0.32)]');
+    expect(sidebarSrc).toContain('isQuickLeftFlick');
+    expect(sidebarSrc).toContain('isPastCloseThreshold');
   });
 
   it('renders Deku AI top title on left and circular Search button on right', () => {

@@ -784,7 +784,17 @@ export const Sidebar = React.memo(function Sidebar({
     dismissSidebarOnMobile();
   };
 
-  const sidebarSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const sidebarSwipeStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    axis: 'none' | 'horizontal' | 'vertical';
+    anchorX: number;
+    lastX: number;
+    lastTime: number;
+    velocityX: number;
+    drawerWidth: number;
+  } | null>(null);
 
   // Guard against duplicate navigations from rapid double-taps on chat history entries
   const taskNavTapGuardRef = useRef(createActionTapGuard(300));
@@ -808,47 +818,88 @@ export const Sidebar = React.memo(function Sidebar({
       return;
     }
     const touch = e.touches[0];
-    sidebarSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+    const now = Date.now();
+    const drawerWidth = mobileAsideRef.current?.offsetWidth || Math.min(window.innerWidth * 0.96, 420);
+    sidebarSwipeStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: now,
+      axis: 'none',
+      anchorX: touch.clientX,
+      lastX: touch.clientX,
+      lastTime: now,
+      velocityX: 0,
+      drawerWidth,
+    };
     setDragOffsetX(0);
     setIsDraggingDrawer(false);
   };
 
   const handleSidebarTouchMove = (e: React.TouchEvent<HTMLElement>) => {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
-    const start = sidebarSwipeStartRef.current;
-    if (!start || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
+    const state = sidebarSwipeStartRef.current;
+    if (!state || e.touches.length !== 1) return;
 
-    // Only follow clear horizontal left swipes so vertical scrolling stays 100% native
-    if (dx < -14 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      setIsDraggingDrawer(true);
-      setDragOffsetX(dx);
-    } else if (isDraggingDrawer && dx < 0) {
-      setDragOffsetX(dx);
+    const touch = e.touches[0];
+    const dx = touch.clientX - state.x;
+    const dy = touch.clientY - state.y;
+
+    // Lock gesture axis once intentional movement is detected so vertical scrolling never fights swipe-close
+    if (state.axis === 'none') {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+        state.axis = 'vertical';
+        return;
+      }
+      if (dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        state.axis = 'horizontal';
+        state.anchorX = touch.clientX;
+        clearLongPressTimer();
+        setIsDraggingDrawer(true);
+      } else {
+        return;
+      }
     }
+
+    if (state.axis !== 'horizontal') return;
+
+    const now = Date.now();
+    const dt = Math.max(1, now - state.lastTime);
+    const instantVelocity = (touch.clientX - state.lastX) / dt;
+    state.velocityX = state.velocityX * 0.4 + instantVelocity * 0.6;
+    state.lastX = touch.clientX;
+    state.lastTime = now;
+
+    // Smoothly track horizontal drag from 0px without initial jump, clamped to [-drawerWidth, 0]
+    const rawOffset = touch.clientX - state.anchorX;
+    const clampedOffset = Math.max(-state.drawerWidth, Math.min(0, rawOffset));
+    setDragOffsetX(clampedOffset);
   };
 
   const handleSidebarTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
-    const start = sidebarSwipeStartRef.current;
+    const state = sidebarSwipeStartRef.current;
     sidebarSwipeStartRef.current = null;
     const wasDragging = isDraggingDrawer;
     const finalOffset = dragOffsetX;
     setIsDraggingDrawer(false);
     setDragOffsetX(0);
 
-    if (!start || e.changedTouches.length === 0) return;
+    if (!state || e.changedTouches.length === 0) return;
     const touch = e.changedTouches[0];
+    const dragRatio = state.drawerWidth > 0 ? Math.abs(finalOffset) / state.drawerWidth : 0;
+    const isQuickLeftFlick = wasDragging && state.velocityX <= -0.45 && Math.abs(finalOffset) >= 28;
+    const isPastCloseThreshold = wasDragging && dragRatio >= 0.28;
+
     const shouldCloseBySwipe =
       evaluateEdgeSwipeGesture({
         mode: 'close',
-        startX: start.x,
-        startY: start.y,
+        startX: state.x,
+        startY: state.y,
         endX: touch.clientX,
         endY: touch.clientY,
-        durationMs: Date.now() - start.time,
-      }) || (wasDragging && finalOffset < -84);
+        durationMs: Date.now() - state.time,
+      }) ||
+      isPastCloseThreshold ||
+      isQuickLeftFlick;
 
     if (shouldCloseBySwipe) {
       triggerLightHaptic(8);
@@ -1266,12 +1317,28 @@ export const Sidebar = React.memo(function Sidebar({
         </aside>
       )}
 
-      {/* Mobile Backdrop Dimming (Smooth Fade In/Out) */}
+      {/* Mobile Backdrop Dimming (Coupled to Live Horizontal Swipe Drag) */}
       <div
+        data-testid="sidebar-mobile-backdrop"
         aria-hidden={!isOpen}
         onClick={onCloseSidebar || onToggle}
+        style={
+          isDraggingDrawer && dragOffsetX < 0
+            ? {
+                opacity: Math.max(
+                  0,
+                  1 -
+                    Math.abs(dragOffsetX) /
+                      (sidebarSwipeStartRef.current?.drawerWidth || 360)
+                ),
+              }
+            : undefined
+        }
         className={cn(
-          'fixed inset-0 bg-black/60 z-40 lg:hidden backdrop-blur-[2px] transition-opacity duration-[250ms] ease-out touch-none overscroll-contain',
+          'fixed inset-0 bg-black/60 z-40 lg:hidden backdrop-blur-[2px] touch-none overscroll-contain',
+          isDraggingDrawer
+            ? 'transition-none'
+            : 'transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
           isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         )}
       />
@@ -1292,20 +1359,20 @@ export const Sidebar = React.memo(function Sidebar({
           setDragOffsetX(0);
         }}
         style={
-          isDraggingDrawer && dragOffsetX < 0
-            ? { transform: `translateX(${dragOffsetX}px)` }
+          isDraggingDrawer
+            ? { transform: `translate3d(${dragOffsetX}px, 0, 0)` }
             : undefined
         }
         className={cn(
           'w-[96vw] max-w-[420px] lg:w-[296px] lg:max-w-[296px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#202020] text-[#F5F5F5] border-r rounded-r-[22px] lg:rounded-none flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 gpu-accelerated overscroll-contain touch-pan-y',
           isDraggingDrawer
-            ? 'transition-none border-white/[0.10] shadow-[10px_0_32px_rgba(0,0,0,0.5)] lg:shadow-none'
+            ? 'transition-none border-white/[0.14] shadow-[10px_0_28px_rgba(0,0,0,0.42)] lg:shadow-none'
             : 'transition-[transform,opacity,box-shadow,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
           isOpen
             ? cn(
-                'translate-x-0 opacity-100 pointer-events-auto workspace-drawer-spring-left lg:animate-none',
+                'translate-x-0 opacity-100 pointer-events-auto lg:animate-none',
                 !isDraggingDrawer &&
-                  'border-white/[0.18] lg:border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.78),1px_0_0_rgba(255,255,255,0.08)] lg:shadow-none'
+                  'workspace-drawer-spring-left border-white/[0.16] lg:border-white/[0.08] shadow-[12px_0_36px_rgba(0,0,0,0.58),2px_0_12px_rgba(0,0,0,0.32)] lg:shadow-none'
               )
             : '-translate-x-full opacity-0 pointer-events-none border-white/[0.08] shadow-none lg:hidden'
         )}
