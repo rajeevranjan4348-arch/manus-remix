@@ -44,6 +44,7 @@ import {
   loadHistoryPanel,
   loadImageStudioPage,
   loadMyAIChat,
+  loadScheduledTasksPage,
   loadSettingsModal,
   loadTagAnalyticsModal,
   loadWebsiteBuilderView,
@@ -52,9 +53,10 @@ import {
 } from './lib/instantPreload';
 
 const ChatView = lazy(loadChatView);
-// Lazy-load Work Mode, Image Studio, E2B sandbox preview, editors, and heavy secondary panels (cached & pre-warmed)
+// Lazy-load Work Mode, Image Studio, Scheduled Tasks, E2B sandbox preview, editors, and heavy secondary panels (cached & pre-warmed)
 const WebsiteBuilderView = lazy(loadWebsiteBuilderView);
 const ImageStudioPage = lazy(loadImageStudioPage);
+const ScheduledTasksPage = lazy(loadScheduledTasksPage);
 const HistoryPanel = lazy(loadHistoryPanel);
 const SettingsModal = lazy(loadSettingsModal);
 const ConnectorsStorePanel = lazy(loadConnectorsStorePanel);
@@ -542,6 +544,7 @@ function AppContent() {
 
   const isWebsiteActive = websiteTask !== null;
   const isImageStudioRoute = location.pathname.startsWith('/images');
+  const isScheduledRoute = location.pathname.startsWith('/scheduled');
   const isHomePage = location.pathname === '/';
   const hasSentMessage = !isHomePage || isWebsiteActive || Boolean(agentTask.currentTask) || agentTask.messages.length > 0 || agentTask.isLoading;
 
@@ -578,7 +581,7 @@ function AppContent() {
             </span>
           </div>
         )}
-        {!isWebsiteActive && !isImageStudioRoute && (
+        {!isWebsiteActive && !isImageStudioRoute && !isScheduledRoute && (
           <Topbar 
             onToggleSidebar={handleToggleSidebar}
             onOpenHistory={handleOpenHistory}
@@ -658,6 +661,15 @@ function AppContent() {
                     <Route
                       path="/images/*"
                       element={<ImageStudioPage />}
+                    />
+                    <Route
+                      path="/scheduled"
+                      element={
+                        <ScheduledTasksPage
+                          onOpenSidebar={handleToggleSidebar}
+                          onRunPromptInChat={(prompt) => void handleStartTask(prompt)}
+                        />
+                      }
                     />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>

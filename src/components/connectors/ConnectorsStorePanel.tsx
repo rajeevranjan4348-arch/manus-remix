@@ -47,6 +47,7 @@ import {
   disconnectConnectorOnBackend,
   notifyConnectorsChanged,
   toggleConnectorEnabledOnBackend,
+  useActiveConnectors,
 } from '@/lib/activeConnectors';
 import { toast } from 'sonner';
 
@@ -57,6 +58,7 @@ export interface ConnectorItem {
   category: 'workspace' | 'agent' | 'third_party';
   icon: React.ElementType;
   iconBg: string;
+  permissions?: string[];
   isWorkspaceAuth?: boolean;
   requiresAuth?: boolean;
   defaultEnabled?: boolean;
@@ -70,6 +72,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: Mail,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Mail', 'Draft & Send'],
     isWorkspaceAuth: true,
   },
   {
@@ -79,6 +82,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: Calendar,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Events', 'Create Meetings'],
     isWorkspaceAuth: true,
   },
   {
@@ -88,6 +92,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: HardDrive,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Files', 'Upload & Organize'],
     isWorkspaceAuth: true,
   },
   {
@@ -97,6 +102,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: FileText,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Docs', 'Edit Content'],
     isWorkspaceAuth: true,
   },
   {
@@ -106,6 +112,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: FileSpreadsheet,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Sheets', 'Write Cells'],
     isWorkspaceAuth: true,
   },
   {
@@ -115,6 +122,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: Presentation,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Decks', 'Create Slides'],
     isWorkspaceAuth: true,
   },
   {
@@ -124,6 +132,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: CheckSquare,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Tasks', 'Manage Lists'],
     isWorkspaceAuth: true,
   },
   {
@@ -133,6 +142,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: FileCheck,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Responses', 'Edit Forms'],
     isWorkspaceAuth: true,
   },
   {
@@ -142,6 +152,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: Contact,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Contacts', 'Manage Entries'],
     isWorkspaceAuth: true,
   },
   {
@@ -151,6 +162,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: MessageCircle,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['List Spaces', 'Post Messages'],
     isWorkspaceAuth: true,
   },
   {
@@ -160,6 +172,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: Video,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Create Links', 'Meeting Access'],
     isWorkspaceAuth: true,
   },
   {
@@ -169,6 +182,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'workspace',
     icon: StickyNote,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Read Notes', 'Create Notes'],
     isWorkspaceAuth: true,
   },
   {
@@ -178,6 +192,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'agent',
     icon: Globe,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Live Web Access'],
     defaultEnabled: true,
   },
   {
@@ -187,6 +202,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'agent',
     icon: Terminal,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Isolated Execution', 'File Output'],
     defaultEnabled: true,
   },
   {
@@ -196,6 +212,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
     category: 'agent',
     icon: BarChart2,
     iconBg: 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF]',
+    permissions: ['Data Visualization'],
     defaultEnabled: true,
   }
 ];
@@ -216,9 +233,12 @@ export function ConnectorsStorePanel({
   initialSection = 'connectors',
 }: ConnectorsStorePanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | 'installed' | 'connected' | 'workspace' | 'agent'>('all');
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [workspaceConnected, setWorkspaceConnected] = useState(!!getAccessToken());
   const [userEmail, setUserEmail] = useState<string | null>(getCurrentUser()?.email || null);
+  const { activeConnectors: backendActiveConnectors } = useActiveConnectors();
+  const connectedIdsSet = new Set(backendActiveConnectors.map((c) => c.id.toLowerCase()));
   
   // Local state for enabled connectors
   const [enabledConnectors, setEnabledConnectors] = useState<string[]>(() => {
@@ -291,10 +311,34 @@ export function ConnectorsStorePanel({
     toast.info('Disconnected from Google Workspace');
   };
 
-  const filteredCatalog = CONNECTOR_CATALOG.filter(c => 
-    c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    c.desc.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const isItemConnected = (item: ConnectorItem): boolean => {
+    if (connectedIdsSet.has(item.id.toLowerCase())) return true;
+    if (item.isWorkspaceAuth) return workspaceConnected && enabledConnectors.includes(item.id);
+    return enabledConnectors.includes(item.id);
+  };
+
+  const filteredCatalog = CONNECTOR_CATALOG.filter((c) => {
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      c.name.toLowerCase().includes(q) ||
+      c.desc.toLowerCase().includes(q) ||
+      (c.permissions || []).some((p) => p.toLowerCase().includes(q));
+    if (!matchesSearch) return false;
+    if (selectedCategory === 'installed') return enabledConnectors.includes(c.id);
+    if (selectedCategory === 'connected') return isItemConnected(c);
+    if (selectedCategory === 'workspace') return c.category === 'workspace';
+    if (selectedCategory === 'agent') return c.category === 'agent';
+    return true;
+  });
+
+  const CATEGORY_TABS: Array<{ id: typeof selectedCategory; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'connected', label: 'Connected' },
+    { id: 'installed', label: 'Installed' },
+    { id: 'workspace', label: 'Workspace' },
+    { id: 'agent', label: 'Agent Tools' },
+  ];
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -313,10 +357,14 @@ export function ConnectorsStorePanel({
             <div className="min-w-0 flex-1">
               <DialogTitle className="text-sm sm:text-lg font-bold flex items-center gap-1.5 sm:gap-2 min-w-0">
                 <Plug className="text-primary shrink-0" size={18} />
-                <span className="truncate">Connectors & Plugins</span>
+                <span className="truncate">
+                  {initialSection === 'plugins' ? 'Plugins' : 'Connectors & Plugins'}
+                </span>
               </DialogTitle>
               <DialogDescription className="text-[11px] sm:text-xs text-muted-foreground line-clamp-2 mt-0.5">
-                Connect Google Workspace, agent capabilities, and third-party tools
+                {initialSection === 'plugins'
+                  ? 'Discover, install, connect, and manage plugins and permissions'
+                  : 'Connect Google Workspace, agent capabilities, and third-party tools'}
               </DialogDescription>
             </div>
           </div>
@@ -390,15 +438,52 @@ export function ConnectorsStorePanel({
             </div>
           </div>
 
-          {/* POPULAR CONNECTORS SECTION */}
+          {/* CATEGORY FILTER BAR */}
+          <div
+            data-testid="plugins-category-filters"
+            role="tablist"
+            aria-label="Filter plugins by category"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+          >
+            {CATEGORY_TABS.map((tab) => {
+              const active = selectedCategory === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedCategory(tab.id)}
+                  className={cn(
+                    'shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer',
+                    active
+                      ? 'bg-[#000000] text-[#FFFFFF] border-[#000000] dark:bg-[#FFFFFF] dark:text-[#000000] dark:border-[#FFFFFF]'
+                      : 'bg-muted/30 text-muted-foreground border-border/60 hover:bg-muted/70 hover:text-foreground'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* POPULAR CONNECTORS & PLUGINS SECTION */}
           <div className="space-y-3 min-w-0 max-w-full">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground truncate">
-              Popular Connectors & Integrations
+              {selectedCategory === 'all'
+                ? 'Available & Connected Plugins'
+                : `${CATEGORY_TABS.find((t) => t.id === selectedCategory)?.label ?? 'Filtered'} Plugins (${filteredCatalog.length})`}
             </h3>
 
+            {filteredCatalog.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-border/70 bg-muted/15 p-6 text-center text-xs text-muted-foreground">
+                No plugins match your current search or filter.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3 min-w-0 max-w-full">
               {filteredCatalog.map((item) => {
                 const isEnabled = enabledConnectors.includes(item.id);
+                const isConnected = isItemConnected(item);
                 const Icon = item.icon;
 
                 return (
@@ -418,13 +503,34 @@ export function ConnectorsStorePanel({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                           <h4 className="font-semibold text-xs sm:text-sm text-foreground truncate">{item.name}</h4>
-                          {item.isWorkspaceAuth && workspaceConnected && (
-                            <span className="px-1.5 py-0.2 rounded-full bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF] text-[9px] font-semibold border border-[#E0E0E0] dark:border-[#333333] shrink-0">
-                              Synced
+                          {isConnected ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-500 text-[9.5px] font-semibold border border-emerald-500/30 shrink-0">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              Connected
+                            </span>
+                          ) : item.isWorkspaceAuth && !workspaceConnected ? (
+                            <span className="px-1.5 py-0.2 rounded-full bg-muted text-muted-foreground text-[9.5px] font-medium border border-border/60 shrink-0">
+                              Requires Auth
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.2 rounded-full bg-muted text-muted-foreground text-[9.5px] font-medium border border-border/60 shrink-0">
+                              Available
                             </span>
                           )}
                         </div>
                         <p className="text-[11px] sm:text-xs text-muted-foreground leading-snug mt-0.5 line-clamp-2">{item.desc}</p>
+                        {item.permissions && item.permissions.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                            {item.permissions.map((perm) => (
+                              <span
+                                key={perm}
+                                className="px-1.5 py-0.5 rounded-md bg-muted/70 text-[9.5px] font-medium text-muted-foreground border border-border/50"
+                              >
+                                {perm}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -456,7 +562,7 @@ export function ConnectorsStorePanel({
                           ) : (
                             <>
                               <Plus size={13} className="shrink-0" />
-                              <span>Enable</span>
+                              <span>Install</span>
                             </>
                           )}
                         </button>
@@ -466,6 +572,7 @@ export function ConnectorsStorePanel({
                 );
               })}
             </div>
+            )}
           </div>
         </div>
 

@@ -32,6 +32,10 @@ export const loadImageStudioPage = createCachedLoader(() =>
   import('@/components/image-studio/ImageStudioPage').then((m) => ({ default: m.ImageStudioPage }))
 );
 
+export const loadScheduledTasksPage = createCachedLoader(() =>
+  import('@/pages/ScheduledTasksPage').then((m) => ({ default: m.ScheduledTasksPage }))
+);
+
 export const loadHistoryPanel = createCachedLoader(() =>
   import('@/components/history/HistoryPanel').then((m) => ({ default: m.HistoryPanel }))
 );
@@ -98,6 +102,10 @@ export function preloadHistoryPanel(): void {
 
 export function preloadImageStudioPage(): void {
   void loadImageStudioPage().catch(() => {});
+}
+
+export function preloadScheduledTasksPage(): void {
+  void loadScheduledTasksPage().catch(() => {});
 }
 
 export function preloadSettingsModal(): void {

@@ -98,9 +98,81 @@ import {
   preloadHistoryPanel,
   preloadImageStudioPage,
   preloadProjectModals,
+  preloadScheduledTasksPage,
   preloadSettingsModal,
   preloadTagAnalyticsModal,
 } from '@/lib/instantPreload';
+
+/** Outlined 4-tile Explore icon with top-right diamond matching the reference screenshot */
+function ExploreGridIcon({
+  size = 28,
+  strokeWidth = 1.85,
+  className,
+}: {
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
+      <rect
+        x="14.2"
+        y="3.8"
+        width="6.2"
+        height="6.2"
+        rx="1.4"
+        transform="rotate(45 17.3 6.9)"
+      />
+    </svg>
+  );
+}
+
+/** Outlined circular Plug icon matching the reference screenshot for Plugins */
+function PluginCircleIcon({
+  size = 26,
+  strokeWidth = 1.9,
+  className,
+}: {
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M19.8 14.5A8.5 8.5 0 1 1 18.2 6.2" />
+      <path d="M11.2 9.5l3.3 3.3" />
+      <path d="M9.6 11.1l-1.3 1.3a2.4 2.4 0 0 0 3.4 3.4l1.3-1.3" />
+      <path d="M13 8.2l1.4-1.4" />
+      <path d="M15.8 11l1.4-1.4" />
+      <path d="M13 15.8c1.8 1.4 4.8.8 6.4-1.1" />
+    </svg>
+  );
+}
 
 const ConnectorsStorePanel = React.lazy(loadConnectorsStorePanel);
 const ProjectModal = React.lazy(loadProjectModal);
@@ -230,6 +302,7 @@ export const Sidebar = React.memo(function Sidebar({
   const [selectedProjectView, setSelectedProjectView] = useState<Project | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [showAllProjects, setShowAllProjects] = useState(false);
+  const [showExploreMenu, setShowExploreMenu] = useState(false);
 
   // Mobile drag-to-close state
   const [dragOffsetX, setDragOffsetX] = useState(0);
@@ -647,13 +720,27 @@ export const Sidebar = React.memo(function Sidebar({
 
   const handleOpenConnectorsNavigation = () => {
     setActiveTab('explore');
-    if (onOpenConnectors) {
-      onOpenConnectors();
-    } else if (onOpenPlugins) {
+    if (onOpenPlugins) {
       onOpenPlugins();
+    } else if (onOpenConnectors) {
+      onOpenConnectors();
     } else {
       setIsConnectorsOpen(true);
     }
+  };
+
+  const handleOpenScheduledNavigation = () => {
+    setActiveTab('scheduled');
+    preloadScheduledTasksPage();
+    triggerLightHaptic(8);
+    navigate('/scheduled');
+  };
+
+  const handleOpenPluginsNavigation = () => {
+    setActiveTab('plugins');
+    preloadConnectorsPanel();
+    triggerLightHaptic(8);
+    handleOpenConnectorsNavigation();
   };
 
   const handleOpenTagAnalyticsNavigation = () => {
@@ -680,7 +767,10 @@ export const Sidebar = React.memo(function Sidebar({
     else if (itemId === 'library') preloadHistoryPanel();
     else if (itemId === 'customize') preloadSettingsModal();
     else if (itemId === 'projects') preloadProjectModals();
-    else if (itemId === 'explore') preloadConnectorsPanel();
+    else if (itemId === 'explore') {
+      preloadScheduledTasksPage();
+      preloadConnectorsPanel();
+    }
   };
 
   const mainNavItems = [
@@ -715,15 +805,20 @@ export const Sidebar = React.memo(function Sidebar({
     {
       id: 'explore',
       label: 'Explore',
-      icon: Compass,
-      action: handleOpenConnectorsNavigation,
-      closesOnMobile: true,
+      icon: ExploreGridIcon,
+      action: () => setShowExploreMenu((current) => !current),
+      closesOnMobile: false,
     },
   ];
 
   const isNavItemActive = (itemId: string) => {
     if (itemId === 'explore') {
-      return activePanel === 'connectors' || activePanel === 'plugins' || isConnectorsOpen;
+      return (
+        showExploreMenu ||
+        location.pathname.startsWith('/scheduled') ||
+        activePanel === 'connectors' || activePanel === 'plugins' ||
+        isConnectorsOpen
+      );
     }
     if (itemId === 'library') {
       return activePanel === 'history' && activeTab === 'library';
@@ -1179,6 +1274,11 @@ export const Sidebar = React.memo(function Sidebar({
                             setShowAllProjects(true);
                             return;
                           }
+                          if (item.id === 'explore') {
+                            onToggle();
+                            setShowExploreMenu(true);
+                            return;
+                          }
                           item.action();
                         }}
                         aria-label={item.label}
@@ -1456,6 +1556,7 @@ export const Sidebar = React.memo(function Sidebar({
             {mainNavItems.map((item) => {
               const itemActive = isNavItemActive(item.id);
               const isProjectsItem = item.id === 'projects';
+              const isExploreItem = item.id === 'explore';
 
               return (
                 <div key={item.id}>
@@ -1463,7 +1564,13 @@ export const Sidebar = React.memo(function Sidebar({
                     type="button"
                     data-testid={`sidebar-nav-${item.id}`}
                     aria-current={itemActive ? 'page' : undefined}
-                    aria-expanded={isProjectsItem ? showAllProjects : undefined}
+                    aria-expanded={
+                      isProjectsItem
+                        ? showAllProjects
+                        : isExploreItem
+                          ? showExploreMenu
+                          : undefined
+                    }
                     onPointerEnter={() => preloadNavItem(item.id)}
                     onFocus={() => preloadNavItem(item.id)}
                     onTouchStart={() => preloadNavItem(item.id)}
@@ -1501,6 +1608,80 @@ export const Sidebar = React.memo(function Sidebar({
                       />
                     )}
                   </button>
+
+                  {/* Inline Expandable Explore Section — Scheduled & Plugins */}
+                  {isExploreItem && (
+                    <div
+                      data-testid="sidebar-explore-section"
+                      className="manus-collapsible-grid"
+                      data-expanded={showExploreMenu ? 'true' : 'false'}
+                      aria-hidden={!showExploreMenu}
+                    >
+                      <div className="manus-collapsible-inner">
+                        <div className="pl-3 pr-1 pt-2 pb-1.5 space-y-2">
+                          <button
+                            type="button"
+                            tabIndex={showExploreMenu ? 0 : -1}
+                            data-testid="sidebar-explore-scheduled"
+                            aria-current={location.pathname.startsWith('/scheduled') ? 'page' : undefined}
+                            onPointerEnter={preloadScheduledTasksPage}
+                            onFocus={preloadScheduledTasksPage}
+                            onTouchStart={preloadScheduledTasksPage}
+                            onClick={() => {
+                              handleMobileSelect(handleOpenScheduledNavigation);
+                            }}
+                            className={cn(
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color] duration-200 active:scale-[0.985]',
+                              location.pathname.startsWith('/scheduled')
+                                ? 'bg-white/[0.12] text-white'
+                                : 'text-white hover:bg-white/[0.07]'
+                            )}
+                          >
+                            <Clock
+                              size={26}
+                              strokeWidth={1.85}
+                              className="manus-icon-spring shrink-0 text-white"
+                            />
+                            <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-white flex-1 text-left">
+                              Scheduled
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={showExploreMenu ? 0 : -1}
+                            data-testid="sidebar-explore-plugins"
+                            aria-current={
+                              activePanel === 'plugins' || activePanel === 'connectors' || isConnectorsOpen
+                                ? 'page'
+                                : undefined
+                            }
+                            onPointerEnter={preloadConnectorsPanel}
+                            onFocus={preloadConnectorsPanel}
+                            onTouchStart={preloadConnectorsPanel}
+                            onClick={() => {
+                              handleMobileSelect(handleOpenPluginsNavigation);
+                            }}
+                            className={cn(
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color] duration-200 active:scale-[0.985]',
+                              activePanel === 'plugins' || activePanel === 'connectors' || isConnectorsOpen
+                                ? 'bg-white/[0.12] text-white'
+                                : 'text-white hover:bg-white/[0.07]'
+                            )}
+                          >
+                            <PluginCircleIcon
+                              size={26}
+                              strokeWidth={1.9}
+                              className="manus-icon-spring shrink-0 text-white"
+                            />
+                            <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-white flex-1 text-left">
+                              Plugins
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Inline Expandable Projects Workspace Drawer */}
                   {isProjectsItem && (

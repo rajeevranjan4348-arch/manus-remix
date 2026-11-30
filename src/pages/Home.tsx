@@ -52,7 +52,7 @@ import {
   buildAttachmentsMessagePayload,
   useComposerAttachments,
 } from '@/hooks/useComposerAttachments';
-import { useActiveConnectors, toggleConnectorEnabledOnBackend } from '@/lib/activeConnectors';
+import { useActiveConnectors, toggleConnectorEnabledOnBackend, type ActiveConnector } from '@/lib/activeConnectors';
 import { StudySourcePickerModal } from '@/components/study/StudySourcePickerModal';
 import {
   buildIsolatedStudyMessagePayload,
@@ -400,6 +400,24 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
   const [isConnectorsStoreOpen, setIsConnectorsStoreOpen] = useState(false);
   const [selectedConfigConnectorId, setSelectedConfigConnectorId] = useState<string | null>(null);
   const [activeConnectorTags, setActiveConnectorTags] = useState<string[]>([]);
+
+  const handleSelectPlusPlugin = React.useCallback((plugin: ActiveConnector) => {
+    const normalizedId = plugin.id.toLowerCase().replace(/^google_/, '');
+    if (normalizedId === 'drive') {
+      setActiveConnectorTags((prev) => (prev.includes(plugin.id) ? prev : [...prev, plugin.id]));
+      setIsDrivePickerOpen(true);
+      return;
+    }
+    setActiveConnectorTags((prev) => {
+      if (prev.includes(plugin.id)) {
+        setSelectedConfigConnectorId(plugin.id);
+        return prev;
+      }
+      toast.success(`${plugin.name} attached to prompt`);
+      setTimeout(() => textareaRef.current?.focus(), 40);
+      return [...prev, plugin.id];
+    });
+  }, []);
 
   const handleSubmitSketchFromHome = React.useCallback(
     (payload: { dataUrl: string; prompt: string }) => {
@@ -1350,6 +1368,29 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                   onOpenConnectors={() => {
                     setTimeout(() => setIsConnectorsMenuOpen(true), 10);
                   }}
+                  onSelectTool={handleSelectHomeTool}
+                  activeToolId={
+                    activeComposerTool
+                      ? activeComposerTool
+                      : isGameStudioOpen
+                        ? 'game_studio'
+                        : isSketchModalOpen
+                          ? 'sketch'
+                          : isStudyMode
+                            ? 'study'
+                            : isDeepResearchMode
+                              ? 'deep_research'
+                              : isThinkHarder
+                                ? 'thinking'
+                                : null
+                  }
+                  isDeepResearchMode={isDeepResearchMode}
+                  isStudyMode={isStudyMode}
+                  toolStates={toolStates}
+                  connectedPlugins={backendActiveConnectors}
+                  activeConnectorTags={activeConnectorTags}
+                  onSelectPlugin={handleSelectPlusPlugin}
+                  onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
                 >
                   <button 
                     type="button"

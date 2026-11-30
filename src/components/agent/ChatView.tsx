@@ -41,7 +41,7 @@ import {
 } from '@/hooks/useComposerAttachments';
 import { StudyModeHeader } from '../study/StudyModeHeader';
 import { StudySourcePickerModal } from '../study/StudySourcePickerModal';
-import { useActiveConnectors } from '@/lib/activeConnectors';
+import { useActiveConnectors, type ActiveConnector } from '@/lib/activeConnectors';
 import {
   buildIsolatedStudyMessagePayload,
   createInitialToolStates,
@@ -740,6 +740,24 @@ export function ChatView({
         break;
     }
   }, [studySource]);
+
+  const handleSelectPlusPlugin = React.useCallback((plugin: ActiveConnector) => {
+    const normalizedId = plugin.id.toLowerCase().replace(/^google_/, '');
+    if (normalizedId === 'drive') {
+      setActiveConnectorTags((prev) => (prev.includes(plugin.id) ? prev : [...prev, plugin.id]));
+      setIsDrivePickerOpen(true);
+      return;
+    }
+    setActiveConnectorTags((prev) => {
+      if (prev.includes(plugin.id)) {
+        setSelectedConfigConnectorId(plugin.id);
+        return prev;
+      }
+      toast.success(`${plugin.name} attached to prompt`);
+      setTimeout(() => textareaRef.current?.focus(), 40);
+      return [...prev, plugin.id];
+    });
+  }, []);
 
   const handleSubmitSketchToChat = React.useCallback((payload: { dataUrl: string; prompt: string }) => {
     const sketchMessage = `[Attached Image: sketch.png]\n[IMAGE_DATA_URL:${payload.dataUrl}]\n${payload.prompt}`;
@@ -2823,6 +2841,29 @@ export function ChatView({
                 onOpenConnectors={() => {
                   setTimeout(() => setIsConnectorsMenuOpen(true), 10);
                 }}
+                onSelectTool={handleSelectChatTool}
+                activeToolId={
+                  activeComposerTool
+                    ? activeComposerTool
+                    : isGameStudioOpen
+                      ? 'game_studio'
+                      : isSketchModalOpen
+                        ? 'sketch'
+                        : isStudyMode
+                          ? 'study'
+                          : isDeepResearchMode
+                            ? 'deep_research'
+                            : isThinkHarder
+                              ? 'thinking'
+                              : null
+                }
+                isDeepResearchMode={isDeepResearchMode}
+                isStudyMode={isStudyMode}
+                toolStates={toolStates}
+                connectedPlugins={backendActiveConnectors}
+                activeConnectorTags={activeConnectorTags}
+                onSelectPlugin={handleSelectPlusPlugin}
+                onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
               >
                 <button 
                   type="button"
