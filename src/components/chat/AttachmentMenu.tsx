@@ -36,6 +36,18 @@ export interface AttachmentMenuProps {
   children?: React.ReactNode;
 }
 
+/**
+ * Clamp the Plus menu to the live, visible viewport.
+ *
+ * - 100dvh tracks the dynamic viewport: it shrinks when the Android keyboard
+ *   opens (interactive-widget=resizes-content) and on orientation changes.
+ * - 24px matches the Popover collisionPadding so the clamped menu can never
+ *   overflow the screen even when Radix shifts it against an edge.
+ * - env(safe-area-inset-bottom) keeps the last row clear of Android
+ *   gesture/navigation bars once the menu is scrolled to the end.
+ */
+const PLUS_MENU_MAX_HEIGHT = 'min(34rem, calc(100dvh - 1.5rem))';
+
 export function AttachmentMenu({
   onFileSelect,
   onFilesSelect,
@@ -146,7 +158,15 @@ export function AttachmentMenu({
           align="start" 
           sideOffset={12}
           collisionPadding={12}
-          className="w-[min(18rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-2 rounded-[28px] border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-2xl overflow-hidden backdrop-blur-xl"
+          className="w-[min(18rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-2 rounded-[28px] border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-2xl overflow-y-auto overscroll-contain touch-pan-y backdrop-blur-xl"
+          style={{
+            // Never extend beyond the visible screen: clamp to the dynamic viewport.
+            maxHeight: PLUS_MENU_MAX_HEIGHT,
+            // Smooth momentum scrolling on older mobile WebViews.
+            WebkitOverflowScrolling: 'touch',
+            // Keep the last item fully visible above Android navigation bars / safe areas.
+            paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))',
+          }}
         >
           <div className="flex flex-col gap-1">
             {/* Voice Call Option */}
