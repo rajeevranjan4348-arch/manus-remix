@@ -192,12 +192,20 @@ describe('UI & Persistence Integration Contracts', () => {
     expect(src).toContain('session-${openAnimationCycle}-${listLoadCycle}-${task.id}');
   });
 
-  it('mounts GlobalTaskSearch in Topbar and wires onSelectTask from App', () => {
+  it('removes the Topbar search button and renders Suggested Actions horizontal scrollbar below the ChatView input', () => {
     const topbarSrc = readFileSync(resolve(process.cwd(), 'src/components/layout/Topbar.tsx'), 'utf8');
-    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-    expect(topbarSrc).toContain('GlobalTaskSearch');
-    expect(topbarSrc).toContain('onSelectTask?: (taskId: string) => void');
-    expect(appSrc).toContain('onSelectTask={(id) => navigate(`/task/${id}`)}');
+    expect(topbarSrc).not.toContain('<GlobalTaskSearch');
+    expect(topbarSrc).not.toContain('topbar-global-search-trigger');
+
+    const chatViewSrc = readFileSync(resolve(process.cwd(), 'src/components/agent/ChatView.tsx'), 'utf8');
+    const inputIdx = chatViewSrc.indexOf('data-testid="manus-input-container"');
+    const actionsIdx = chatViewSrc.indexOf('data-testid="chat-suggested-actions-bar"');
+    expect(inputIdx).toBeGreaterThan(-1);
+    expect(actionsIdx).toBeGreaterThan(inputIdx);
+    expect(chatViewSrc).toContain('Summarize findings');
+    expect(chatViewSrc).toContain('Find more sources');
+    expect(chatViewSrc).toContain('Refine code');
+    expect(chatViewSrc).toContain('overflow-x-auto touch-pan-x');
   });
 
   it('mounts TaskNotesPanel and Notes toggle inside TaskView in App.tsx', () => {

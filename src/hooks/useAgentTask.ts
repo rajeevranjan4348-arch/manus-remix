@@ -46,6 +46,10 @@ import {
   cleanChatTitle,
   StoredMessage,
 } from '@/lib/chatDatabase';
+import {
+  cacheVisitedTaskSession,
+  getCachedTaskSession,
+} from '@/lib/offlineServiceWorker';
 import { applyUserMessageEditBranch } from '@/lib/messageBranching';
 import { modelExecutionStore } from '@/lib/modelIdentity';
 import { tagTaskAfterCompletion } from '@/lib/taskTaggingService';
@@ -2531,6 +2535,68 @@ export function useAgentTask() {
         }
       }
 
+      // Offline fallback: if IndexedDB & cloud returned no data for a previously visited task session,
+      // hydrate from the Service Worker Cache Storage snapshot written on prior visits.
+      if (!task && initialMsgs.length === 0) {
+        const offlineSnapshot = await getCachedTaskSession(id);
+        if (offlineSnapshot && !isSubmittingRef.current && currentTaskIdRef.current === id) {
+          if (offlineSnapshot.createdAt) {
+            taskCreatedAtRef.current = offlineSnapshot.createdAt;
+          }
+          const hydratedTaskObj = {
+            prompt: offlineSnapshot.prompt || offlineSnapshot.title || '',
+            options: {
+              format: offlineSnapshot.outputFormat || undefined,
+              chartType: offlineSnapshot.chartType || undefined,
+            },
+          };
+          currentTaskRef.current = hydratedTaskObj;
+          setCurrentTask(hydratedTaskObj);
+          setTaskStatus((offlineSnapshot.status === 'running' ? 'completed' : offlineSnapshot.status || 'completed') as any);
+          if (Array.isArray(offlineSnapshot.steps)) {
+            setSteps(offlineSnapshot.steps);
+          }
+          if (offlineSnapshot.result) {
+            setResult(offlineSnapshot.result);
+          }
+          if (offlineSnapshot.chartData) {
+            setChartData(offlineSnapshot.chartData);
+          }
+          if (Array.isArray(offlineSnapshot.messages) && offlineSnapshot.messages.length > 0) {
+            initialMsgs = offlineSnapshot.messages;
+            persistentMessagesRef.current = offlineSnapshot.messages;
+            setPersistentMessages(offlineSnapshot.messages);
+          }
+        }
+      } else if (task || initialMsgs.length > 0) {
+        // Persist visited task session snapshot into Service Worker Cache Storage for offline access
+        let parsedStepsForCache: any[] | undefined;
+        let parsedResultForCache: any;
+        if (task?.steps) {
+          try {
+            parsedStepsForCache = typeof task.steps === 'string' ? JSON.parse(task.steps) : task.steps;
+          } catch {}
+        }
+        if (task?.result) {
+          try {
+            parsedResultForCache = typeof task.result === 'string' ? JSON.parse(task.result) : task.result;
+          } catch {}
+        }
+        void cacheVisitedTaskSession({
+          taskId: id,
+          title: task?.title || task?.prompt || '',
+          prompt: task?.prompt || task?.title || currentTaskRef.current?.prompt || '',
+          messages: initialMsgs,
+          steps: parsedStepsForCache,
+          result: parsedResultForCache,
+          chartData: parsedResultForCache?.chartData || null,
+          status: task?.status || 'completed',
+          outputFormat: task?.outputFormat,
+          chartType: task?.chartType,
+          createdAt: task?.createdAt || task?.created_at || taskCreatedAtRef.current || undefined,
+        });
+      }
+
       // Recover any auto-saved in-progress or interrupted checkpoint from Firestore/local storage
       // if the browser tab closed unexpectedly mid-task.
       try {
@@ -2841,6 +2907,26 @@ export function useAgentTask() {
     taskId || currentTaskIdRef.current,
     Boolean(isLoading || taskStatus === 'running')
   );
+
+  // Keep every visited / completed task session cached for seamless offline viewing
+  useEffect(() => {
+    if (!taskId || isLoading || taskStatus === 'running') return;
+    if (!currentTask && displayMessages.length === 0) return;
+
+    void cacheVisitedTaskSession({
+      taskId,
+      title: currentTask?.prompt || '',
+      prompt: currentTask?.prompt || '',
+      messages: displayMessages,
+      steps,
+      result,
+      chartData,
+      status: taskStatus,
+      outputFormat: currentTask?.options?.format,
+      chartType: currentTask?.options?.chartType,
+      createdAt: taskCreatedAtRef.current || undefined,
+    });
+  }, [taskId, isLoading, taskStatus, currentTask, displayMessages, steps, result, chartData]);
 
   return {
     taskId,

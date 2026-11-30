@@ -1,9 +1,8 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { 
-  Library, 
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import {
+  Library,
   Clock,
   Folder,
-  Filter,
   ExternalLink,
   X,
   Sparkles,
@@ -17,16 +16,19 @@ import {
   Layers,
   FolderKanban,
   Check,
-  Plug,
   Cloud,
-  LogIn,
-  User as UserIcon,
-  Bookmark,
   Shield,
   FolderPlus,
   FileText,
   FileCode,
-  FileType
+  FileType,
+  Image as ImageIcon,
+  SlidersHorizontal,
+  Monitor,
+  Compass,
+  Pin,
+  PinOff,
+  Loader2,
 } from 'lucide-react';
 import {
   MessageSquarePlus,
@@ -34,7 +36,6 @@ import {
   Settings as Settings2,
   PanelLeft,
   MessageSquare,
-  History as HistoryIcon,
   MoreHorizontal,
   Plus,
   Trash2,
@@ -44,17 +45,37 @@ import {
   Share2,
 } from 'pulsoicon-react';
 import { cn } from '@/lib/utils';
-import { Logo, ManusLogo } from './Logo';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+} from '@/components/ui/dropdown-menu';
 import { useBlinkAuth } from '@blinkdotnew/react';
 import { useFirebase } from '@/context/FirebaseContext';
 import { blink } from '@/lib/blink';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { getMessages, renameConversation } from '@/lib/chatDatabase';
+import {
+  deleteConversation,
+  getMessages,
+  listConversations,
+  renameConversation,
+} from '@/lib/chatDatabase';
+import { getConversationsFromFirestore } from '@/lib/firestoreService';
 import { exportChatSession, ChatExportFormat } from '@/lib/chatExport';
-import { getBookmarkedSessionIds, setSessionBookmarked } from '@/lib/sessionBookmarks';
+import {
+  getPinnedConversationIds,
+  PINNED_CONVERSATIONS_EVENT,
+  removePinnedConversation,
+  setConversationPinned,
+} from '@/lib/pinnedConversations';
+import { saveSharedFileToLibrary } from '@/lib/libraryStore';
 import { Project } from '@/types/project';
 import { getProjects, deleteProject, addTaskToProject } from '@/lib/projectStore';
 import {
@@ -87,6 +108,11 @@ const ProjectModal = React.lazy(loadProjectModal);
 const ProjectViewModal = React.lazy(loadProjectViewModal);
 const SettingsModal = React.lazy(loadSettingsModal);
 const TagAnalyticsModal = React.lazy(loadTagAnalyticsModal);
+const LiveScreenShareModal = React.lazy(() =>
+  import('@/components/screen/LiveScreenShareModal').then((m) => ({
+    default: m.LiveScreenShareModal,
+  }))
+);
 
 import type { ActiveWorkspacePanel } from '@/lib/panelNavigation';
 import {
@@ -116,12 +142,17 @@ interface TaskHistory {
   prompt: string;
   title?: string;
   created_at: string;
+  updated_at?: string;
   status?: string;
   outputFormat?: string;
   projectId?: string;
   result?: any;
   steps?: string | any[];
 }
+
+const CHAT_PAGE_SIZE = 20;
+const LONG_PRESS_DURATION_MS = 480;
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
 
 const PROJECT_ICON_MAP: Record<string, any> = {
   folder: Folder,
@@ -136,79 +167,31 @@ const PROJECT_ICON_MAP: Record<string, any> = {
   layers: Layers,
 };
 
-const PROJECT_COLOR_MAP: Record<string, { bg: string; text: string }> = {
-  blue: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-  indigo: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-  purple: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-  emerald: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-  amber: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-  rose: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-  cyan: { bg: 'bg-[#F2F2F2] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF]', text: 'text-[#000000] dark:text-[#FFFFFF]' },
-};
-
 function formatTaskTitle(task: TaskHistory): string {
   if (task.title && task.title.trim()) {
     return task.title.trim();
   }
-  let text = task.prompt || 'Untitled session';
+  let text = task.prompt || 'Untitled chat';
   text = text.replace(/^\[(?:Attached|Think Harder|MODE)[^\]]*\]\s*/gi, '');
   text = text.replace(/^#+\s*/, '');
   const firstLine = text.split('\n')[0].trim();
-  if (firstLine.length > 46) {
-    return firstLine.substring(0, 43) + '...';
-  }
-  return firstLine || 'Untitled session';
+  return firstLine || 'Untitled chat';
 }
 
-function getRelativeTime(dateString: string): string {
-  try {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    if (diffMs < 0) return 'Just now';
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'Just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays}d ago`;
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  } catch {
-    return '';
-  }
+function getTaskSortTimestamp(task: TaskHistory): number {
+  const candidate = task.updated_at || task.created_at;
+  const parsed = candidate ? new Date(candidate).getTime() : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function groupTasksByTime(tasks: TaskHistory[]): { group: string; items: TaskHistory[] }[] {
-  const groups: { [key: string]: TaskHistory[] } = {
-    'Today': [],
-    'Yesterday': [],
-    'Previous 7 days': [],
-    'Older': []
-  };
-
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const yesterdayStart = todayStart - 86400000;
-  const sevenDaysAgoStart = todayStart - 7 * 86400000;
-
-  tasks.forEach((task) => {
-    const time = new Date(task.created_at || Date.now()).getTime();
-    if (time >= todayStart) {
-      groups['Today'].push(task);
-    } else if (time >= yesterdayStart) {
-      groups['Yesterday'].push(task);
-    } else if (time >= sevenDaysAgoStart) {
-      groups['Previous 7 days'].push(task);
-    } else {
-      groups['Older'].push(task);
-    }
-  });
-
-  return Object.entries(groups)
-    .filter(([_, items]) => items.length > 0)
-    .map(([group, items]) => ({ group, items }));
+function getUserInitials(name?: string | null, email?: string | null): string {
+  const source = (name || email || 'Deku').trim();
+  if (!source) return 'D';
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
 }
 
 export const Sidebar = React.memo(function Sidebar({
@@ -225,22 +208,28 @@ export const Sidebar = React.memo(function Sidebar({
   activePanel = null,
   isSettingsActive,
 }: SidebarProps) {
-  const [activeTab, setActiveTab] = React.useState('new');
+  const [activeTab, setActiveTab] = useState('new');
   const [tasks, setTasks] = useState<TaskHistory[]>([]);
+  const [isLoadingTasks, setIsLoadingTasks] = useState(false);
+  const [visibleChatsCount, setVisibleChatsCount] = useState(CHAT_PAGE_SIZE);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isConnectorsOpen, setIsConnectorsOpen] = useState(false);
   const [isTagAnalyticsOpen, setIsTagAnalyticsOpen] = useState(false);
+  const [isRemoteOpen, setIsRemoteOpen] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState<{ id: string; title: string } | null>(null);
   const [taskToRename, setTaskToRename] = useState<{ id: string; title: string } | null>(null);
   const [newChatTitle, setNewChatTitle] = useState('');
-  const [bookmarkedSessionIds, setBookmarkedSessionIds] = useState<string[]>(() => getBookmarkedSessionIds());
+  const [pinnedConversationIds, setPinnedConversationIds] = useState<string[]>(() =>
+    getPinnedConversationIds()
+  );
+  const [openTaskMenuId, setOpenTaskMenuId] = useState<string | null>(null);
   const [taskToAddToProject, setTaskToAddToProject] = useState<string | null>(null);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [isDeletingTask, setIsDeletingTask] = useState(false);
   const [isRenamingTask, setIsRenamingTask] = useState(false);
-  
+
   // Projects states
   const [projects, setProjects] = useState<Project[]>([]);
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
@@ -248,6 +237,15 @@ export const Sidebar = React.memo(function Sidebar({
   const [selectedProjectView, setSelectedProjectView] = useState<Project | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [showAllProjects, setShowAllProjects] = useState(false);
+
+  // Mobile drag-to-close state
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   const { isAuthenticated, user } = useBlinkAuth();
   const { user: fbUser, signInWithGoogle } = useFirebase();
@@ -257,24 +255,126 @@ export const Sidebar = React.memo(function Sidebar({
     isSettingsActive || isSettingsOpen || location.pathname.startsWith('/settings')
   );
 
-  useEffect(() => {
-    loadTasks();
-    loadProjects();
-  }, [isAuthenticated, user, fbUser, activeTaskId]);
+  const loadProjects = useCallback(() => {
+    setProjects(getProjects());
+  }, []);
+
+  const loadTasks = useCallback(async () => {
+    setIsLoadingTasks(true);
+    try {
+      const [localConvsResult, blinkTasksResult, firestoreConvsResult] = await Promise.allSettled([
+        listConversations(),
+        (blink.db as any).tasks.list({
+          orderBy: { created_at: 'desc' },
+          limit: 200,
+        }),
+        fbUser ? getConversationsFromFirestore() : Promise.resolve([]),
+      ]);
+
+      const mergedById = new Map<string, TaskHistory>();
+
+      const upsertTask = (entry: TaskHistory) => {
+        if (!entry?.id) return;
+        const existing = mergedById.get(entry.id);
+        if (!existing) {
+          mergedById.set(entry.id, entry);
+          return;
+        }
+        const existingTs = getTaskSortTimestamp(existing);
+        const incomingTs = getTaskSortTimestamp(entry);
+        mergedById.set(entry.id, {
+          ...existing,
+          ...entry,
+          title:
+            (incomingTs >= existingTs ? entry.title || existing.title : existing.title || entry.title) ||
+            undefined,
+          prompt: entry.prompt || existing.prompt || '',
+          projectId: entry.projectId || existing.projectId,
+          created_at: existing.created_at || entry.created_at,
+          updated_at: incomingTs >= existingTs ? entry.updated_at || entry.created_at : existing.updated_at || existing.created_at,
+        });
+      };
+
+      if (localConvsResult.status === 'fulfilled' && Array.isArray(localConvsResult.value)) {
+        for (const conv of localConvsResult.value) {
+          upsertTask({
+            id: conv.id,
+            title: conv.title,
+            prompt: conv.title || 'Untitled chat',
+            created_at: conv.createdAt || conv.updatedAt || new Date().toISOString(),
+            updated_at: conv.updatedAt || conv.createdAt,
+            status: conv.status,
+            outputFormat: conv.outputFormat,
+            projectId: conv.projectId,
+            steps: conv.steps,
+            result: conv.result,
+          });
+        }
+      }
+
+      if (firestoreConvsResult.status === 'fulfilled' && Array.isArray(firestoreConvsResult.value)) {
+        for (const conv of firestoreConvsResult.value) {
+          upsertTask({
+            id: conv.id,
+            title: conv.title,
+            prompt: conv.title || 'Untitled chat',
+            created_at: conv.createdAt || conv.updatedAt || new Date().toISOString(),
+            updated_at: conv.updatedAt || conv.createdAt,
+            status: conv.status,
+            outputFormat: conv.outputFormat,
+            projectId: conv.projectId,
+            steps: conv.steps,
+            result: conv.result,
+          });
+        }
+      }
+
+      if (blinkTasksResult.status === 'fulfilled' && Array.isArray(blinkTasksResult.value)) {
+        for (const task of blinkTasksResult.value) {
+          upsertTask({
+            id: task.id,
+            title: task.title,
+            prompt: task.prompt || task.title || 'Untitled chat',
+            created_at: task.created_at || new Date().toISOString(),
+            updated_at: task.updated_at || task.created_at,
+            status: task.status,
+            outputFormat: task.outputFormat,
+            projectId: task.projectId,
+            result: task.result,
+            steps: task.steps,
+          });
+        }
+      }
+
+      const sorted = Array.from(mergedById.values()).sort(
+        (a, b) => getTaskSortTimestamp(b) - getTaskSortTimestamp(a)
+      );
+      setTasks(sorted);
+    } catch (error) {
+      console.error('Failed to load conversations', error);
+    } finally {
+      setIsLoadingTasks(false);
+    }
+  }, [fbUser]);
 
   useEffect(() => {
-    const handleBookmarksUpdated = () => setBookmarkedSessionIds(getBookmarkedSessionIds());
-    window.addEventListener('manus_bookmarked_sessions_updated', handleBookmarksUpdated);
-    return () => window.removeEventListener('manus_bookmarked_sessions_updated', handleBookmarksUpdated);
+    void loadTasks();
+    loadProjects();
+  }, [isAuthenticated, user, fbUser, activeTaskId, loadTasks, loadProjects]);
+
+  useEffect(() => {
+    const syncPinned = () => setPinnedConversationIds(getPinnedConversationIds());
+    window.addEventListener(PINNED_CONVERSATIONS_EVENT, syncPinned);
+    window.addEventListener('manus_bookmarked_sessions_updated', syncPinned);
+    return () => {
+      window.removeEventListener(PINNED_CONVERSATIONS_EVENT, syncPinned);
+      window.removeEventListener('manus_bookmarked_sessions_updated', syncPinned);
+    };
   }, []);
 
   useEffect(() => {
-    const handleProjectsUpdated = () => {
-      loadProjects();
-    };
-    const handleChatDbUpdated = () => {
-      loadTasks();
-    };
+    const handleProjectsUpdated = () => loadProjects();
+    const handleChatDbUpdated = () => void loadTasks();
     window.addEventListener('manus_projects_updated', handleProjectsUpdated);
     window.addEventListener('chat_db_updated', handleChatDbUpdated);
     window.addEventListener('manus_tasks_updated', handleChatDbUpdated);
@@ -283,41 +383,53 @@ export const Sidebar = React.memo(function Sidebar({
       window.removeEventListener('chat_db_updated', handleChatDbUpdated);
       window.removeEventListener('manus_tasks_updated', handleChatDbUpdated);
     };
+  }, [loadProjects, loadTasks]);
+
+  useEffect(() => {
+    setVisibleChatsCount(CHAT_PAGE_SIZE);
+  }, [searchQuery, activeProjectId]);
+
+  useEffect(() => {
+    if (isSearchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 60);
+    }
+  }, [isSearchOpen]);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
   }, []);
 
-  const loadProjects = () => {
-    setProjects(getProjects());
-  };
-
-  const loadTasks = async () => {
-    try {
-      const result = await (blink.db as any).tasks.list({
-        orderBy: { created_at: 'desc' },
-        limit: 50
-      });
-      setTasks(result || []);
-    } catch (error) {
-      console.error('Failed to load tasks', error);
-    }
-  };
+  useEffect(() => {
+    return () => clearLongPressTimer();
+  }, [clearLongPressTimer]);
 
   const handleStartRename = (taskId: string, e: React.MouseEvent, currentTitle: string) => {
     e.preventDefault();
     e.stopPropagation();
+    setOpenTaskMenuId(null);
     setTaskToRename({ id: taskId, title: currentTitle });
     setNewChatTitle(currentTitle);
   };
 
   const confirmRenameTask = async () => {
     if (!taskToRename || !newChatTitle.trim()) return;
+    const trimmedTitle = newChatTitle.trim();
     setIsRenamingTask(true);
     try {
-      await renameConversation(taskToRename.id, newChatTitle.trim());
-      await (blink.db as any).tasks.update(taskToRename.id, { title: newChatTitle.trim() });
-      setTasks(prev => prev.map(t => t.id === taskToRename.id ? { ...t, title: newChatTitle.trim() } : t));
-      toast.success('Chat renamed successfully');
+      await Promise.allSettled([
+        renameConversation(taskToRename.id, trimmedTitle),
+        (blink.db as any).tasks.update(taskToRename.id, { title: trimmedTitle }),
+      ]);
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskToRename.id ? { ...t, title: trimmedTitle } : t))
+      );
+      toast.success('Chat renamed');
       setTaskToRename(null);
-    } catch (error) {
+    } catch {
       toast.error('Failed to rename chat');
     } finally {
       setIsRenamingTask(false);
@@ -327,10 +439,11 @@ export const Sidebar = React.memo(function Sidebar({
   const handleDeleteTask = (taskId: string, e: React.MouseEvent, title?: string) => {
     e.preventDefault();
     e.stopPropagation();
-    const targetTask = tasks.find(t => t.id === taskId);
+    setOpenTaskMenuId(null);
+    const targetTask = tasks.find((t) => t.id === taskId);
     setTaskToDelete({
       id: taskId,
-      title: title || (targetTask ? formatTaskTitle(targetTask) : 'Chat session')
+      title: title || (targetTask ? formatTaskTitle(targetTask) : 'Chat session'),
     });
   };
 
@@ -339,15 +452,20 @@ export const Sidebar = React.memo(function Sidebar({
 
     setIsDeletingTask(true);
     try {
-      await (blink.db as any).tasks.delete(taskToDelete.id);
-      toast.success('Session deleted successfully');
-      setTasks(prev => prev.filter(t => t.id !== taskToDelete.id));
+      await Promise.allSettled([
+        (blink.db as any).tasks.delete(taskToDelete.id),
+        deleteConversation(taskToDelete.id),
+      ]);
+      const updatedPins = removePinnedConversation(taskToDelete.id);
+      setPinnedConversationIds(updatedPins);
+      setTasks((prev) => prev.filter((t) => t.id !== taskToDelete.id));
+      toast.success('Chat deleted');
       if (activeTaskId === taskToDelete.id) {
         navigate('/');
       }
       setTaskToDelete(null);
     } catch (error) {
-      toast.error('Failed to delete session');
+      toast.error('Failed to delete chat');
       console.error('Delete error:', error);
     } finally {
       setIsDeletingTask(false);
@@ -358,25 +476,26 @@ export const Sidebar = React.memo(function Sidebar({
     e.preventDefault();
     e.stopPropagation();
     navigator.clipboard.writeText(taskId);
-    toast.success(`Task ID copied: ${taskId.slice(0, 10)}...`);
+    toast.success(`Chat ID copied: ${taskId.slice(0, 10)}...`);
   };
 
   const handleAssignTaskToProject = async (taskId: string, projectId: string) => {
     try {
-      await (blink.db as any).tasks.update(taskId, { projectId });
+      await Promise.allSettled([(blink.db as any).tasks.update(taskId, { projectId })]);
       addTaskToProject(projectId, taskId);
-      setTasks(prev => prev.map(t => t.id === taskId ? { ...t, projectId } : t));
-      toast.success('Task moved to project');
-    } catch (err) {
-      toast.error('Failed to assign task to project');
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, projectId } : t)));
+      toast.success('Chat moved to project');
+    } catch {
+      toast.error('Failed to assign chat to project');
     }
   };
 
-  const handleToggleSessionBookmark = (task: TaskHistory) => {
-    const isBookmarked = bookmarkedSessionIds.includes(task.id);
-    const updated = setSessionBookmarked(task.id, !isBookmarked);
-    setBookmarkedSessionIds(updated);
-    toast.success(isBookmarked ? 'Bookmark removed' : 'Session bookmarked');
+  const handleTogglePinConversation = (task: TaskHistory) => {
+    const isPinned = pinnedConversationIds.includes(task.id);
+    const updated = setConversationPinned(task.id, !isPinned);
+    setPinnedConversationIds(updated);
+    triggerLightHaptic(8);
+    toast.success(isPinned ? 'Unpinned chat' : 'Pinned chat');
   };
 
   const handleShareSession = async (task: TaskHistory) => {
@@ -392,9 +511,9 @@ export const Sidebar = React.memo(function Sidebar({
     }
     try {
       await navigator.clipboard.writeText(`${title}\n${url}`);
-      toast.success('Session link copied');
+      toast.success('Chat link copied');
     } catch {
-      toast.error('Could not share this session');
+      toast.error('Could not share this chat');
     }
   };
 
@@ -415,28 +534,31 @@ export const Sidebar = React.memo(function Sidebar({
 
     try {
       const storedMessages = await getMessages(task.id);
-      const messages = storedMessages.map(message => ({
+      const messages = storedMessages.map((message) => ({
         id: message.id,
         role: message.role,
         content: message.content,
         timestamp: message.timestamp,
         status: message.status,
       }));
-      const exported = exportChatSession({
-        taskId: task.id,
-        title: formatTaskTitle(task),
-        prompt: task.prompt,
-        status: task.status,
-        format: task.outputFormat,
-        steps: parseStoredValue(task.steps, []),
-        result: parseStoredValue(task.result, undefined),
-        messages,
-      }, format);
+      const exported = exportChatSession(
+        {
+          taskId: task.id,
+          title: formatTaskTitle(task),
+          prompt: task.prompt,
+          status: task.status,
+          format: task.outputFormat,
+          steps: parseStoredValue(task.steps, []),
+          result: parseStoredValue(task.result, undefined),
+          messages,
+        },
+        format
+      );
       const formatLabel = format === 'pdf' ? 'PDF' : format === 'markdown' ? 'Markdown' : 'DOCX';
-      toast.success(`Exported session as ${formatLabel} (${exported.filename})`);
+      toast.success(`Exported chat as ${formatLabel} (${exported.filename})`);
     } catch (error) {
       console.error('Session export failed:', error);
-      toast.error('Failed to export session');
+      toast.error('Failed to export chat');
     }
   };
 
@@ -449,14 +571,16 @@ export const Sidebar = React.memo(function Sidebar({
   const filteredTasks = useMemo(() => {
     let list = tasks;
     if (activeProjectId) {
-      const proj = projects.find(p => p.id === activeProjectId);
-      list = list.filter(task => 
-        task.projectId === activeProjectId || (proj?.taskIds && proj.taskIds.includes(task.id))
+      const proj = projects.find((p) => p.id === activeProjectId);
+      list = list.filter(
+        (task) =>
+          task.projectId === activeProjectId ||
+          (proj?.taskIds && proj.taskIds.includes(task.id))
       );
     }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-      list = list.filter(task => {
+      list = list.filter((task) => {
         const title = formatTaskTitle(task).toLowerCase();
         const prompt = (task.prompt || '').toLowerCase();
         const id = (task.id || '').toLowerCase();
@@ -466,9 +590,27 @@ export const Sidebar = React.memo(function Sidebar({
     return list;
   }, [tasks, searchQuery, activeProjectId, projects]);
 
-  const groupedTasks = useMemo(() => {
-    return groupTasksByTime(filteredTasks);
-  }, [filteredTasks]);
+  const pinnedSet = useMemo(() => new Set(pinnedConversationIds), [pinnedConversationIds]);
+
+  const pinnedTasks = useMemo(() => {
+    const byId = new Map(filteredTasks.map((t) => [t.id, t]));
+    const ordered: TaskHistory[] = [];
+    for (const id of pinnedConversationIds) {
+      const found = byId.get(id);
+      if (found) ordered.push(found);
+    }
+    return ordered;
+  }, [filteredTasks, pinnedConversationIds]);
+
+  const recentTasks = useMemo(() => {
+    return filteredTasks.filter((task) => !pinnedSet.has(task.id));
+  }, [filteredTasks, pinnedSet]);
+
+  const visibleRecentTasks = useMemo(() => {
+    return recentTasks.slice(0, visibleChatsCount);
+  }, [recentTasks, visibleChatsCount]);
+
+  const hasMoreChats = visibleRecentTasks.length < recentTasks.length;
 
   const handleOpenSettingsNavigation = () => {
     setActiveTab('settings');
@@ -479,8 +621,47 @@ export const Sidebar = React.memo(function Sidebar({
     }
   };
 
+  const handleOpenCustomizeNavigation = () => {
+    setActiveTab('customize');
+    preloadSettingsModal();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('manus_open_settings', { detail: { tab: 'personalization' } })
+      );
+    } else if (onOpenSettings) {
+      onOpenSettings();
+    } else {
+      setIsSettingsOpen(true);
+    }
+  };
+
+  const handleOpenImagesNavigation = () => {
+    setActiveTab('images');
+    preloadHistoryPanel();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('manus_open_history', { detail: { tab: 'photos' } }));
+    } else if (onOpenHistory) {
+      onOpenHistory();
+    }
+  };
+
+  const handleOpenLibraryNavigation = () => {
+    setActiveTab('library');
+    preloadHistoryPanel();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('manus_open_history', { detail: { tab: 'all' } }));
+    } else if (onOpenHistory) {
+      onOpenHistory();
+    }
+  };
+
+  const handleOpenRemoteNavigation = () => {
+    setActiveTab('remote');
+    setIsRemoteOpen(true);
+  };
+
   const handleOpenConnectorsNavigation = () => {
-    setActiveTab('connectors');
+    setActiveTab('explore');
     if (onOpenConnectors) {
       onOpenConnectors();
     } else if (onOpenPlugins) {
@@ -499,44 +680,92 @@ export const Sidebar = React.memo(function Sidebar({
     }
   };
 
-  const preloadNavItem = (itemId: string) => {
-    if (itemId === 'connectors') preloadConnectorsPanel();
-    else if (itemId === 'library') preloadHistoryPanel();
-    else if (itemId === 'analytics') preloadTagAnalyticsModal();
+  const handleStartNewChat = () => {
+    setActiveTab('new');
+    triggerLightHaptic(8);
+    if (onNewTask) {
+      onNewTask();
+    } else {
+      navigate('/');
+    }
   };
 
-  const navItems = [
-    { id: 'new', label: 'New Chat', icon: MessageSquarePlus, action: onNewTask },
-    { 
-      id: 'connectors', 
-      label: 'Connectors & Plugins', 
-      icon: Plug, 
-      action: handleOpenConnectorsNavigation
-    },
-    { id: 'library', label: 'Library', icon: Library, action: onOpenHistory },
+  const preloadNavItem = (itemId: string) => {
+    if (itemId === 'images' || itemId === 'library') preloadHistoryPanel();
+    else if (itemId === 'customize') preloadSettingsModal();
+    else if (itemId === 'projects') preloadProjectModals();
+    else if (itemId === 'explore') preloadConnectorsPanel();
+  };
+
+  const mainNavItems = [
     {
-      id: 'analytics',
-      label: 'Tag Analytics',
-      icon: BarChart3,
-      action: handleOpenTagAnalyticsNavigation
+      id: 'images',
+      label: 'Images',
+      icon: ImageIcon,
+      action: handleOpenImagesNavigation,
+      closesOnMobile: true,
+    },
+    {
+      id: 'library',
+      label: 'Library',
+      icon: Library,
+      action: handleOpenLibraryNavigation,
+      closesOnMobile: true,
+    },
+    {
+      id: 'customize',
+      label: 'Customize',
+      icon: SlidersHorizontal,
+      action: handleOpenCustomizeNavigation,
+      closesOnMobile: true,
+    },
+    {
+      id: 'projects',
+      label: 'Projects',
+      icon: Folder,
+      action: () => setShowAllProjects((current) => !current),
+      closesOnMobile: false,
+    },
+    {
+      id: 'remote',
+      label: 'Remote',
+      icon: Monitor,
+      action: handleOpenRemoteNavigation,
+      closesOnMobile: true,
+    },
+    {
+      id: 'explore',
+      label: 'Explore',
+      icon: Compass,
+      action: handleOpenConnectorsNavigation,
+      closesOnMobile: true,
     },
   ];
 
   const isNavItemActive = (itemId: string) => {
-    if (itemId === 'connectors') {
+    if (itemId === 'explore') {
       return activePanel === 'connectors' || activePanel === 'plugins' || isConnectorsOpen;
     }
     if (itemId === 'library') {
-      return activePanel === 'history';
+      return activePanel === 'history' && activeTab === 'library';
     }
-    if (itemId === 'analytics') {
-      return activePanel === 'analytics' || isTagAnalyticsOpen;
+    if (itemId === 'images') {
+      return activePanel === 'history' && activeTab === 'images';
+    }
+    if (itemId === 'customize') {
+      return isSettingsRouteActive && activeTab === 'customize';
+    }
+    if (itemId === 'projects') {
+      return showAllProjects || Boolean(activeProjectId);
+    }
+    if (itemId === 'remote') {
+      return isRemoteOpen;
     }
     return false;
   };
 
   const activeProject = useMemo(() => {
-    return projects.find(p => p.id === activeProjectId);
+    return projects.find((p) => p.id === activeProjectId);
   }, [projects, activeProjectId]);
 
   const dismissSidebarOnMobile = () => {
@@ -555,15 +784,15 @@ export const Sidebar = React.memo(function Sidebar({
     dismissSidebarOnMobile();
   };
 
-  const sidebarSwipeStartRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
+  const sidebarSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   // Guard against duplicate navigations from rapid double-taps on chat history entries
-  const taskNavTapGuardRef = React.useRef(createActionTapGuard(300));
+  const taskNavTapGuardRef = useRef(createActionTapGuard(300));
 
   // Tap-vs-scroll disambiguation for the whole mobile drawer: a scroll gesture that
   // ends over a nav button or chat history entry must never emit the browser's
   // synthetic click and open a conversation by accident.
-  const mobileAsideRef = React.useRef<HTMLElement | null>(null);
+  const mobileAsideRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const el = mobileAsideRef.current;
     if (!el || !isOpen) return;
@@ -580,14 +809,38 @@ export const Sidebar = React.memo(function Sidebar({
     }
     const touch = e.touches[0];
     sidebarSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+    setDragOffsetX(0);
+    setIsDraggingDrawer(false);
+  };
+
+  const handleSidebarTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
+    const start = sidebarSwipeStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    // Only follow clear horizontal left swipes so vertical scrolling stays 100% native
+    if (dx < -14 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      setIsDraggingDrawer(true);
+      setDragOffsetX(dx);
+    } else if (isDraggingDrawer && dx < 0) {
+      setDragOffsetX(dx);
+    }
   };
 
   const handleSidebarTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
     const start = sidebarSwipeStartRef.current;
     sidebarSwipeStartRef.current = null;
+    const wasDragging = isDraggingDrawer;
+    const finalOffset = dragOffsetX;
+    setIsDraggingDrawer(false);
+    setDragOffsetX(0);
+
     if (!start || e.changedTouches.length === 0) return;
     const touch = e.changedTouches[0];
-    if (
+    const shouldCloseBySwipe =
       evaluateEdgeSwipeGesture({
         mode: 'close',
         startX: start.x,
@@ -595,822 +848,929 @@ export const Sidebar = React.memo(function Sidebar({
         endX: touch.clientX,
         endY: touch.clientY,
         durationMs: Date.now() - start.time,
-      })
-    ) {
+      }) || (wasDragging && finalOffset < -84);
+
+    if (shouldCloseBySwipe) {
       triggerLightHaptic(8);
       dismissSidebarOnMobile();
     }
   };
 
+  const handleHistoryScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (!hasMoreChats) return;
+    const el = e.currentTarget;
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (remaining < 160) {
+      setVisibleChatsCount((prev) => Math.min(prev + CHAT_PAGE_SIZE, recentTasks.length));
+    }
+  };
+
+  const handleChatItemTouchStart = (taskId: string, e: React.TouchEvent<HTMLButtonElement>) => {
+    preloadChatView();
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    longPressStartRef.current = { x: touch.clientX, y: touch.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      triggerLightHaptic(14);
+      setOpenTaskMenuId(taskId);
+    }, LONG_PRESS_DURATION_MS);
+  };
+
+  const handleChatItemTouchMove = (e: React.TouchEvent<HTMLButtonElement>) => {
+    if (!longPressStartRef.current || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = Math.abs(touch.clientX - longPressStartRef.current.x);
+    const dy = Math.abs(touch.clientY - longPressStartRef.current.y);
+    if (dx > LONG_PRESS_MOVE_THRESHOLD_PX || dy > LONG_PRESS_MOVE_THRESHOLD_PX) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleChatItemTouchEnd = () => {
+    clearLongPressTimer();
+  };
+
+  const renderConversationRow = (task: TaskHistory, isPinnedRow: boolean) => {
+    const title = formatTaskTitle(task);
+    const isActive = activeTaskId === task.id;
+    const isMenuOpen = openTaskMenuId === task.id;
+
+    return (
+      <div
+        key={task.id}
+        data-testid={isPinnedRow ? `sidebar-pinned-item-${task.id}` : `sidebar-chat-item-${task.id}`}
+        className="relative group"
+      >
+        <button
+          type="button"
+          onPointerEnter={preloadChatView}
+          onFocus={preloadChatView}
+          onTouchStart={(e) => handleChatItemTouchStart(task.id, e)}
+          onTouchMove={handleChatItemTouchMove}
+          onTouchEnd={handleChatItemTouchEnd}
+          onTouchCancel={handleChatItemTouchEnd}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            triggerLightHaptic(10);
+            setOpenTaskMenuId(task.id);
+          }}
+          onClick={() => {
+            if (longPressTriggeredRef.current) {
+              longPressTriggeredRef.current = false;
+              return;
+            }
+            if (!taskNavTapGuardRef.current.canFire()) return;
+            handleMobileSelect(() => navigate(`/task/${task.id}`));
+          }}
+          className={cn(
+            'manus-sidebar-item-slide manus-touch-target w-full min-h-[46px] flex items-center gap-3 pl-3 pr-11 py-2.5 rounded-xl text-left cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.99] select-none',
+            isActive
+              ? 'bg-white/[0.11] text-white font-semibold'
+              : 'text-[#ECECEC] hover:bg-white/[0.06] font-normal'
+          )}
+          title={title}
+        >
+          {isPinnedRow ? (
+            <MessageSquare
+              size={18}
+              strokeWidth={1.9}
+              className={cn(
+                'manus-icon-spring shrink-0 transition-colors',
+                isActive ? 'text-white' : 'text-[#A3A3A3] group-hover:text-white'
+              )}
+            />
+          ) : null}
+          <span className="truncate text-[15px] leading-snug flex-1 min-w-0">{title}</span>
+        </button>
+
+        {/* Three-dot & Long-Press Action Menu */}
+        <DropdownMenu
+          open={isMenuOpen}
+          onOpenChange={(open) => setOpenTaskMenuId(open ? task.id : null)}
+        >
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              onClick={(e) => e.stopPropagation()}
+              className={cn(
+                'manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] absolute right-0.5 top-1/2 -translate-y-1/2 rounded-lg transition-all cursor-pointer inline-flex items-center justify-center',
+                isMenuOpen
+                  ? 'opacity-100 text-white bg-white/[0.10]'
+                  : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100 text-[#9B9B9B] hover:text-white hover:bg-white/[0.08]'
+              )}
+              title="Chat options"
+              aria-label="Chat options"
+            >
+              <MoreHorizontal size={17} strokeWidth={2.2} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-52 p-1.5 bg-[#2A2A2A] border border-white/[0.1] text-[#F5F5F5] rounded-xl shadow-2xl"
+          >
+            <DropdownMenuItem
+              onClick={() => handleTogglePinConversation(task)}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              {isPinnedRow ? (
+                <>
+                  <PinOff size={15} strokeWidth={2} />
+                  <span>Unpin</span>
+                </>
+              ) : (
+                <>
+                  <Pin size={15} strokeWidth={2} />
+                  <span>Pin chat</span>
+                </>
+              )}
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onClick={(e) => handleStartRename(task.id, e as any, title)}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <Edit3 size={15} strokeWidth={2} />
+              <span>Rename</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onClick={() => void handleShareSession(task)}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <Share2 size={15} strokeWidth={2} />
+              <span>Share</span>
+            </DropdownMenuItem>
+
+            {projects.length > 0 ? (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2">
+                  <FolderPlus size={15} strokeWidth={2} />
+                  <span>Add to project</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-48 p-1.5 bg-[#2A2A2A] border border-white/[0.1] text-[#F5F5F5] rounded-xl">
+                  {projects.map((project) => (
+                    <DropdownMenuItem
+                      key={project.id}
+                      onClick={() => void handleAssignTaskToProject(task.id, project.id)}
+                      className="flex items-center justify-between cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+                    >
+                      <span className="truncate">{project.name}</span>
+                      {task.projectId === project.id && (
+                        <Check size={14} strokeWidth={2.5} className="text-[#3366F5]" />
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator className="bg-white/[0.08]" />
+                  <DropdownMenuItem
+                    onClick={() => startProjectCreationForTask(task.id)}
+                    className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+                  >
+                    <Plus size={14} />
+                    <span>New project</span>
+                  </DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            ) : (
+              <DropdownMenuItem
+                onClick={() => startProjectCreationForTask(task.id)}
+                className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+              >
+                <FolderPlus size={15} strokeWidth={2} />
+                <span>Add to project</span>
+              </DropdownMenuItem>
+            )}
+
+            <DropdownMenuItem
+              onClick={handleOpenPrivacySettings}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <Shield size={15} strokeWidth={2} />
+              <span>Privacy</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator className="bg-white/[0.08]" />
+
+            <DropdownMenuItem
+              onClick={() => void handleExportSession(task, 'pdf')}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <FileText size={15} strokeWidth={2} />
+              <span>Export as PDF</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => void handleExportSession(task, 'markdown')}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <FileCode size={15} strokeWidth={2} />
+              <span>Export as Markdown</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => void handleExportSession(task, 'docx')}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <FileType size={15} strokeWidth={2} />
+              <span>Export as DOCX</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator className="bg-white/[0.08]" />
+
+            <DropdownMenuItem
+              onClick={() => handleMobileSelect(() => navigate(`/task/${task.id}`))}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <ExternalLink size={15} strokeWidth={2} />
+              <span>Open chat</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={(e) => handleCopyTaskId(task.id, e as any)}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+            >
+              <Copy size={15} strokeWidth={2} />
+              <span>Copy Chat ID</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator className="bg-white/[0.08]" />
+            <DropdownMenuItem
+              onClick={(e) => handleDeleteTask(task.id, e as any, title)}
+              className="flex items-center gap-2.5 text-red-400 focus:text-red-300 focus:bg-red-500/10 cursor-pointer text-xs rounded-lg py-2"
+            >
+              <Trash2 size={15} strokeWidth={2} />
+              <span>Delete</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  };
+
+  const userInitials = getUserInitials(fbUser?.displayName, fbUser?.email);
+
   return (
     <>
-      {/* Collapsed Sidebar (Icon Mode) vs Expanded Sidebar */}
-      {!isOpen ? (
-      <aside className="w-16 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#111111] flex flex-col items-center py-6 hidden lg:flex shrink-0 transition-colors">
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button 
-                onClick={onToggle}
-                className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-xl hover:bg-[#F2F2F2] dark:hover:bg-[#171717] transition-all duration-200 group relative mb-6 cursor-pointer hover:scale-105 hover:shadow-xs active:scale-95 smooth-press flex items-center justify-center"
-                title="Open sidebar"
-              >
-                <div className="group-hover:opacity-0 transition-opacity">
-                  <Logo size={26} />
-                </div>
-                <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                  <PanelLeft size={26} strokeWidth={2.4} />
-                </div>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Open sidebar</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-
-        {/* Primary Navigation Icons */}
-        <nav className="space-y-3 w-full flex flex-col items-center">
-          {navItems.map((item) => {
-            const itemActive = isNavItemActive(item.id);
-            return (
-            <TooltipProvider key={item.id}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onPointerEnter={() => preloadNavItem(item.id)}
-                    onFocus={() => preloadNavItem(item.id)}
-                    onTouchStart={() => preloadNavItem(item.id)}
-                    onClick={() => item.action ? item.action() : setActiveTab(item.id)}
-                    aria-current={itemActive ? 'page' : undefined}
-                    className={cn(
-                      "manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2.5 rounded-xl transition-[transform,background-color,color,box-shadow] duration-100 ease-out cursor-pointer hover:scale-105 hover:shadow-xs active:scale-95 flex items-center justify-center",
-                      item.id === 'new'
-                        ? "bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] shadow-sm"
-                        : itemActive || (activeTab === item.id && !item.action)
-                          ? "bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] shadow-sm" 
-                          : "text-[#777777] dark:text-[#AAAAAA] hover:bg-[#F2F2F2] dark:hover:bg-[#171717] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
-                    )}
-                  >
-                    <item.icon size={23} strokeWidth={2.5} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right">{item.label}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-            );
-          })}
-        </nav>
-
-        {/* Quick Project Shortcuts in Collapsed View */}
-        <div className="w-full pt-4 mt-4 border-t border-border/60 flex flex-col items-center space-y-2">
-          {projects.slice(0, 4).map((proj) => {
-            const IconComp = PROJECT_ICON_MAP[proj.icon] || Folder;
-            const colorTheme = PROJECT_COLOR_MAP[proj.color] || PROJECT_COLOR_MAP.indigo;
-            return (
-              <TooltipProvider key={proj.id}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => {
-                        onToggle();
-                        setSelectedProjectView(proj);
-                      }}
-                      className={cn(
-                        "manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-xl flex items-center justify-center transition-all cursor-pointer shadow-2xs hover:scale-105",
-                        colorTheme.bg
-                      )}
-                    >
-                      <IconComp size={18} strokeWidth={2.4} />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    <p className="font-bold text-xs">{proj.name}</p>
-                    <p className="text-[10px] text-muted-foreground">{proj.description || 'Project'}</p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            );
-          })}
-        </div>
-
-        {/* Quick Recent Task Sessions in Collapsed View */}
-        <div className="w-full flex-1 flex flex-col items-center pt-3 mt-2 border-t border-border/60 space-y-2 overflow-y-auto custom-scrollbar">
-          {tasks.slice(0, 6).map((task) => {
-            const title = formatTaskTitle(task);
-            const isActive = activeTaskId === task.id;
-            return (
-              <TooltipProvider key={task.id}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      onPointerEnter={preloadChatView}
-                      onFocus={preloadChatView}
-                      onTouchStart={preloadChatView}
-                      onClick={() => {
-                        if (!taskNavTapGuardRef.current.canFire()) return;
-                        navigate(`/task/${task.id}`);
-                      }}
-                      className={cn(
-                        "manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2.5 rounded-xl transition-[transform,background-color,color] duration-100 relative group cursor-pointer flex items-center justify-center",
-                        isActive
-                          ? "bg-primary text-primary-foreground shadow-sm"
-                          : "text-muted-foreground hover:bg-manus-cream dark:hover:bg-accent hover:text-foreground"
-                      )}
-                    >
-                      <MessageSquare size={19} strokeWidth={2.4} />
-                      {isActive && (
-                        <span className="absolute -left-1 top-1/2 -translate-y-1/2 w-1 h-3.5 bg-primary rounded-r-full" />
-                      )}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right" className="max-w-xs p-2.5">
-                    <p className="font-semibold text-xs text-foreground leading-tight">{title}</p>
-                    <div className="flex items-center gap-1.5 mt-1 text-[10px] text-muted-foreground">
-                      <span>{getRelativeTime(task.created_at)}</span>
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            );
-          })}
-        </div>
-
-        {/* Settings & Account Footer in Collapsed View */}
-        <div className="mt-auto mb-2 flex flex-col items-center gap-2">
+      {/* Desktop Collapsed Icon Rail */}
+      {!isOpen && (
+        <aside
+          data-testid="sidebar-collapsed-rail"
+          className="w-16 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-white/[0.08] bg-[#202020] text-white hidden lg:flex flex-col items-center py-5 shrink-0 transition-colors"
+        >
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  data-testid="sidebar-collapsed-settings-button"
-                  onPointerEnter={preloadSettingsModal}
-                  onFocus={preloadSettingsModal}
-                  onTouchStart={preloadSettingsModal}
-                  onClick={handleOpenSettingsNavigation}
-                  aria-label="Settings"
-                  aria-current={isSettingsRouteActive ? 'page' : undefined}
-                  className={cn(
-                    "manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2.5 rounded-xl transition-[transform,background-color,color,box-shadow] duration-100 cursor-pointer hover:scale-105 hover:shadow-xs active:scale-95 flex items-center justify-center",
-                    isSettingsRouteActive
-                      ? "bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] shadow-sm"
-                      : "text-[#777777] dark:text-[#AAAAAA] hover:bg-[#F2F2F2] dark:hover:bg-[#171717] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
-                  )}
+                  onClick={onToggle}
+                  className="manus-touch-target min-w-[44px] min-h-[44px] p-2.5 rounded-xl text-[#D4D4D4] hover:text-white hover:bg-white/[0.08] transition-all duration-200 mb-5 cursor-pointer active:scale-95 flex items-center justify-center"
+                  title="Open sidebar"
+                  aria-label="Open sidebar"
                 >
-                  <Settings2 size={23} strokeWidth={2.5} />
+                  <PanelLeft size={22} strokeWidth={2} />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="right">Settings</TooltipContent>
+              <TooltipContent side="right">Open sidebar</TooltipContent>
             </Tooltip>
           </TooltipProvider>
 
-          {!fbUser && (
+          {/* Primary Navigation Icons */}
+          <nav className="space-y-2 w-full flex flex-col items-center">
+            {mainNavItems.map((item) => {
+              const itemActive = isNavItemActive(item.id);
+              return (
+                <TooltipProvider key={item.id}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onPointerEnter={() => preloadNavItem(item.id)}
+                        onFocus={() => preloadNavItem(item.id)}
+                        onTouchStart={() => preloadNavItem(item.id)}
+                        onClick={() => {
+                          if (item.id === 'projects') {
+                            onToggle();
+                            setShowAllProjects(true);
+                            return;
+                          }
+                          item.action();
+                        }}
+                        aria-label={item.label}
+                        aria-current={itemActive ? 'page' : undefined}
+                        className={cn(
+                          'manus-touch-target min-w-[44px] min-h-[44px] p-2.5 rounded-xl transition-all duration-200 cursor-pointer active:scale-95 flex items-center justify-center',
+                          itemActive
+                            ? 'bg-white/[0.12] text-white'
+                            : 'text-[#BDBDBD] hover:bg-white/[0.08] hover:text-white'
+                        )}
+                      >
+                        <item.icon size={22} strokeWidth={1.85} />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">{item.label}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              );
+            })}
+          </nav>
+
+          {/* Quick Recent Chats in Collapsed View */}
+          <div className="w-full flex-1 flex flex-col items-center pt-4 mt-4 border-t border-white/[0.08] space-y-1.5 overflow-y-auto custom-scrollbar">
+            {tasks.slice(0, 6).map((task) => {
+              const title = formatTaskTitle(task);
+              const isActive = activeTaskId === task.id;
+              return (
+                <TooltipProvider key={task.id}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onPointerEnter={preloadChatView}
+                        onFocus={preloadChatView}
+                        onTouchStart={preloadChatView}
+                        onClick={() => {
+                          if (!taskNavTapGuardRef.current.canFire()) return;
+                          navigate(`/task/${task.id}`);
+                        }}
+                        aria-label={title}
+                        className={cn(
+                          'manus-touch-target min-w-[44px] min-h-[44px] p-2.5 rounded-xl transition-all duration-150 relative cursor-pointer flex items-center justify-center',
+                          isActive
+                            ? 'bg-white/[0.14] text-white'
+                            : 'text-[#9B9B9B] hover:bg-white/[0.08] hover:text-white'
+                        )}
+                      >
+                        <MessageSquare size={18} strokeWidth={1.9} />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="max-w-xs">
+                      <p className="font-medium text-xs truncate">{title}</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              );
+            })}
+          </div>
+
+          {/* Bottom Controls in Collapsed View */}
+          <div className="mt-auto pt-3 flex flex-col items-center gap-3">
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={() => signInWithGoogle()}
-                    aria-label="Sign in with Google"
-                    className="manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-xl flex items-center justify-center transition-all cursor-pointer bg-white/80 dark:bg-card border border-border/80 hover:border-foreground/30 shadow-xs"
+                    onClick={handleStartNewChat}
+                    aria-label="New Chat"
+                    className="manus-touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#3366F5] hover:bg-[#2958E0] text-white flex items-center justify-center shadow-md transition-all duration-200 cursor-pointer active:scale-95"
                   >
-                    <Cloud size={18} className="text-muted-foreground hover:text-foreground" />
+                    <MessageSquarePlus size={20} strokeWidth={2} />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="right">Sign in with Google (Firebase)</TooltipContent>
+                <TooltipContent side="right">New Chat</TooltipContent>
               </Tooltip>
             </TooltipProvider>
-          )}
-        </div>
-      </aside>
-      ) : (
-    <>
-      {/* Mobile Backdrop */}
-      <div 
+
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="sidebar-collapsed-settings-button"
+                    onPointerEnter={preloadSettingsModal}
+                    onFocus={preloadSettingsModal}
+                    onTouchStart={preloadSettingsModal}
+                    onClick={handleOpenSettingsNavigation}
+                    aria-label="Account & Settings"
+                    aria-current={isSettingsRouteActive ? 'page' : undefined}
+                    className={cn(
+                      'manus-touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border-2 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 bg-[#2C2C2C]',
+                      isSettingsRouteActive
+                        ? 'border-white/60 text-white'
+                        : 'border-[#3C3C3C] hover:border-white/30 text-white'
+                    )}
+                  >
+                    {fbUser?.photoURL ? (
+                      <img
+                        src={fbUser.photoURL}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-xs font-semibold tracking-tight">{userInitials}</span>
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right">Settings & Account</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
+        </aside>
+      )}
+
+      {/* Mobile Backdrop Dimming (Smooth Fade In/Out) */}
+      <div
+        aria-hidden={!isOpen}
         onClick={onCloseSidebar || onToggle}
-        className="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-xs transition-opacity duration-100 ease-out animate-in fade-in touch-none overscroll-contain"
+        className={cn(
+          'fixed inset-0 bg-black/60 z-40 lg:hidden backdrop-blur-[2px] transition-opacity duration-[250ms] ease-out touch-none overscroll-contain',
+          isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        )}
       />
 
+      {/* Expanded Premium ChatGPT-Style Sidebar Drawer */}
       <aside
         ref={mobileAsideRef}
+        data-testid="chatgpt-style-sidebar"
         data-spring-transition="true"
+        data-mobile-expanded={isOpen && !isDraggingDrawer ? 'true' : 'false'}
+        aria-hidden={!isOpen}
         onTouchStart={handleSidebarTouchStart}
+        onTouchMove={handleSidebarTouchMove}
         onTouchEnd={handleSidebarTouchEnd}
         onTouchCancel={() => {
           sidebarSwipeStartRef.current = null;
+          setIsDraggingDrawer(false);
+          setDragOffsetX(0);
         }}
-        className="w-[82vw] max-w-[280px] sm:w-64 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#111111] flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 transition-[transform,width,colors] duration-150 ease-out shadow-2xl lg:shadow-none workspace-drawer-spring-left lg:animate-none gpu-accelerated overscroll-contain touch-pan-y"
+        style={
+          isDraggingDrawer && dragOffsetX < 0
+            ? { transform: `translateX(${dragOffsetX}px)` }
+            : undefined
+        }
+        className={cn(
+          'w-[96vw] max-w-[420px] lg:w-[296px] lg:max-w-[296px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#202020] text-[#F5F5F5] border-r rounded-r-[22px] lg:rounded-none flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 gpu-accelerated overscroll-contain touch-pan-y',
+          isDraggingDrawer
+            ? 'transition-none border-white/[0.10] shadow-[10px_0_32px_rgba(0,0,0,0.5)] lg:shadow-none'
+            : 'transition-[transform,opacity,box-shadow,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
+          isOpen
+            ? cn(
+                'translate-x-0 opacity-100 pointer-events-auto workspace-drawer-spring-left lg:animate-none',
+                !isDraggingDrawer &&
+                  'border-white/[0.18] lg:border-white/[0.08] shadow-[16px_0_48px_rgba(0,0,0,0.78),1px_0_0_rgba(255,255,255,0.08)] lg:shadow-none'
+              )
+            : '-translate-x-full opacity-0 pointer-events-none border-white/[0.08] shadow-none lg:hidden'
+        )}
       >
-        {/* Header with Logo and Close Toggle */}
-        <div className="p-4 sm:p-5 flex items-center justify-between">
-          <ManusLogo showBadge={true} />
-          <button 
-            onClick={onToggle}
-            className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 text-[#777777] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#171717] rounded-lg transition-[transform,background-color,color] duration-100 cursor-pointer hover:scale-105 hover:shadow-xs active:scale-95 smooth-press inline-flex items-center justify-center"
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
-          >
-            <PanelLeft size={21} strokeWidth={2.4} />
-          </button>
+        {/* Mobile Fully-Expanded Visual Edge Separator & Subtle Swipe Cue */}
+        <div
+          data-testid="sidebar-mobile-expanded-indicator"
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none lg:hidden absolute inset-y-4 right-0 w-3 flex items-center justify-end transition-opacity duration-[260ms] ease-out z-20',
+            isOpen && !isDraggingDrawer ? 'opacity-100' : 'opacity-0'
+          )}
+        >
+          <span className="absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-white/25 to-transparent" />
+          <span className="mr-1.5 w-[3px] h-10 rounded-full bg-white/22 shadow-[0_0_8px_rgba(255,255,255,0.12)]" />
         </div>
 
-        {/* Primary Navigation */}
-        <nav className="px-3 space-y-1">
-          {navItems.map((item) => {
-            const itemActive = isNavItemActive(item.id);
-            return (
-            <button
-              key={item.id}
-              data-testid={`sidebar-nav-${item.id}`}
-              aria-current={itemActive ? 'page' : undefined}
-              onPointerEnter={() => preloadNavItem(item.id)}
-              onFocus={() => preloadNavItem(item.id)}
-              onTouchStart={() => preloadNavItem(item.id)}
-              onClick={() => handleMobileSelect(() => item.action ? item.action() : setActiveTab(item.id))}
-              className={cn(
-                "manus-sidebar-item-slide group w-full flex items-center gap-3 px-3 py-2 rounded-xl font-medium text-sm cursor-pointer",
-                item.id === 'new'
-                  ? "bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] font-semibold shadow-sm"
-                  : itemActive || (activeTab === item.id && !item.action)
-                    ? "bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] shadow-sm" 
-                    : "text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#171717]"
-              )}
-            >
-              <item.icon
-                size={21}
-                strokeWidth={2.4}
-                className={cn(
-                  "manus-icon-spring",
-                  item.id === 'new'
-                    ? "text-[#FFFFFF] dark:text-[#000000]"
-                    : itemActive || (activeTab === item.id && !item.action)
-                      ? "text-[#000000] dark:text-[#FFFFFF]"
-                      : "text-[#777777] dark:text-[#AAAAAA]"
-                )}
-              />
-              <span>{item.label}</span>
-            </button>
-            );
-          })}
-        </nav>
-
-        {/* PROJECTS SECTION */}
-        <div className="mt-5 px-3">
-          <div className="flex items-center justify-between px-2 mb-1.5">
-            <button
-              type="button"
-              onClick={() => setShowAllProjects((current) => !current)}
-              aria-expanded={showAllProjects}
-              aria-label={showAllProjects ? "Show less projects" : "Show all projects"}
-              className="manus-touch-target min-h-[44px] sm:min-h-0 flex items-center gap-2 text-left rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-            >
-              <Folder size={19} strokeWidth={2.3} />
-              <h3 className="text-xs font-semibold uppercase tracking-wider">Projects</h3>
-              <ChevronRight size={15} strokeWidth={2.4} className={cn("transition-transform duration-200 ease-out", showAllProjects && "rotate-90")} />
-            </button>
-            <button 
-              type="button"
-              onPointerEnter={preloadProjectModals}
-              onTouchStart={preloadProjectModals}
-              onClick={() => {
-                setProjectToEdit(null);
-                setIsProjectModalOpen(true);
-              }}
-              className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-manus-cream dark:hover:bg-accent transition-[transform,background-color,color] duration-100 ease-out cursor-pointer hover:scale-105 active:scale-95 inline-flex items-center justify-center"
-              title="Create new project"
-              aria-label="Create new project"
-            >
-              <Plus size={16} strokeWidth={2.4} />
-            </button>
+        {/* 1. Top Navigation Header (Fixed at Top) */}
+        <div
+          className="shrink-0 px-5 pt-4 pb-3 flex items-center justify-between gap-3"
+          style={{ paddingTop: 'max(16px, env(safe-area-inset-top))' }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-[22px] font-semibold tracking-[-0.02em] text-white truncate select-none">
+              Deku AI
+            </span>
           </div>
 
-          <div
-            className="manus-collapsible-grid"
-            data-expanded={showAllProjects ? 'true' : 'false'}
-            aria-hidden={!showAllProjects}
-          >
-            <div className="manus-collapsible-inner">
-              <div className="space-y-1 overflow-y-auto pr-1 custom-scrollbar max-h-72 pt-0.5">
-                {projects.map((proj) => {
-                  const IconComp = PROJECT_ICON_MAP[proj.icon] || Folder;
-                  const colorTheme = PROJECT_COLOR_MAP[proj.color] || PROJECT_COLOR_MAP.indigo;
-                  const isFiltered = activeProjectId === proj.id;
-                  const projTaskCount = tasks.filter(t => (t as any).projectId === proj.id || (proj.taskIds && proj.taskIds.includes(t.id))).length;
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onToggle}
+              className="hidden lg:inline-flex manus-touch-target min-w-[44px] min-h-[44px] lg:min-w-[38px] lg:min-h-[38px] w-9 h-9 rounded-full text-[#B8B8B8] hover:text-white hover:bg-white/[0.08] transition-all duration-200 cursor-pointer active:scale-95 items-center justify-center"
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+            >
+              <PanelLeft size={19} strokeWidth={2} />
+            </button>
 
-                  return (
-                    <div key={proj.id} className="relative group">
-                      <button
-                        tabIndex={showAllProjects ? 0 : -1}
-                        onClick={() => {
-                          if (activeProjectId === proj.id) {
-                            setActiveProjectId(null);
-                          } else {
-                            setActiveProjectId(proj.id);
-                          }
-                        }}
+            <button
+              type="button"
+              data-testid="sidebar-search-button"
+              onClick={() => {
+                triggerLightHaptic(6);
+                setIsSearchOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setSearchQuery('');
+                  return next;
+                });
+              }}
+              aria-expanded={isSearchOpen}
+              aria-label="Search chats"
+              title="Search chats"
+              className={cn(
+                'manus-touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-[1.04] active:scale-92',
+                isSearchOpen
+                  ? 'bg-white text-[#141414] shadow-sm'
+                  : 'bg-[#2E2E2E] hover:bg-[#3A3A3A] text-white'
+              )}
+            >
+              {isSearchOpen ? (
+                <X size={20} strokeWidth={2.2} />
+              ) : (
+                <Search size={20} strokeWidth={2} />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Expandable Inline Search Input */}
+        {isSearchOpen && (
+          <div className="shrink-0 px-4 pb-3 animate-in fade-in slide-in-from-top-1 duration-150">
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-[#2B2B2B] border border-white/[0.1] focus-within:border-white/25 rounded-2xl transition-colors">
+              <Search size={17} strokeWidth={2} className="text-[#9B9B9B] shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search chats..."
+                aria-label="Search chats"
+                className="w-full bg-transparent border-none outline-none text-[15px] text-white placeholder:text-[#8A8A8A]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] -m-2 sm:m-0 rounded-full text-[#9B9B9B] hover:text-white hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X size={15} strokeWidth={2.2} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 2. Scrollable Body: Main Navigation + Projects + Pinned + Recent Chats */}
+        <div
+          onScroll={handleHistoryScroll}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-3 pb-6 custom-scrollbar"
+        >
+          {/* Main Navigation Items (6 Items in Exact Order) */}
+          <nav aria-label="Primary navigation" className="pt-1 pb-4 space-y-1.5">
+            {mainNavItems.map((item) => {
+              const itemActive = isNavItemActive(item.id);
+              const isProjectsItem = item.id === 'projects';
+
+              return (
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    data-testid={`sidebar-nav-${item.id}`}
+                    aria-current={itemActive ? 'page' : undefined}
+                    aria-expanded={isProjectsItem ? showAllProjects : undefined}
+                    onPointerEnter={() => preloadNavItem(item.id)}
+                    onFocus={() => preloadNavItem(item.id)}
+                    onTouchStart={() => preloadNavItem(item.id)}
+                    onClick={() => {
+                      triggerLightHaptic(6);
+                      if (item.closesOnMobile) {
+                        handleMobileSelect(item.action);
+                      } else {
+                        item.action();
+                      }
+                    }}
+                    className={cn(
+                      'manus-sidebar-item-slide manus-touch-target group w-full min-h-[54px] flex items-center gap-4 px-3 py-3 rounded-2xl cursor-pointer transition-[background-color,transform,color] duration-200 active:scale-[0.985]',
+                      itemActive
+                        ? 'bg-white/[0.10] text-white'
+                        : 'text-white hover:bg-white/[0.07]'
+                    )}
+                  >
+                    <item.icon
+                      size={28}
+                      strokeWidth={1.75}
+                      className="manus-icon-spring shrink-0 text-white"
+                    />
+                    <span className="text-[19px] font-semibold tracking-[-0.01em] leading-tight text-white flex-1 text-left">
+                      {item.label}
+                    </span>
+                    {isProjectsItem && (
+                      <ChevronRight
+                        size={18}
+                        strokeWidth={2}
                         className={cn(
-                          "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-[transform,background-color,border-color,color] duration-150 ease-out text-left text-xs font-medium cursor-pointer active:scale-[0.99]",
-                          isFiltered
-                            ? "bg-primary/10 text-primary font-semibold border border-primary/30"
-                            : "border border-transparent text-muted-foreground hover:bg-manus-cream dark:hover:bg-accent hover:text-foreground"
+                          'text-[#9B9B9B] transition-transform duration-200 ease-out shrink-0',
+                          showAllProjects && 'rotate-90 text-white'
                         )}
-                      >
-                        <div className={cn("w-6 h-6 rounded-lg flex items-center justify-center shrink-0 font-semibold shadow-2xs", colorTheme.bg)}>
-                          <IconComp size={15} strokeWidth={2.4} />
+                      />
+                    )}
+                  </button>
+
+                  {/* Inline Expandable Projects Workspace Drawer */}
+                  {isProjectsItem && (
+                    <div
+                      className="manus-collapsible-grid"
+                      data-expanded={showAllProjects ? 'true' : 'false'}
+                      aria-hidden={!showAllProjects}
+                    >
+                      <div className="manus-collapsible-inner">
+                        <div className="pl-4 pr-1 pt-1.5 pb-2 space-y-1">
+                          {projects.map((proj) => {
+                            const IconComp = PROJECT_ICON_MAP[proj.icon] || Folder;
+                            const isFiltered = activeProjectId === proj.id;
+                            const projTaskCount = tasks.filter(
+                              (t) =>
+                                t.projectId === proj.id ||
+                                (proj.taskIds && proj.taskIds.includes(t.id))
+                            ).length;
+
+                            return (
+                              <div key={proj.id} className="relative group">
+                                <button
+                                  type="button"
+                                  tabIndex={showAllProjects ? 0 : -1}
+                                  onClick={() => {
+                                    setActiveProjectId(isFiltered ? null : proj.id);
+                                  }}
+                                  className={cn(
+                                    'manus-touch-target w-full min-h-[44px] flex items-center gap-2.5 pl-2.5 pr-10 py-2 rounded-xl transition-colors text-left text-[14px] font-medium cursor-pointer',
+                                    isFiltered
+                                      ? 'bg-white/[0.12] text-white'
+                                      : 'text-[#D4D4D4] hover:bg-white/[0.06] hover:text-white'
+                                  )}
+                                >
+                                  <IconComp
+                                    size={17}
+                                    strokeWidth={1.9}
+                                    className="shrink-0 text-[#BDBDBD]"
+                                  />
+                                  <span className="truncate flex-1">{proj.name}</span>
+                                  {projTaskCount > 0 && (
+                                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-white/[0.08] text-[#BDBDBD] font-mono tabular-nums shrink-0">
+                                      {projTaskCount}
+                                    </span>
+                                  )}
+                                </button>
+
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] absolute right-0.5 top-1/2 -translate-y-1/2 rounded-lg text-[#9B9B9B] hover:text-white opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer inline-flex items-center justify-center"
+                                      title="Project options"
+                                      aria-label="Project options"
+                                    >
+                                      <MoreHorizontal size={15} strokeWidth={2.2} />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent
+                                    align="end"
+                                    className="w-44 p-1.5 bg-[#2A2A2A] border border-white/[0.1] text-[#F5F5F5] rounded-xl"
+                                  >
+                                    <DropdownMenuItem
+                                      onClick={() => setSelectedProjectView(proj)}
+                                      className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+                                    >
+                                      <FolderKanban size={15} strokeWidth={2} />
+                                      <span>View Details</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        setProjectToEdit(proj);
+                                        setIsProjectModalOpen(true);
+                                      }}
+                                      className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-white/[0.09] focus:text-white py-2"
+                                    >
+                                      <Edit3 size={15} strokeWidth={2} />
+                                      <span>Edit Project</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator className="bg-white/[0.08]" />
+                                    <DropdownMenuItem
+                                      onClick={() => setProjectToDelete(proj)}
+                                      className="flex items-center gap-2 text-red-400 focus:text-red-300 focus:bg-red-500/10 cursor-pointer text-xs rounded-lg py-2"
+                                    >
+                                      <Trash2 size={15} strokeWidth={2} />
+                                      <span>Delete Project</span>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            );
+                          })}
+
+                          <button
+                            type="button"
+                            tabIndex={showAllProjects ? 0 : -1}
+                            onPointerEnter={preloadProjectModals}
+                            onTouchStart={preloadProjectModals}
+                            onClick={() => {
+                              setProjectToEdit(null);
+                              setIsProjectModalOpen(true);
+                            }}
+                            className="manus-touch-target w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 text-[14px] text-[#BDBDBD] hover:text-white hover:bg-white/[0.06] rounded-xl transition-colors cursor-pointer font-medium"
+                          >
+                            <Plus size={16} strokeWidth={2.2} className="text-white" />
+                            <span>New project</span>
+                          </button>
                         </div>
-
-                        <span className="truncate flex-1 pr-5">{proj.name}</span>
-
-                        {projTaskCount > 0 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-border/60 text-muted-foreground font-mono tabular-nums shrink-0">
-                            {projTaskCount}
-                          </span>
-                        )}
-                      </button>
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={(e) => e.stopPropagation()}
-                        className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer inline-flex items-center justify-center"
-                        title="Project options"
-                        aria-label="Project options"
-                      >
-                        <MoreHorizontal size={15} strokeWidth={2.4} />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44 p-1">
-                      <DropdownMenuItem
-                        onClick={() => setSelectedProjectView(proj)}
-                        className="flex items-center gap-2 cursor-pointer text-xs"
-                      >
-                        <FolderKanban size={15} strokeWidth={2.4} />
-                        <span>View Details</span>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setProjectToEdit(proj);
-                          setIsProjectModalOpen(true);
-                        }}
-                        className="flex items-center gap-2 cursor-pointer text-xs"
-                      >
-                        <Edit3 size={15} strokeWidth={2.4} />
-                        <span>Edit Project</span>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuSeparator />
-
-                      <DropdownMenuItem
-                        onClick={() => setProjectToDelete(proj)}
-                        className="flex items-center gap-2 text-red-600 hover:text-red-700 cursor-pointer text-xs"
-                      >
-                        <Trash2 size={15} strokeWidth={2.4} />
-                        <span>Delete Project</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
+          </nav>
 
-                <button
-                  tabIndex={showAllProjects ? 0 : -1}
-                  onClick={() => {
-                    setProjectToEdit(null);
-                    setIsProjectModalOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer rounded-xl hover:bg-manus-cream dark:hover:bg-accent font-medium"
-                >
-                  <Plus size={16} strokeWidth={2.4} className="text-primary" />
-                  <span>New project</span>
-                </button>
-
-                <button
-                  type="button"
-                  tabIndex={showAllProjects ? 0 : -1}
-                  onClick={() => setShowAllProjects(false)}
-                  className="w-full flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer rounded-xl hover:bg-manus-cream dark:hover:bg-accent font-medium"
-                >
-                  <span>Show less</span>
-                  <ChevronRight size={15} strokeWidth={2.4} className="-rotate-90" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* All Tasks Section (Previous Sessions) */}
-        <div className="mt-4 px-3 flex-1 overflow-hidden flex flex-col min-h-0 border-t border-border/50 pt-3">
-          <div className="flex items-center justify-between px-2 mb-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Previous Tasks
-              </h3>
-              {filteredTasks.length > 0 && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-border/80 text-muted-foreground font-mono tabular-nums">
-                  {filteredTasks.length}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
-              {onOpenHistory && (
-                <button 
-                  type="button"
-                  onClick={onOpenHistory}
-                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-manus-cream dark:hover:bg-accent transition-all duration-200 cursor-pointer hover:scale-110 hover:shadow-2xs active:scale-95 inline-flex items-center justify-center"
-                  title="Open full history panel"
-                  aria-label="Open full history panel"
-                >
-                  <HistoryIcon size={16} strokeWidth={2.4} />
-                </button>
-              )}
-              <button 
-                type="button"
-                onClick={() => setIsSearchOpen(!isSearchOpen)}
-                className={cn(
-                  "manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1 rounded-md transition-all duration-200 cursor-pointer hover:scale-110 hover:shadow-2xs active:scale-95 inline-flex items-center justify-center",
-                  isSearchOpen ? "text-primary bg-primary/10" : "text-muted-foreground hover:text-foreground hover:bg-manus-cream dark:hover:bg-accent"
-                )}
-                title="Search task history"
-                aria-label="Search task history"
-              >
-                <Search size={16} strokeWidth={2.4} />
-              </button>
-            </div>
-          </div>
-
-          {/* Filter Banner if Project Filter is Active */}
+          {/* Active Project Filter Chip */}
           {activeProject && (
-            <div className="px-2 mb-2">
-              <div className="flex items-center justify-between px-2.5 py-1 rounded-xl bg-primary/10 border border-primary/20 text-xs font-medium text-primary">
-                <span className="truncate">Filtered: {activeProject.name}</span>
+            <div className="px-2 pb-3">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.08] border border-white/[0.1] text-xs font-medium text-white">
+                <span className="truncate">Project: {activeProject.name}</span>
                 <button
                   type="button"
                   onClick={() => setActiveProjectId(null)}
-                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 rounded-full hover:bg-primary/20 text-primary cursor-pointer inline-flex items-center justify-center"
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[26px] sm:min-h-[26px] -m-2 sm:m-0 rounded-full hover:bg-white/15 text-[#D4D4D4] hover:text-white cursor-pointer inline-flex items-center justify-center"
                   title="Clear project filter"
                   aria-label="Clear project filter"
                 >
-                  <X size={14} strokeWidth={2.4} />
+                  <X size={14} strokeWidth={2.2} />
                 </button>
               </div>
             </div>
           )}
 
-          {/* Search Filter Input */}
-          {isSearchOpen && (
-            <div className="px-2 mb-2 animate-in fade-in slide-in-from-top-1 duration-100">
-              <div className="flex items-center gap-2 px-2.5 py-1.5 bg-white dark:bg-card border border-border rounded-xl text-xs shadow-xs">
-                <Search size={15} strokeWidth={2.4} className="text-muted-foreground shrink-0" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter past tasks..."
-                  className="w-full bg-transparent border-none outline-none text-foreground placeholder:text-muted-foreground/60 text-xs"
-                  autoFocus
-                />
-                {searchQuery && (
-                  <button 
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-slate-100 dark:hover:bg-white/10 rounded-full text-muted-foreground inline-flex items-center justify-center"
-                    title="Clear search query"
-                    aria-label="Clear search query"
-                  >
-                    <X size={14} strokeWidth={2.4} />
-                  </button>
-                )}
+          {/* Subtle Divider */}
+          <div className="mx-3 mb-4 border-t border-white/[0.08]" />
+
+          {/* 3. Pinned Conversations Section */}
+          {pinnedTasks.length > 0 && (
+            <section aria-label="Pinned chats" className="mb-5">
+              <h3 className="px-3 mb-2 text-[13px] font-medium text-[#9B9B9B] tracking-wide">
+                Pinned
+              </h3>
+              <div className="space-y-0.5">
+                {pinnedTasks.map((task) => renderConversationRow(task, true))}
               </div>
-            </div>
+            </section>
           )}
-          
-          {/* Grouped Task List */}
-          <div className="flex-1 overflow-y-auto space-y-4 pr-1 pl-1 custom-scrollbar">
-            {groupedTasks.map(({ group, items }) => (
-              <div key={group} className="space-y-1">
-                <div className="px-2 pt-1 text-[11px] font-semibold text-muted-foreground/70 uppercase tracking-wider">
-                  {group}
-                </div>
-                
-                {items.map((task) => {
-                  const title = formatTaskTitle(task);
-                  const isActive = activeTaskId === task.id;
-                  const relTime = getRelativeTime(task.created_at);
-                  const taskProj = projects.find(p => p.id === task.projectId);
 
-                  return (
-                    <div key={task.id} className="relative group">
-                      <button
-                        onPointerEnter={preloadChatView}
-                        onFocus={preloadChatView}
-                        onTouchStart={preloadChatView}
-                        onClick={() => {
-                          // Activate only once per intentional tap; blocks duplicate
-                          // navigations from rapid double-taps on history entries
-                          if (!taskNavTapGuardRef.current.canFire()) return;
-                          handleMobileSelect(() => navigate(`/task/${task.id}`));
-                        }}
-                        className={cn(
-                          "manus-sidebar-item-slide w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left cursor-pointer",
-                          isActive
-                            ? "bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] font-semibold shadow-xs" 
-                            : "text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#171717]"
-                        )}
-                        title={task.prompt}
-                      >
-                        <MessageSquare size={17} strokeWidth={2.3} className={cn(
-                          "manus-icon-spring shrink-0 transition-colors",
-                          isActive ? "text-[#000000] dark:text-[#FFFFFF]" : "text-[#777777] dark:text-[#AAAAAA] group-hover:text-[#000000] dark:group-hover:text-[#FFFFFF]"
-                        )} />
-                        
-                        <div className="flex-1 min-w-0 pr-6">
-                          <p className="truncate text-xs leading-snug">{title}</p>
-                          <div className="flex items-center gap-1.5 mt-0.5">
-                            <span className="text-[10px] text-muted-foreground/70 leading-tight">
-                              {relTime}
-                            </span>
-                            {bookmarkedSessionIds.includes(task.id) && (
-                              <Bookmark size={10} aria-label="Bookmarked session" className="text-primary fill-primary/20 shrink-0" />
-                            )}
-                            {taskProj && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-primary/10 text-primary font-semibold truncate max-w-[90px]">
-                                {taskProj.name}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                      
-                      {/* Action Dropdown Menu */}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            onClick={(e) => e.stopPropagation()}
-                            className={cn(
-                              "manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer inline-flex items-center justify-center",
-                              isActive
-                                ? "text-foreground hover:bg-slate-100 dark:hover:bg-white/10"
-                                : "text-muted-foreground hover:bg-manus-cream dark:hover:bg-accent hover:text-foreground"
-                            )}
-                            title="Task options"
-                            aria-label="Task options"
-                          >
-                            <MoreHorizontal size={16} strokeWidth={2.4} />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-52 p-1">
-                          <DropdownMenuItem
-                            onClick={() => handleToggleSessionBookmark(task)}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <Bookmark size={15} strokeWidth={2.4} className={bookmarkedSessionIds.includes(task.id) ? 'fill-primary/20 text-primary' : ''} />
-                            <span>{bookmarkedSessionIds.includes(task.id) ? 'Remove Bookmark' : 'Bookmark Session'}</span>
-                          </DropdownMenuItem>
+          {/* 4. Recent Chats Section */}
+          <section aria-label="Chats" className="space-y-0.5">
+            <h3 className="px-3 mb-2 text-[13px] font-medium text-[#9B9B9B] tracking-wide">
+              Chats
+            </h3>
 
-                          <DropdownMenuItem
-                            onClick={() => void handleShareSession(task)}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <Share2 size={15} strokeWidth={2.4} />
-                            <span>Share</span>
-                          </DropdownMenuItem>
+            {visibleRecentTasks.map((task) => renderConversationRow(task, false))}
 
-                          {projects.length > 0 ? (
-                            <DropdownMenuSub>
-                              <DropdownMenuSubTrigger className="flex items-center gap-2 cursor-pointer text-xs">
-                                <FolderPlus size={15} strokeWidth={2.4} />
-                                <span>Add to project</span>
-                              </DropdownMenuSubTrigger>
-                              <DropdownMenuSubContent className="w-48 p-1">
-                                {projects.map((project) => (
-                                  <DropdownMenuItem
-                                    key={project.id}
-                                    onClick={() => void handleAssignTaskToProject(task.id, project.id)}
-                                    className="flex items-center justify-between cursor-pointer text-xs"
-                                  >
-                                    <span className="truncate">{project.name}</span>
-                                    {task.projectId === project.id && <Check size={14} strokeWidth={2.5} className="text-primary" />}
-                                  </DropdownMenuItem>
-                                ))}
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  onClick={() => startProjectCreationForTask(task.id)}
-                                  className="flex items-center gap-2 cursor-pointer text-xs"
-                                >
-                                  <Plus size={14} />
-                                  <span>New project</span>
-                                </DropdownMenuItem>
-                              </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                          ) : (
-                            <DropdownMenuItem
-                              onClick={() => startProjectCreationForTask(task.id)}
-                              className="flex items-center gap-2 cursor-pointer text-xs"
-                            >
-                              <FolderPlus size={15} strokeWidth={2.4} />
-                              <span>Add to project</span>
-                            </DropdownMenuItem>
-                          )}
-
-                          <DropdownMenuItem
-                            onClick={handleOpenPrivacySettings}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <Shield size={15} strokeWidth={2.4} />
-                            <span>Privacy</span>
-                          </DropdownMenuItem>
-
-                          <DropdownMenuSeparator />
-
-                          <DropdownMenuItem
-                            onClick={() => void handleExportSession(task, 'pdf')}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <FileText size={15} strokeWidth={2.4} />
-                            <span>Export as PDF</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => void handleExportSession(task, 'markdown')}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <FileCode size={15} strokeWidth={2.4} />
-                            <span>Export as Markdown</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => void handleExportSession(task, 'docx')}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <FileType size={15} strokeWidth={2.4} />
-                            <span>Export as DOCX</span>
-                          </DropdownMenuItem>
-
-                          <DropdownMenuSeparator />
-
-                          <DropdownMenuItem
-                            onClick={() => navigate(`/task/${task.id}`)}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <ExternalLink size={15} strokeWidth={2.4} />
-                            <span>Open session</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={(e) => handleStartRename(task.id, e as any, formatTaskTitle(task))}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <Edit3 size={15} strokeWidth={2.4} />
-                            <span>Rename chat</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={(e) => handleCopyTaskId(task.id, e as any)}
-                            className="flex items-center gap-2 cursor-pointer text-xs"
-                          >
-                            <Copy size={15} strokeWidth={2.4} />
-                            <span>Copy Task ID</span>
-                          </DropdownMenuItem>
-
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onClick={(e) => handleDeleteTask(task.id, e as any, formatTaskTitle(task))}
-                            className="flex items-center gap-2 text-red-600 hover:text-red-700 cursor-pointer text-xs"
-                          >
-                            <Trash2 size={15} strokeWidth={2.4} />
-                            <span>Delete</span>
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  );
-                })}
+            {hasMoreChats && (
+              <div className="pt-2 px-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisibleChatsCount((prev) => Math.min(prev + CHAT_PAGE_SIZE, recentTasks.length))
+                  }
+                  className="manus-touch-target w-full min-h-[44px] rounded-xl text-[13px] font-medium text-[#B3B3B3] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>Load more chats ({recentTasks.length - visibleRecentTasks.length} remaining)</span>
+                </button>
               </div>
-            ))}
-            
-            {/* Empty States */}
-            {tasks.length === 0 && (
+            )}
+
+            {isLoadingTasks && tasks.length === 0 && (
+              <div className="px-3 py-6 flex items-center justify-center gap-2 text-xs text-[#8E8E8E]">
+                <Loader2 size={14} className="animate-spin" />
+                <span>Loading chats...</span>
+              </div>
+            )}
+
+            {!isLoadingTasks && tasks.length === 0 && (
               <div className="px-3 py-8 text-center space-y-2">
-                <div className="w-9 h-9 rounded-full bg-border/50 text-muted-foreground flex items-center justify-center mx-auto">
+                <div className="w-9 h-9 rounded-full bg-white/[0.06] text-[#9B9B9B] flex items-center justify-center mx-auto">
                   <Clock size={16} />
                 </div>
-                <p className="text-xs text-muted-foreground font-medium">No past sessions yet</p>
-                <p className="text-[11px] text-muted-foreground/60 leading-relaxed">
-                  Start a chat or assign a task to build your history.
+                <p className="text-[13px] text-[#B3B3B3] font-medium">No chats yet</p>
+                <p className="text-[12px] text-[#7D7D7D] leading-relaxed">
+                  Tap Chat below to start a new conversation.
                 </p>
               </div>
             )}
 
-            {tasks.length > 0 && filteredTasks.length === 0 && (
-              <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                No sessions match criteria
+            {tasks.length > 0 && pinnedTasks.length === 0 && recentTasks.length === 0 && (
+              <div className="px-3 py-8 text-center text-[13px] text-[#8E8E8E]">
+                No chats match your search
               </div>
             )}
-          </div>
+          </section>
         </div>
 
-        {/* User Profile & Settings Footer */}
+        {/* 5. Bottom Fixed Navigation Bar */}
         <div
-          className="p-3 border-t border-border/40 bg-card/30 mt-auto"
-          style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
+          data-testid="sidebar-bottom-nav"
+          className="shrink-0 bg-[#202020] border-t border-white/[0.07] px-4 pt-3 flex items-center justify-between gap-3"
+          style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
         >
-          {fbUser ? (
-            <div
-              data-testid="sidebar-profile-card"
-              className="flex items-center gap-2 p-1.5 rounded-xl bg-card border border-border/60 shadow-2xs"
-            >
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                {fbUser.photoURL ? (
-                  <img src={fbUser.photoURL} alt="" className="w-8 h-8 rounded-full object-cover shrink-0 border border-border" />
+          {/* Left: Large Blue Chat Button */}
+          <button
+            type="button"
+            data-testid="sidebar-new-chat-button"
+            onClick={() => handleMobileSelect(handleStartNewChat)}
+            className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 shadow-[0_6px_20px_rgba(51,102,245,0.32)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
+          >
+            <MessageSquarePlus size={20} strokeWidth={2.1} className="shrink-0" />
+            <span>Chat</span>
+          </button>
+
+          {/* Right: Circular User Profile Button (Account & Settings Menu) */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="sidebar-profile-button"
+                onPointerEnter={preloadSettingsModal}
+                onFocus={preloadSettingsModal}
+                onTouchStart={preloadSettingsModal}
+                aria-label="Account and Settings"
+                className="manus-touch-target w-[52px] h-[52px] min-w-[44px] min-h-[44px] rounded-full bg-[#2C2C2C] border-2 border-[#3C3C3C] hover:border-white/35 active:scale-95 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0"
+                title="Account & Settings"
+              >
+                {fbUser?.photoURL ? (
+                  <img
+                    src={fbUser.photoURL}
+                    alt={fbUser.displayName || 'User profile'}
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
-                  <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0">
-                    {(fbUser.displayName || fbUser.email || 'U')[0].toUpperCase()}
-                  </div>
+                  <span className="text-[15px] font-semibold text-white tracking-tight select-none">
+                    {userInitials}
+                  </span>
                 )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-foreground truncate">{fbUser.displayName || 'Firebase User'}</p>
-                  <div className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
-                    <Cloud size={11} className="shrink-0" />
-                    <span className="truncate">Cloud Synced</span>
-                  </div>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              side="top"
+              sideOffset={10}
+              className="w-60 p-1.5 bg-[#2A2A2A] border border-white/[0.1] text-[#F5F5F5] rounded-2xl shadow-2xl"
+            >
+              <div className="px-3 py-2.5">
+                <p className="text-sm font-semibold text-white truncate">
+                  {fbUser?.displayName || user?.displayName || 'Deku User'}
+                </p>
+                <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[#A3A3A3]">
+                  {fbUser ? (
+                    <>
+                      <Cloud size={12} className="text-emerald-400 shrink-0" />
+                      <span className="truncate text-emerald-400">
+                        {fbUser.email || 'Cloud Synced'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="truncate">Local workspace</span>
+                  )}
                 </div>
               </div>
-              <button
-                type="button"
+
+              <DropdownMenuSeparator className="bg-white/[0.08]" />
+
+              <DropdownMenuItem
                 data-testid="sidebar-settings-button"
-                onPointerEnter={preloadSettingsModal}
-                onFocus={preloadSettingsModal}
-                onTouchStart={preloadSettingsModal}
-                onClick={() => handleMobileSelect(handleOpenSettingsNavigation)}
-                aria-label="Settings"
                 aria-current={isSettingsRouteActive ? 'page' : undefined}
-                title="Settings"
-                className={cn(
-                  "manus-sidebar-item-slide manus-touch-target group shrink-0 w-9 h-9 mr-0.5 flex items-center justify-center rounded-lg cursor-pointer transition-colors",
-                  isSettingsRouteActive
-                    ? "bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] shadow-sm"
-                    : "text-[#777777] dark:text-[#AAAAAA] hover:bg-[#F2F2F2] dark:hover:bg-[#171717] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
-                )}
-              >
-                <Settings2
-                  size={21}
-                  strokeWidth={2.4}
-                  className={cn(
-                    "manus-icon-spring shrink-0",
-                    isSettingsRouteActive
-                      ? "text-[#000000] dark:text-[#FFFFFF]"
-                      : "text-[#777777] dark:text-[#AAAAAA] group-hover:text-[#000000] dark:group-hover:text-[#FFFFFF]"
-                  )}
-                />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => signInWithGoogle()}
-                className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-foreground text-background font-medium text-xs shadow-xs hover:opacity-90 transition-opacity duration-100 cursor-pointer"
-              >
-                <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
-                  <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                  <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                  <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                  <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                </svg>
-                <span>Sign in with Google</span>
-              </button>
-              <button
-                type="button"
-                data-testid="sidebar-settings-button"
-                onPointerEnter={preloadSettingsModal}
-                onFocus={preloadSettingsModal}
-                onTouchStart={preloadSettingsModal}
                 onClick={() => handleMobileSelect(handleOpenSettingsNavigation)}
-                aria-label="Settings"
-                aria-current={isSettingsRouteActive ? 'page' : undefined}
-                title="Settings"
-                className={cn(
-                  "manus-sidebar-item-slide manus-touch-target group shrink-0 w-9 h-9 flex items-center justify-center rounded-xl border border-border/60 bg-card cursor-pointer transition-colors",
-                  isSettingsRouteActive
-                    ? "bg-[#F2F2F2] dark:bg-[#171717] border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] shadow-sm"
-                    : "text-[#777777] dark:text-[#AAAAAA] hover:bg-[#F2F2F2] dark:hover:bg-[#171717] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
-                )}
+                className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-white/[0.09] focus:text-white py-2.5 px-3 transition-colors"
               >
-                <Settings2
-                  size={21}
-                  strokeWidth={2.4}
-                  className={cn(
-                    "manus-icon-spring shrink-0",
-                    isSettingsRouteActive
-                      ? "text-[#000000] dark:text-[#FFFFFF]"
-                      : "text-[#777777] dark:text-[#AAAAAA] group-hover:text-[#000000] dark:group-hover:text-[#FFFFFF]"
-                  )}
-                />
-              </button>
-            </div>
-          )}
+                <Settings2 size={16} strokeWidth={2} className="manus-icon-spring shrink-0" />
+                <span>Settings</span>
+              </DropdownMenuItem>
+
+              <DropdownMenuItem
+                onClick={() => handleMobileSelect(handleOpenCustomizeNavigation)}
+                className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-white/[0.09] focus:text-white py-2.5 px-3 transition-colors"
+              >
+                <SlidersHorizontal size={16} strokeWidth={2} className="shrink-0" />
+                <span>Personalization</span>
+              </DropdownMenuItem>
+
+              <DropdownMenuItem
+                onPointerEnter={preloadTagAnalyticsModal}
+                onClick={() => handleMobileSelect(handleOpenTagAnalyticsNavigation)}
+                className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-white/[0.09] focus:text-white py-2.5 px-3 transition-colors"
+              >
+                <BarChart3 size={16} strokeWidth={2} className="shrink-0" />
+                <span>Tag Analytics</span>
+              </DropdownMenuItem>
+
+              {!fbUser && (
+                <>
+                  <DropdownMenuSeparator className="bg-white/[0.08]" />
+                  <DropdownMenuItem
+                    onClick={() => signInWithGoogle()}
+                    className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-white/[0.09] focus:text-white py-2.5 px-3 font-medium"
+                  >
+                    <Cloud size={16} strokeWidth={2} className="shrink-0" />
+                    <span>Sign in with Google</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </aside>
-    </>
-      )}
 
+      {/* Lazy-Loaded Workspace Modals (Always Mounted Outside Sidebar Open Branch) */}
       <React.Suspense fallback={null}>
         {isProjectModalOpen && (
           <ProjectModal
@@ -1440,19 +1800,15 @@ export const Sidebar = React.memo(function Sidebar({
               setProjectToEdit(proj);
               setIsProjectModalOpen(true);
             }}
-            onNewTaskInProject={(proj) => {
+            onNewTaskInProject={() => {
               setSelectedProjectView(null);
               if (onNewTask) onNewTask();
               navigate('/');
             }}
           />
         )}
-        {/* Settings & Preferences Modal (fallback when onOpenSettings prop is not used) */}
         {isSettingsOpen && (
-          <SettingsModal
-            isOpen={isSettingsOpen}
-            onClose={() => setIsSettingsOpen(false)}
-          />
+          <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
         )}
         {isConnectorsOpen && (
           <ConnectorsStorePanel
@@ -1464,6 +1820,17 @@ export const Sidebar = React.memo(function Sidebar({
           <TagAnalyticsModal
             isOpen={isTagAnalyticsOpen}
             onClose={() => setIsTagAnalyticsOpen(false)}
+          />
+        )}
+        {isRemoteOpen && (
+          <LiveScreenShareModal
+            isOpen={isRemoteOpen}
+            onClose={() => setIsRemoteOpen(false)}
+            onCapture={(file) => {
+              void saveSharedFileToLibrary(file)
+                .then(() => toast.success('Screen capture saved to Library'))
+                .catch(() => toast.error('Could not save screen capture'));
+            }}
           />
         )}
       </React.Suspense>
@@ -1483,7 +1850,7 @@ export const Sidebar = React.memo(function Sidebar({
               <Edit3 size={20} />
             </div>
             <AlertDialogTitle className="text-base sm:text-lg font-bold text-foreground">
-              Rename Chat Session
+              Rename Chat
             </AlertDialogTitle>
             <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
               Enter a new title for this conversation.
@@ -1497,7 +1864,7 @@ export const Sidebar = React.memo(function Sidebar({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  confirmRenameTask();
+                  void confirmRenameTask();
                 }
               }}
               placeholder="Conversation title..."
@@ -1525,8 +1892,8 @@ export const Sidebar = React.memo(function Sidebar({
       </AlertDialog>
 
       {/* Delete Session Confirmation Alert Dialog */}
-      <AlertDialog 
-        open={!!taskToDelete} 
+      <AlertDialog
+        open={!!taskToDelete}
         onOpenChange={(open) => {
           if (!open) {
             setTaskToDelete(null);
@@ -1539,19 +1906,19 @@ export const Sidebar = React.memo(function Sidebar({
               <Trash2 size={22} />
             </div>
             <AlertDialogTitle className="text-base sm:text-lg font-bold text-foreground">
-              Delete Chat Session?
+              Delete Chat?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
-              Are you sure you want to delete <span className="font-semibold text-foreground">"{taskToDelete?.title}"</span>? This action cannot be undone and all data from this session will be permanently removed.
+              Are you sure you want to delete{' '}
+              <span className="font-semibold text-foreground">"{taskToDelete?.title}"</span>? This
+              action cannot be undone and all messages in this chat will be permanently removed.
             </AlertDialogDescription>
           </AlertDialogHeader>
 
           <AlertDialogFooter className="mt-4 gap-2 sm:gap-2">
-            <AlertDialogCancel 
+            <AlertDialogCancel
               disabled={isDeletingTask}
-              onClick={() => {
-                setTaskToDelete(null);
-              }}
+              onClick={() => setTaskToDelete(null)}
               className="rounded-xl text-xs cursor-pointer border border-border hover:bg-muted"
             >
               Cancel
@@ -1561,14 +1928,17 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={confirmDeleteTask}
               className="rounded-xl text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer shadow-xs font-semibold"
             >
-              {isDeletingTask ? 'Deleting...' : 'Delete Session'}
+              {isDeletingTask ? 'Deleting...' : 'Delete Chat'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       {/* Delete Project Confirmation Alert Dialog */}
-      <AlertDialog open={!!projectToDelete} onOpenChange={(open) => !open && setProjectToDelete(null)}>
+      <AlertDialog
+        open={!!projectToDelete}
+        onOpenChange={(open) => !open && setProjectToDelete(null)}
+      >
         <AlertDialogContent className="max-w-md rounded-2xl p-6 bg-card border border-border">
           <AlertDialogHeader>
             <div className="w-11 h-11 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center mb-2 mx-auto sm:mx-0">
@@ -1578,12 +1948,14 @@ export const Sidebar = React.memo(function Sidebar({
               Delete Project?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
-              Are you sure you want to delete <span className="font-semibold text-foreground">"{projectToDelete?.name}"</span>? 
-              This will remove the project configuration. Associated chat sessions will remain safe in your history.
+              Are you sure you want to delete{' '}
+              <span className="font-semibold text-foreground">"{projectToDelete?.name}"</span>?
+              This will remove the project configuration. Associated chat sessions will remain safe
+              in your history.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2 sm:gap-2">
-            <AlertDialogCancel 
+            <AlertDialogCancel
               onClick={() => setProjectToDelete(null)}
               className="rounded-xl text-xs cursor-pointer border border-border hover:bg-muted"
             >
@@ -1608,4 +1980,3 @@ export const Sidebar = React.memo(function Sidebar({
     </>
   );
 });
-

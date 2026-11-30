@@ -20,10 +20,35 @@ import {
   Zap,
   AlertCircle,
   RotateCw,
-  MoreVertical
+  MoreVertical,
+  BookOpen,
+  ChevronRight,
+  Gamepad2,
+  Image as ImageIcon,
+  Telescope
 } from 'lucide-react';
 import { ArrowUp, Plus, Search, ChevronUp, ChevronDown } from 'pulsoicon-react';
 import { ConnectorsPopupMenu } from '../chat/ConnectorsPopupMenu';
+import {
+  ComposerAttachmentPreview,
+  MessageAttachmentCards,
+} from '../chat/ComposerAttachmentPreview';
+import {
+  buildAttachmentsMessagePayload,
+  extractAllUserImageAttachments,
+  extractMessageAttachmentsMeta,
+  useComposerAttachments,
+} from '@/hooks/useComposerAttachments';
+import { StudyModeHeader } from '../study/StudyModeHeader';
+import { StudySourcePickerModal } from '../study/StudySourcePickerModal';
+import { useActiveConnectors } from '@/lib/activeConnectors';
+import {
+  buildIsolatedStudyMessagePayload,
+  createInitialToolStates,
+  type ChatToolId,
+  type ChatToolRuntimeState,
+  type StudySelectedSource,
+} from '@/lib/toolRegistry';
 import { CONNECTOR_CATALOG } from '../connectors/ConnectorsStorePanel';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { saveSharedFileToLibrary } from '@/lib/libraryStore';
@@ -32,10 +57,12 @@ import { cn } from '@/lib/utils';
 import { hasActiveTextSelection } from '@/lib/clipboard';
 import { ManusLogo } from '../layout/Logo';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { AssistantEditorialVisuals } from './PremiumResponseVisuals';
 import { FileAttachments } from './FileAttachments';
 import { AttachmentMenu } from '../chat/AttachmentMenu';
 import { ConversationActionBar } from './ConversationActionBar';
 import { MessageContextMenu, SelectTextModal, ContextMenuAnchor, useMessageLongPressController } from './MessageContextMenu';
+import { HighlightToNotesPopover } from './HighlightToNotesPopover';
 import { MessageEditController } from './MessageEditController';
 import { WritingBlock } from './WritingBlock';
 import { detectWritingBlock } from '@/lib/writingDetector';
@@ -89,7 +116,9 @@ import {
   saveScreenScrollPosition,
 } from '@/lib/touchOptimization';
 
-// Lazy-load heavy chart, map, Drive picker, and connector store modals
+// Lazy-load heavy chart, map, Drive picker, connector store, Sketch, and Game Studio modals
+const SketchWorkspaceModal = React.lazy(() => import('../tools/SketchWorkspaceModal'));
+const GameStudioWorkspace = React.lazy(() => import('../tools/GameStudioWorkspace'));
 const ChartResult = React.lazy(() =>
   import('./ChartResult').then((m) => ({ default: m.ChartResult }))
 );
@@ -205,6 +234,52 @@ export function extractManusMapRequest(rawPrompt: string): ManusMapRequest | nul
   return null;
 }
 
+export interface ChatSuggestedAction {
+  id: string;
+  label: string;
+  prompt: string;
+  icon: 'summary' | 'sources' | 'code' | 'explain' | 'compare' | 'check';
+}
+
+export const CHAT_SUGGESTED_ACTIONS: ChatSuggestedAction[] = [
+  {
+    id: 'summarize-findings',
+    label: 'Summarize findings',
+    prompt: 'Summarize the key findings so far in concise bullet points.',
+    icon: 'summary',
+  },
+  {
+    id: 'find-more-sources',
+    label: 'Find more sources',
+    prompt: 'Find more authoritative, up-to-date sources and citations on this topic.',
+    icon: 'sources',
+  },
+  {
+    id: 'refine-code',
+    label: 'Refine code',
+    prompt: 'Refine and optimize the code above for clarity, edge cases, and performance.',
+    icon: 'code',
+  },
+  {
+    id: 'explain-steps',
+    label: 'Explain step-by-step',
+    prompt: 'Break this down step-by-step with clear examples.',
+    icon: 'explain',
+  },
+  {
+    id: 'compare-options',
+    label: 'Compare options',
+    prompt: 'Compare the pros, cons, and trade-offs of these options in a concise table.',
+    icon: 'compare',
+  },
+  {
+    id: 'check-edge-cases',
+    label: 'Check edge cases',
+    prompt: 'Review this for potential bugs, edge cases, or missing details.',
+    icon: 'check',
+  },
+];
+
 interface ChatViewProps {
   prompt: string;
   messages: any[];
@@ -223,6 +298,7 @@ interface ChatViewProps {
   taskId?: string | null;
   activities?: AgentActivityEvent[];
   onVoiceExchangeComplete?: (userText: string, aiText: string) => void;
+  onSaveHighlightToNotes?: (highlightedText: string) => void | Promise<void>;
 }
 
 const CHAT_BUBBLE_STAGGER_STEP_MS = 45;
@@ -246,6 +322,20 @@ export function getChatMessageStaggerStyle(index: number, windowStartIndex = 0):
     '--chat-stagger-delay': `${staggerDelayMs}ms`,
     '--manus-stagger-index': relativeIndex,
   } as React.CSSProperties;
+}
+
+export type BubbleSpringState = 'enter' | 'settled';
+
+/**
+ * Determines whether a chat message bubble should play its subtle first-appearance
+ * spring scale-up animation or stay settled (avoiding re-pop during virtual list scrolling).
+ */
+export function resolveBubbleSpringState(
+  settledBubbleIds: ReadonlySet<string>,
+  bubbleKey: string
+): BubbleSpringState {
+  if (!bubbleKey) return 'enter';
+  return settledBubbleIds.has(bubbleKey) ? 'settled' : 'enter';
 }
 
 export function shouldShowComposingIndicator({
@@ -348,6 +438,23 @@ export function extractUserImageAttachment(raw: any): string | null {
   return match ? match[1] : null;
 }
 
+// Helper to extract Study Mode metadata badge from isolated study messages
+export function extractStudySourceBadge(raw: any): { name: string; connector: string; isPdf: boolean } | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const match = raw.match(/\[STUDY_MODE_ISOLATED_SOURCE:([^\]]+)\]/i);
+  if (!match) return null;
+  const fields = match[1];
+  const nameMatch = fields.match(/name=([^|]+)/i);
+  const connMatch = fields.match(/connector=([^|]+)/i);
+  const name = (nameMatch?.[1] || 'Selected document').trim();
+  const connector = (connMatch?.[1] || 'Study Source').trim();
+  return {
+    name,
+    connector,
+    isPdf: name.toLowerCase().endsWith('.pdf'),
+  };
+}
+
 // Helper to strip internal prompt instructions or wrappers from user bubbles
 export function cleanUserMessage(raw: any): string {
   if (raw === null || raw === undefined) return '';
@@ -363,6 +470,16 @@ export function cleanUserMessage(raw: any): string {
   } else {
     text = String(raw);
   }
+
+  // Strip embedded Study Mode isolated document wrappers, multi-attachment metadata & PDF payloads
+  text = text.replace(/\[ATTACHED_FILES_META:[^\]]*\]\s*/gi, '');
+  text = text.replace(/\[ATTACHED_FILE_CONTENT_START[^\]]*\][\s\S]*?\[ATTACHED_FILE_CONTENT_END\]\s*/gi, '');
+  text = text.replace(/\[Attached PDF Document:[^\]]*\]\s*/gi, '');
+  text = text.replace(/\[STUDY_MODE_ISOLATED_SOURCE:[^\]]*\]\s*/gi, '');
+  text = text.replace(/\[PDF_DATA_URL:[^\]]*\]\s*/gi, '');
+  text = text.replace(/\[STUDY_SOURCE_CONTENT_START\][\s\S]*?\[STUDY_SOURCE_CONTENT_END\]\s*/gi, '');
+  text = text.replace(/\[MODE:DEEP_RESEARCH\]\s*/gi, '');
+  text = text.replace(/\[GAME STUDIO(?: DEBUG & ITERATE)?\]\s*/gi, '');
 
   // Strip embedded image data URLs and image attachment metadata from visible text
   text = text.replace(/\[IMAGE_DATA_URL:[^\]]*\]\s*/gi, '');
@@ -390,7 +507,7 @@ export function cleanUserMessage(raw: any): string {
     text = fileHeaderMatch[1].trim();
   }
 
-  return text.trim() || (typeof raw === 'string' && !raw.includes('[IMAGE_DATA_URL:') ? raw : '');
+  return text.trim() || (typeof raw === 'string' && !raw.includes('[IMAGE_DATA_URL:') && !raw.includes('[PDF_DATA_URL:') ? raw : '');
 }
 
 export function centerElementInContainer(
@@ -505,6 +622,7 @@ export function ChatView({
   taskId,
   activities = [],
   onVoiceExchangeComplete,
+  onSaveHighlightToNotes,
 }: ChatViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const [input, setInput] = React.useState<string>(() => getChatViewDraft());
@@ -527,8 +645,124 @@ export function ChatView({
   }, [input]);
   const [expandedSteps, setExpandedSteps] = React.useState<Record<string, boolean>>({});
   const [isThinkHarder, setIsThinkHarder] = useState(false);
-  const [attachedFile, setAttachedFile] = useState<File | null>(null);
-  const [activePlugins, setActivePlugins] = useState<string[]>(['web_search', 'code_sandbox', 'charts']);
+  const [activeComposerTool, setActiveComposerTool] = useState<'create_image' | null>(null);
+  const [imageAspectRatio, setImageAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3'>('1:1');
+  const [isDeepResearchMode, setIsDeepResearchMode] = useState(false);
+  const [isStudyMode, setIsStudyMode] = useState(false);
+  const [studySource, setStudySource] = useState<StudySelectedSource | null>(null);
+  const [isStudySourcePickerOpen, setIsStudySourcePickerOpen] = useState(false);
+  const [isSketchModalOpen, setIsSketchModalOpen] = useState(false);
+  const [isGameStudioOpen, setIsGameStudioOpen] = useState(false);
+  const [toolStates, setToolStates] = useState<Record<ChatToolId, ChatToolRuntimeState>>(() =>
+    createInitialToolStates()
+  );
+  const {
+    activeConnectors: backendActiveConnectors,
+    activeStudyConnectors,
+    refresh: refreshBackendConnectors,
+  } = useActiveConnectors();
+  const {
+    attachments: composerAttachments,
+    hasAttachments: hasComposerAttachments,
+    hasUploading: hasUploadingAttachments,
+    hasErrors: hasAttachmentErrors,
+    addFiles: addComposerFiles,
+    removeAttachment: removeComposerAttachment,
+    retryAttachment: retryComposerAttachment,
+    clearAttachments: clearComposerAttachments,
+    restoreAttachments: restoreComposerAttachments,
+  } = useComposerAttachments();
+  const [activePlugins, setActivePlugins] = useState<string[]>([]);
+
+  useEffect(() => {
+    setActivePlugins(backendActiveConnectors.map((c) => c.id));
+  }, [backendActiveConnectors]);
+
+  // Extract latest runnable HTML5 game code block from assistant replies for Game Studio Live Preview
+  const latestGameHtml = React.useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role !== 'assistant' || typeof m.content !== 'string') continue;
+      const htmlBlock = m.content.match(/```html\s*([\s\S]*?)```/i);
+      if (htmlBlock && htmlBlock[1] && /<html|<canvas|<script/i.test(htmlBlock[1])) {
+        return htmlBlock[1].trim();
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const handleSelectChatTool = React.useCallback((toolId: ChatToolId) => {
+    setToolStates((prev) => ({
+      ...prev,
+      [toolId]: { ...prev[toolId], status: 'ready', error: null },
+    }));
+
+    switch (toolId) {
+      case 'create_image':
+        setActiveComposerTool((prev) => (prev === 'create_image' ? null : 'create_image'));
+        setIsStudyMode(false);
+        setIsDeepResearchMode(false);
+        setTimeout(() => textareaRef.current?.focus(), 40);
+        break;
+      case 'sketch':
+        setIsSketchModalOpen(true);
+        break;
+      case 'thinking':
+        setIsThinkHarder((prev) => {
+          const next = !prev;
+          toast.info(next ? 'Thinking mode enabled' : 'Thinking mode disabled');
+          return next;
+        });
+        break;
+      case 'deep_research':
+        setIsDeepResearchMode((prev) => {
+          const next = !prev;
+          if (next) {
+            setIsStudyMode(false);
+            setActiveComposerTool(null);
+            toast.info('Deep research mode enabled');
+          } else {
+            toast.info('Deep research mode disabled');
+          }
+          return next;
+        });
+        break;
+      case 'study':
+        setIsStudyMode(true);
+        setActiveComposerTool(null);
+        setIsDeepResearchMode(false);
+        if (!studySource) {
+          setIsStudySourcePickerOpen(true);
+        }
+        break;
+      case 'game_studio':
+        setIsGameStudioOpen(true);
+        break;
+    }
+  }, [studySource]);
+
+  const handleSubmitSketchToChat = React.useCallback((payload: { dataUrl: string; prompt: string }) => {
+    const sketchMessage = `[Attached Image: sketch.png]\n[IMAGE_DATA_URL:${payload.dataUrl}]\n${payload.prompt}`;
+    setToolStates((prev) => ({
+      ...prev,
+      sketch: { status: 'completed', completedAt: Date.now(), error: null },
+    }));
+    onSubmit(sketchMessage);
+    toast.success('Sketch submitted to conversation');
+  }, [onSubmit]);
+
+  const handleRunStudyQuickAction = React.useCallback(
+    (quickPrompt: string) => {
+      if (!studySource || !studySource.readable) {
+        setIsStudySourcePickerOpen(true);
+        return;
+      }
+      const isolatedPayload = buildIsolatedStudyMessagePayload(quickPrompt, studySource);
+      onSubmit(isolatedPayload);
+    },
+    [studySource, onSubmit]
+  );
+
   const [isDragging, setIsDragging] = useState(false);
   const [pendingApproval, setPendingApproval] = useState<VoiceCommandResult | null>(null);
   const [weatherMap, setWeatherMap] = useState<Record<string, WeatherData>>(() => boundedWeatherCache.toRecord());
@@ -838,9 +1072,11 @@ export function ChatView({
   };
 
   const handleFileSelect = (file: File) => {
-    setAttachedFile(file);
-    saveSharedFileToLibrary(file, 'Shared in Chat').catch(err => console.error(err));
-    toast.success(`Attached: ${file.name}`);
+    addComposerFiles([file]);
+  };
+
+  const handleFilesSelect = (files: File[]) => {
+    addComposerFiles(files);
   };
 
   const handleDragEnter = (e: React.DragEvent) => {
@@ -877,7 +1113,7 @@ export function ChatView({
     dragCounterRef.current = 0;
     const files = e.dataTransfer?.files;
     if (files && files.length > 0) {
-      handleFileSelect(files[0]);
+      addComposerFiles(files);
     }
   };
 
@@ -917,9 +1153,18 @@ export function ChatView({
       }
       return;
     }
-    if (!input.trim() && !attachedFile && activeConnectorTags.length === 0) return;
+    if (!input.trim() && !hasComposerAttachments && activeConnectorTags.length === 0) return;
+    if (hasUploadingAttachments) {
+      toast.info('Please wait for attachments to finish uploading.');
+      return;
+    }
+    if (hasAttachmentErrors) {
+      toast.error('Remove or retry failed attachments before sending.');
+      return;
+    }
     if (!sendTapGuardRef.current.canFire()) return;
     isSendingRef.current = true;
+    const attachmentsSnapshot = [...composerAttachments];
     try {
       let message = input.trim();
 
@@ -963,30 +1208,50 @@ export function ChatView({
         }
       }
 
-      if (attachedFile) {
-        try {
-          const aiFile = await readFileForAI(attachedFile);
-          if (aiFile.dataUrl) {
-            // Multimodal image attachment for vision analysis
-            const userQuestion = message || 'Analyze this image and answer any questions about it.';
-            message = `[Attached Image: ${attachedFile.name}]\n[IMAGE_DATA_URL:${aiFile.dataUrl}]\n${userQuestion}`.trim();
-          } else {
-            message = `${aiFile.summary}\n${message || `Analyze ${attachedFile.name}`}`.trim();
-          }
-        } catch (err: any) {
-          console.warn('File reading error:', err);
-          message = `[Attached File: ${attachedFile.name} (${formatFileSize(attachedFile.size)})]\n${message || `Analyze ${attachedFile.name}`}`.trim();
-        }
+      if (attachmentsSnapshot.length > 0) {
+        message = buildAttachmentsMessagePayload(message, attachmentsSnapshot);
       }
+
+      // Study Mode strict source isolation enforcement
+      if (isStudyMode) {
+        if (!studySource) {
+          toast.info('Select a PDF or connected document to study first.');
+          setIsStudySourcePickerOpen(true);
+          return;
+        }
+        if (!studySource.readable) {
+          toast.error(
+            studySource.errorMessage ||
+              `Cannot study "${studySource.name}" because the document could not be read.`
+          );
+          return;
+        }
+        message = buildIsolatedStudyMessagePayload(message, studySource);
+      } else if (activeComposerTool === 'create_image') {
+        const aspectInstruction = `aspect ratio ${imageAspectRatio}`;
+        if (!/\b(generate|create|draw|render|make)\b.*\b(image|picture|photo|art|illustration)\b/i.test(message)) {
+          message = `Generate an image (${aspectInstruction}): ${message}`;
+        } else if (!message.includes(imageAspectRatio)) {
+          message = `${message} (${aspectInstruction})`;
+        }
+        setActiveComposerTool(null);
+      } else if (isDeepResearchMode) {
+        message = `[MODE:DEEP_RESEARCH]\n${message}`;
+      }
+
       if (isThinkHarder) {
         message = `[Think Harder / Deep Reasoning Mode]\n${message}`;
       }
-      onSubmit(message);
+      await Promise.resolve(onSubmit(message));
       clearChatViewDraft();
       setInput('');
-      setAttachedFile(null);
+      clearComposerAttachments(true);
       setActiveConnectorTags([]);
       setShowMentionPicker(false);
+    } catch (err: any) {
+      // Preserve attachments cleanly when submission fails so user can retry
+      restoreComposerAttachments(attachmentsSnapshot);
+      toast.error(err?.message || 'Message failed to send. Your attachments were preserved.');
     } finally {
       isSendingRef.current = false;
     }
@@ -1323,6 +1588,12 @@ export function ChatView({
         ''
       );
     }
+    if (/grammar\s*(?:&|and)\s*hindi/i.test(text)) {
+      text = text.replace(
+        /(?:^|\n)\s*>?\s*[*_~]*Grammar\s*(?:&|and)\s*Hindi\s*:?[*_~]*[^\n]*(?:\n\s*>[^\n]*)*\n*/gi,
+        '\n'
+      );
+    }
     return text.trim();
   };
 
@@ -1333,6 +1604,12 @@ export function ChatView({
     cleanedContent: string;
     parsedSources: ReturnType<typeof parseSourcesFromMarkdown>;
   }>>(new Map());
+
+  // Track bubbles that have already completed their first-appearance spring scale-up animation
+  const settledBubbleIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    settledBubbleIdsRef.current.clear();
+  }, [taskId]);
 
   // Helper to render each message item in the virtualized list (memoized so typing in composer doesn't re-render messages)
   const renderMessageItem = React.useCallback((index: number, msg: any, explicitWindowStartIndex?: number, groupMeta?: ChatMessageGroupMetadata) => {
@@ -1351,6 +1628,9 @@ export function ChatView({
       const isSelectedThis = contextMenuState.isOpen && contextMenuState.messageId === msgId;
       const cleanedText = cleanUserMessage(msg.content);
       const attachedImageUrl = extractUserImageAttachment(msg.content);
+      const attachedImageUrls = extractAllUserImageAttachments(msg.content);
+      const messageAttachmentsMeta = extractMessageAttachmentsMeta(msg.content);
+      const studyBadge = extractStudySourceBadge(msg.content);
       const memoryUpdate = msg.metadata?.memoryUpdate;
       const isEdited = Boolean(msg.metadata?.edited);
       const userLongPressHandlers = getUserMessageGestureProps({
@@ -1359,19 +1639,31 @@ export function ChatView({
         timestamp: msg.timestamp,
       });
 
+      const userBubbleKey = `user:${msgId}`;
+      const userSpringState = resolveBubbleSpringState(settledBubbleIdsRef.current, userBubbleKey);
+
       return (
         <React.Fragment key={msgId}>
           <div
             data-message="user"
+            data-bubble-spring={userSpringState}
             data-grouped-with-prev={isGroupedWithPrev ? 'true' : 'false'}
             data-grouped-with-next={isGroupedWithNext ? 'true' : 'false'}
             data-group-position={groupMeta?.groupPosition ?? 0}
             data-group-size={groupMeta?.groupSize ?? 1}
             data-stagger-index={index}
             data-stagger-delay-ms={staggerDelayMs}
-            style={staggerStyle}
+            style={userSpringState === 'enter' ? staggerStyle : undefined}
+            onAnimationEnd={(e) => {
+              if (e.target === e.currentTarget) {
+                settledBubbleIdsRef.current.add(userBubbleKey);
+              }
+            }}
             className={cn(
-              "flex justify-end chat-message-enter chat-message-user-enter group relative px-4 sm:px-20",
+              "flex justify-end group relative px-4 sm:px-20",
+              userSpringState === 'enter'
+                ? "chat-message-enter chat-message-user-enter"
+                : "chat-message-spring-settled",
               isGroupedWithPrev ? "mt-0.5" : "mt-2",
               isGroupedWithNext ? "mb-0.5" : "mb-2"
             )}
@@ -1414,6 +1706,32 @@ export function ChatView({
                 </button>
               </div>
               <div className="flex flex-col items-end min-w-0">
+                {messageAttachmentsMeta.length > 0 && (
+                  <MessageAttachmentCards
+                    attachments={messageAttachmentsMeta}
+                    imageUrls={attachedImageUrls}
+                  />
+                )}
+                {studyBadge && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsStudyMode(true);
+                      setIsStudySourcePickerOpen(true);
+                    }}
+                    className="mb-1.5 inline-flex max-w-full items-center gap-2 rounded-full border border-zinc-200 bg-zinc-100 px-3 py-1.5 text-[12.5px] font-semibold text-zinc-900 shadow-xs transition-colors hover:bg-zinc-200 dark:border-white/10 dark:bg-[#2A2B2F] dark:text-white dark:hover:bg-[#34363C]"
+                  >
+                    {studyBadge.isPdf ? (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-rose-500/15 text-[8.5px] font-extrabold text-rose-500">
+                        PDF
+                      </span>
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                    )}
+                    <span className="max-w-[200px] truncate sm:max-w-[260px]">{studyBadge.name}</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  </button>
+                )}
                 <div
                   data-testid="user-message-bubble"
                   data-long-press-state={isSelectedThis ? 'selected' : isPressedThis ? 'pressed' : 'idle'}
@@ -1428,10 +1746,20 @@ export function ChatView({
                     isEditingThis && "ring-2 ring-primary/50 dark:ring-white/40"
                   )}
                 >
-                  {attachedImageUrl && (
+                  {attachedImageUrl && messageAttachmentsMeta.length === 0 && (
                     <UserAttachedImagePreview imageUrl={attachedImageUrl} />
                   )}
-                  {cleanedText && <div className="whitespace-pre-wrap break-words max-sm:select-none sm:select-text">{cleanedText}</div>}
+                  {cleanedText && (
+                    <div className="whitespace-pre-wrap break-words max-sm:select-none sm:select-text">
+                      {cleanedText}
+                      {studyBadge && (
+                        <span className="ml-2 inline-flex items-center gap-1 align-middle text-[12px] font-semibold text-sky-400 dark:text-indigo-600">
+                          <BookOpen className="h-3.5 w-3.5" />
+                          Study
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {isEdited && (
                   <span
@@ -1493,20 +1821,32 @@ export function ChatView({
 
       const writingDetection = detectWritingBlock(parsedSources.cleanedContent, prevUserPromptText);
 
+      const assistantBubbleKey = `assistant:${msgKey}`;
+      const assistantSpringState = resolveBubbleSpringState(settledBubbleIdsRef.current, assistantBubbleKey);
+
       return (
         <div
           key={msg.id || index}
           data-testid={`ai-message-${msgKey}`}
           data-message="assistant"
+          data-bubble-spring={assistantSpringState}
           data-grouped-with-prev={isGroupedWithPrev ? 'true' : 'false'}
           data-grouped-with-next={isGroupedWithNext ? 'true' : 'false'}
           data-group-position={groupMeta?.groupPosition ?? 0}
           data-group-size={groupMeta?.groupSize ?? 1}
           data-stagger-index={index}
           data-stagger-delay-ms={staggerDelayMs}
-          style={staggerStyle}
+          style={assistantSpringState === 'enter' ? staggerStyle : undefined}
+          onAnimationEnd={(e) => {
+            if (e.target === e.currentTarget) {
+              settledBubbleIdsRef.current.add(assistantBubbleKey);
+            }
+          }}
           className={cn(
-            "group/ai-message relative flex gap-4 max-w-3xl mx-auto chat-message-enter chat-message-assistant-enter px-4 sm:px-20",
+            "group/ai-message relative flex gap-4 max-w-3xl mx-auto px-4 sm:px-20",
+            assistantSpringState === 'enter'
+              ? "chat-message-enter chat-message-assistant-enter"
+              : "chat-message-spring-settled",
             isGroupedWithPrev ? "mt-1" : "mt-3",
             isGroupedWithNext ? "mb-1" : "mb-3"
           )}
@@ -1542,6 +1882,11 @@ export function ChatView({
                   </div>
                 ) : (
                   <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90">
+                    <AssistantEditorialVisuals
+                      userPrompt={prevUserPromptText}
+                      assistantContent={parsedSources.cleanedContent}
+                      isStreaming={isStreamingResponse && isLatestAssistant}
+                    />
                     <MarkdownRenderer 
                       content={parsedSources.cleanedContent} 
                       animateTypewriter={shouldAnimate}
@@ -1911,7 +2256,7 @@ export function ChatView({
       : false;
 
     return (
-      <div className="px-4 sm:px-20 space-y-3 pb-36 pt-2">
+      <div className="px-4 sm:px-20 space-y-3 pb-44 pt-2">
         {shouldShowThinkingIndicator && (
           <div
             data-testid="chat-thinking-indicator"
@@ -2066,6 +2411,30 @@ export function ChatView({
 
   return (
     <div ref={chatWrapperRef} className="flex flex-col h-full bg-manus-cream dark:bg-background relative">
+      {/* Embedded Connector-Aware Study Mode Header inside Chat */}
+      {isStudyMode && (
+        <StudyModeHeader
+          selectedSource={studySource}
+          onOpenSourcePicker={() => setIsStudySourcePickerOpen(true)}
+          onQuickUploadClick={() => setIsStudySourcePickerOpen(true)}
+          onRefreshConnectors={() => {
+            void refreshBackendConnectors();
+            toast.success('Refreshed connected Study sources');
+          }}
+          onClearSource={() => {
+            setStudySource(null);
+            toast.info('Cleared selected study source');
+          }}
+          onExitStudyMode={() => {
+            setIsStudyMode(false);
+            toast.info('Exited Study Mode');
+          }}
+          onOpenSettingsConnectors={() => setIsConnectorsStoreOpen(true)}
+          onSelectQuickAction={handleRunStudyQuickAction}
+          disableQuickActions={isAssistantWorking}
+        />
+      )}
+
       {/* Virtualized Chat Area Container */}
       <div
         className="flex-1 min-h-0 relative overflow-hidden"
@@ -2143,36 +2512,82 @@ export function ChatView({
             )}
           </AnimatePresence>
         </div>
-        {(attachedFile || isThinkHarder) && (
+        {(isThinkHarder || activeComposerTool === 'create_image' || isDeepResearchMode || isStudyMode) && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
+            {activeComposerTool === 'create_image' && (
+              <div className="manus-tag-pop inline-flex items-center gap-2 px-3 py-1 bg-sky-600 text-white rounded-full text-xs font-semibold shadow-md">
+                <ImageIcon size={13} />
+                <span>Create image</span>
+                <div className="inline-flex items-center gap-1 ml-1">
+                  {(['1:1', '16:9', '9:16', '4:3'] as const).map((ratio) => (
+                    <button
+                      key={ratio}
+                      type="button"
+                      onClick={() => setImageAspectRatio(ratio)}
+                      className={cn(
+                        'rounded-full px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+                        imageAspectRatio === ratio ? 'bg-white text-sky-700' : 'bg-white/20 text-white hover:bg-white/30'
+                      )}
+                    >
+                      {ratio}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveComposerTool(null)}
+                  className="p-0.5 hover:bg-white/20 rounded-full inline-flex items-center justify-center"
+                  title="Exit Create image mode"
+                  aria-label="Exit Create image mode"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            )}
             {isThinkHarder && (
               <div className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] rounded-full text-xs font-semibold shadow-md">
                 <Brain size={14} />
-                <span>Deep reasoning</span>
+                <span>Thinking</span>
                 <button
                   type="button"
                   onClick={() => setIsThinkHarder(false)}
                   className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-white/20 dark:hover:bg-black/20 rounded-full ml-1 inline-flex items-center justify-center"
-                  title="Remove deep reasoning"
-                  aria-label="Remove deep reasoning"
+                  title="Remove Thinking mode"
+                  aria-label="Remove Thinking mode"
                 >
                   <X size={10} />
                 </button>
               </div>
             )}
-            {attachedFile && (
-              <div className="manus-tag-pop inline-flex items-center gap-2 px-3 py-1 bg-white dark:bg-card border border-border rounded-full text-xs font-medium shadow-md">
-                <FileText size={13} className="text-primary" />
-                <span className="truncate max-w-[150px] font-semibold">{attachedFile.name}</span>
-                <span className="text-[10px] text-muted-foreground uppercase">({formatFileSize(attachedFile.size)})</span>
+            {isDeepResearchMode && (
+              <div className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-600 text-white rounded-full text-xs font-semibold shadow-md">
+                <Telescope size={13} />
+                <span>Deep research</span>
                 <button
                   type="button"
-                  onClick={() => setAttachedFile(null)}
-                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full ml-1 inline-flex items-center justify-center"
-                  title="Remove attachment"
-                  aria-label="Remove attachment"
+                  onClick={() => setIsDeepResearchMode(false)}
+                  className="p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
+                  title="Disable Deep research"
+                  aria-label="Disable Deep research"
                 >
-                  <X size={10} />
+                  <X size={11} />
+                </button>
+              </div>
+            )}
+            {isStudyMode && (
+              <div className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300 border border-sky-400/40 rounded-full text-xs font-semibold shadow-sm">
+                <BookOpen size={13} />
+                <span className="max-w-[160px] truncate">
+                  Study{studySource ? ` · ${studySource.name}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsStudyMode(false)}
+                  className="p-0.5 hover:bg-sky-500/20 rounded-full ml-0.5 inline-flex items-center justify-center"
+                  title="Exit Study Mode"
+                  aria-label="Exit Study Mode"
+                >
+                  <X size={11} />
                 </button>
               </div>
             )}
@@ -2208,7 +2623,7 @@ export function ChatView({
             </div>
           )}
 
-          {/* Connectors & Plugins Popup Menu */}
+          {/* Connectors & Tools Popup Menu */}
           <ConnectorsPopupMenu
             isOpen={isConnectorsMenuOpen}
             onOpenChange={setIsConnectorsMenuOpen}
@@ -2216,6 +2631,26 @@ export function ChatView({
             onToggleConnector={handleTogglePlugin}
             onOpenStore={() => setIsConnectorsStoreOpen(true)}
             onOpenConfigModal={(id) => setSelectedConfigConnectorId(id)}
+            onSelectTool={handleSelectChatTool}
+            activeToolId={
+              activeComposerTool
+                ? activeComposerTool
+                : isGameStudioOpen
+                  ? 'game_studio'
+                  : isSketchModalOpen
+                    ? 'sketch'
+                    : isStudyMode
+                      ? 'study'
+                      : isDeepResearchMode
+                        ? 'deep_research'
+                        : isThinkHarder
+                          ? 'thinking'
+                          : null
+            }
+            thinkingEnabled={isThinkHarder}
+            deepResearchEnabled={isDeepResearchMode}
+            studyModeEnabled={isStudyMode}
+            toolStates={toolStates}
           />
 
           {/* Visual Indicator for Speech Recognition Listening State */}
@@ -2257,6 +2692,13 @@ export function ChatView({
               }}
             />
           )}
+
+          {/* ChatGPT-Style File & Image Attachment Preview inside Composer above Textarea */}
+          <ComposerAttachmentPreview
+            attachments={composerAttachments}
+            onRemove={removeComposerAttachment}
+            onRetry={retryComposerAttachment}
+          />
 
           {/* Top Row: Textarea for typing message + Reactive Voice Frequency Visualizer when listening */}
           <div className="w-full flex items-center gap-2.5 min-h-[26px] sm:min-h-[28px]">
@@ -2313,9 +2755,17 @@ export function ChatView({
                   ? "Edit your message..."
                   : isListening 
                     ? "Listening... speak now to auto-fill prompt..." 
-                    : isThinkHarder 
-                      ? "Ask with deep reasoning..." 
-                      : "Type a message or ask anything..."
+                    : isStudyMode
+                      ? studySource
+                        ? `Ask about ${studySource.name}...`
+                        : "Select a Study source to ask questions..."
+                      : activeComposerTool === 'create_image'
+                        ? "Describe the image you want to create..."
+                        : isDeepResearchMode
+                          ? "Enter a topic for multi-step deep research..."
+                          : isThinkHarder 
+                            ? "Ask with extended thinking..." 
+                            : "Type a message or ask anything..."
               }
               className="flex-1 min-w-0 w-full bg-transparent border-none outline-none resize-none text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] dark:placeholder:text-[#AAAAAA] text-[14px] sm:text-[15px] leading-snug p-0 focus:ring-0 focus:outline-none min-h-[22px] sm:min-h-[24px] max-h-[90px] custom-scrollbar"
               disabled={isAssistantWorking}
@@ -2360,6 +2810,7 @@ export function ChatView({
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 flex-1">
               <AttachmentMenu
                 onFileSelect={handleFileSelect}
+                onFilesSelect={handleFilesSelect}
                 isThinkHarder={isThinkHarder}
                 onToggleThinkHarder={() => setIsThinkHarder(prev => !prev)}
                 activePlugins={activePlugins}
@@ -2369,7 +2820,9 @@ export function ChatView({
                 activeTaskId={taskId}
                 onVoiceExchangeComplete={onVoiceExchangeComplete}
                 onOpenGoogleDrivePicker={() => setIsDrivePickerOpen(true)}
-                onOpenConnectors={() => setIsConnectorsMenuOpen(true)}
+                onOpenConnectors={() => {
+                  setTimeout(() => setIsConnectorsMenuOpen(true), 10);
+                }}
               >
                 <button 
                   type="button"
@@ -2469,12 +2922,12 @@ export function ChatView({
                     handleSend();
                   }
                 }}
-                disabled={!isAssistantWorking && (!input.trim() && !attachedFile && activeConnectorTags.length === 0)}
+                disabled={!isAssistantWorking && (hasUploadingAttachments || (!input.trim() && !hasComposerAttachments && activeConnectorTags.length === 0))}
                 className={cn(
                   "manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,color,box-shadow] duration-150 ease-out shadow-2xs shrink-0 cursor-pointer",
                   isAssistantWorking
                     ? "bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] hover:scale-105 active:scale-95 shadow-md"
-                    : (input.trim() || attachedFile || activeConnectorTags.length > 0)
+                    : (!hasUploadingAttachments && (input.trim() || hasComposerAttachments || activeConnectorTags.length > 0))
                       ? "manus-send-btn-ready bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] hover:scale-105 active:scale-95 shadow-md opacity-100"
                       : "bg-[#F2F2F2] dark:bg-[#171717] text-[#777777] dark:text-[#AAAAAA] cursor-not-allowed opacity-70"
                 )}
@@ -2548,6 +3001,52 @@ export function ChatView({
             }}
             onInsertPrompt={(promptText) => {
               setInput(prev => prev ? `${prev} ${promptText}` : promptText);
+            }}
+          />
+        </React.Suspense>
+      )}
+      {onSaveHighlightToNotes && (
+        <HighlightToNotesPopover
+          containerRef={chatWrapperRef}
+          onSaveToNotes={onSaveHighlightToNotes}
+        />
+      )}
+
+      {/* Study Mode Connector-Aware Source Picker */}
+      <StudySourcePickerModal
+        open={isStudySourcePickerOpen}
+        onClose={() => setIsStudySourcePickerOpen(false)}
+        activeStudyConnectors={activeStudyConnectors}
+        selectedSource={studySource}
+        onSourceLoaded={(loadedSource) => {
+          setStudySource(loadedSource);
+          setIsStudyMode(true);
+          toast.success(`Study Mode isolated to "${loadedSource.name}" (${loadedSource.connectorName})`);
+        }}
+        onOpenSettingsConnectors={() => setIsConnectorsStoreOpen(true)}
+      />
+
+      {/* Lazy-Loaded Interactive Sketch Workspace */}
+      {isSketchModalOpen && (
+        <React.Suspense fallback={null}>
+          <SketchWorkspaceModal
+            open={isSketchModalOpen}
+            onClose={() => setIsSketchModalOpen(false)}
+            onSubmitSketch={handleSubmitSketchToChat}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Lazy-Loaded Interactive Game Studio Workspace */}
+      {isGameStudioOpen && (
+        <React.Suspense fallback={null}>
+          <GameStudioWorkspace
+            open={isGameStudioOpen}
+            onClose={() => setIsGameStudioOpen(false)}
+            latestAssistantHtml={latestGameHtml}
+            onSendGamePrompt={(gamePrompt) => {
+              onSubmit(gamePrompt);
+              toast.info('Generating game code in conversation...');
             }}
           />
         </React.Suspense>

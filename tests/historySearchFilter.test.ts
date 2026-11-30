@@ -240,6 +240,47 @@ describe('HistoryPanel Search & Date Filtering', () => {
     expect(source).toContain('Select');
     expect(source).toContain('Backup');
     expect(source).toContain('Recover');
+
+    // 7. Sticky search bar with always-visible quick date filters and reset controls
+    expect(source).toContain('data-testid="history-search-toolbar"');
+    expect(source).toContain('sticky top-0');
+    expect(source).toContain('data-testid="history-quick-date-filters"');
+    expect(source).toContain('data-testid="history-date-preset-today"');
+    expect(source).toContain('data-testid="history-active-filter-summary"');
+  });
+
+  it('supports combined name + date queries and inline date: directives in filterTasks', () => {
+    const tasks = [
+      {
+        id: 'sess-1',
+        title: 'API Rate Limiter Spec',
+        prompt: 'Design token bucket limiter for gateway',
+        created_at: '2026-10-14T11:00:00Z',
+        content: 'Redis Lua script implementation',
+      },
+      {
+        id: 'sess-2',
+        title: 'API Rate Limiter Audit',
+        prompt: 'Review rate limiting thresholds',
+        created_at: '2026-10-13T11:00:00Z',
+        content: 'Checked burst limits',
+      },
+      {
+        id: 'sess-3',
+        websiteName: 'Nimbus Analytics Portal',
+        prompt: 'Build SaaS dashboard',
+        created_at: '2026-10-10T11:00:00Z',
+        content: 'Created charts',
+      },
+    ];
+
+    // Combined session name + relative date ("limiter today")
+    expect(filterTasks(tasks, 'limiter today', 'all', undefined, undefined, simulatedNow).map(t => t.id)).toEqual(['sess-1']);
+    expect(filterTasks(tasks, 'limiter yesterday', 'all', undefined, undefined, simulatedNow).map(t => t.id)).toEqual(['sess-2']);
+
+    // Inline date:YYYY-MM-DD combined with task name
+    expect(filterTasks(tasks, 'limiter date:2026-10-13', 'all', undefined, undefined, simulatedNow).map(t => t.id)).toEqual(['sess-2']);
+    expect(filterTasks(tasks, 'date:2026-10-10 nimbus', 'all', undefined, undefined, simulatedNow).map(t => t.id)).toEqual(['sess-3']);
   });
 });
 

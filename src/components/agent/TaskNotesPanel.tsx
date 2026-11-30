@@ -27,6 +27,8 @@ import {
   MAX_TASK_NOTE_LENGTH,
   saveTaskNote,
   subscribeToTaskNote,
+  TASK_NOTES_UPDATED_EVENT,
+  type TaskNoteRecord,
 } from '@/lib/taskNotesService';
 import { cn } from '@/lib/utils';
 
@@ -123,9 +125,31 @@ export function TaskNotesPanel({
       });
     });
 
+    const handleLocalNoteEvent = (event: Event) => {
+      if (cancelled) return;
+      const detail = (event as CustomEvent<{ taskId?: string; note?: TaskNoteRecord | null }>)?.detail;
+      if (!detail || detail.taskId !== taskId) return;
+      const updated = detail.note;
+      const nextContent = updated?.content || '';
+      if (nextContent === lastSavedContentRef.current) return;
+      lastSavedContentRef.current = nextContent;
+      setContent(nextContent);
+      setLastSavedAt(updated?.updatedAt || null);
+      setSaveStatus(nextContent ? 'saved' : 'idle');
+      onNotePresenceChange?.(nextContent.trim().length > 0);
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.scrollTop = textareaRef.current.scrollHeight;
+        }
+      });
+    };
+
+    window.addEventListener(TASK_NOTES_UPDATED_EVENT, handleLocalNoteEvent);
+
     return () => {
       cancelled = true;
       unsubscribe();
+      window.removeEventListener(TASK_NOTES_UPDATED_EVENT, handleLocalNoteEvent);
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;

@@ -23,7 +23,10 @@ import {
   Plug,
   Settings,
   Maximize2,
-  Minimize2
+  Minimize2,
+  BookOpen,
+  Image as ImageIcon,
+  Telescope
 } from 'lucide-react';
 import { Plus, ArrowUp } from 'pulsoicon-react';
 import { cn } from '@/lib/utils';
@@ -43,6 +46,20 @@ import { normalizeVideoSearchSilenceTimeout } from '@/lib/voiceVideoSearch';
 import { saveSharedFileToLibrary } from '@/lib/libraryStore';
 import { validateFile, formatFileSize, compressImageForAI } from '@/lib/fileValidation';
 import { ConnectorsPopupMenu } from '@/components/chat/ConnectorsPopupMenu';
+import { ComposerAttachmentPreview } from '@/components/chat/ComposerAttachmentPreview';
+import {
+  buildAttachmentsMessagePayload,
+  useComposerAttachments,
+} from '@/hooks/useComposerAttachments';
+import { useActiveConnectors, toggleConnectorEnabledOnBackend } from '@/lib/activeConnectors';
+import { StudySourcePickerModal } from '@/components/study/StudySourcePickerModal';
+import {
+  buildIsolatedStudyMessagePayload,
+  createInitialToolStates,
+  type ChatToolId,
+  type ChatToolRuntimeState,
+  type StudySelectedSource,
+} from '@/lib/toolRegistry';
 import { WorkspaceMentionPicker, WORKSPACE_CONNECTOR_OPTIONS, WorkspaceConnectorOption } from '@/components/chat/WorkspaceMentionPicker';
 import { GoogleDriveFileItem } from '@/lib/workspaceTools';
 import { getSettings } from '@/lib/settingsStore';
@@ -70,6 +87,8 @@ import {
 const ConnectorsStorePanel = React.lazy(loadConnectorsStorePanel);
 const ConnectorConfigModal = React.lazy(loadConnectorConfigModal);
 const GoogleDrivePickerModal = React.lazy(loadGoogleDrivePickerModal);
+const SketchWorkspaceModal = React.lazy(() => import('@/components/tools/SketchWorkspaceModal'));
+const GameStudioWorkspace = React.lazy(() => import('@/components/tools/GameStudioWorkspace'));
 
 let hasPlayedHomeEntrance = false;
 
@@ -289,18 +308,114 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [fileData, setFileData] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const {
+    attachments: homeAttachments,
+    hasAttachments: hasHomeAttachments,
+    hasUploading: hasHomeUploading,
+    hasErrors: hasHomeAttachmentErrors,
+    addFiles: addHomeFiles,
+    removeAttachment: removeHomeAttachment,
+    retryAttachment: retryHomeAttachment,
+    clearAttachments: clearHomeAttachments,
+  } = useComposerAttachments();
   const [isThinkHarder, setIsThinkHarder] = useState(false);
-  const [activePlugins, setActivePlugins] = useState<string[]>([
-    'web_search', 'code_sandbox', 'charts', 'deep_research', 
-    'google_drive', 'google_calendar', 'gmail', 'google_docs', 
-    'google_sheets', 'google_slides', 'google_tasks', 'google_chat', 
-    'google_forms', 'google_keep', 'google_meet', 'google_contacts', 'google_classroom'
-  ]);
+  const [activeComposerTool, setActiveComposerTool] = useState<'create_image' | null>(null);
+  const [isDeepResearchMode, setIsDeepResearchMode] = useState(false);
+  const [isStudyMode, setIsStudyMode] = useState(false);
+  const [studySource, setStudySource] = useState<StudySelectedSource | null>(null);
+  const [isStudySourcePickerOpen, setIsStudySourcePickerOpen] = useState(false);
+  const [isSketchModalOpen, setIsSketchModalOpen] = useState(false);
+  const [isGameStudioOpen, setIsGameStudioOpen] = useState(false);
+  const [toolStates, setToolStates] = useState<Record<ChatToolId, ChatToolRuntimeState>>(() =>
+    createInitialToolStates()
+  );
+  const {
+    activeConnectors: backendActiveConnectors,
+    activeStudyConnectors,
+  } = useActiveConnectors();
+  const [activePlugins, setActivePlugins] = useState<string[]>([]);
+
+  React.useEffect(() => {
+    setActivePlugins(backendActiveConnectors.map((c) => c.id));
+  }, [backendActiveConnectors]);
+
+  const handleSelectHomeTool = React.useCallback((toolId: ChatToolId) => {
+    setToolStates((prev) => ({
+      ...prev,
+      [toolId]: { ...prev[toolId], status: 'ready', error: null },
+    }));
+
+    switch (toolId) {
+      case 'create_image':
+        setActiveComposerTool((prev) => (prev === 'create_image' ? null : 'create_image'));
+        setIsStudyMode(false);
+        setIsDeepResearchMode(false);
+        setTimeout(() => textareaRef.current?.focus(), 40);
+        break;
+      case 'sketch':
+        setIsSketchModalOpen(true);
+        break;
+      case 'thinking':
+        setIsThinkHarder((prev) => {
+          const next = !prev;
+          toast.info(next ? 'Thinking mode enabled' : 'Thinking mode disabled');
+          return next;
+        });
+        break;
+      case 'deep_research':
+        setIsDeepResearchMode((prev) => {
+          const next = !prev;
+          if (next) {
+            setIsStudyMode(false);
+            setActiveComposerTool(null);
+            toast.info('Deep research mode enabled');
+          } else {
+            toast.info('Deep research mode disabled');
+          }
+          return next;
+        });
+        break;
+      case 'study':
+        setIsStudyMode(true);
+        setActiveComposerTool(null);
+        setIsDeepResearchMode(false);
+        if (!studySource) {
+          setIsStudySourcePickerOpen(true);
+        }
+        break;
+      case 'game_studio':
+        setIsGameStudioOpen(true);
+        break;
+    }
+  }, [studySource]);
+
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
   const [isConnectorsMenuOpen, setIsConnectorsMenuOpen] = useState(false);
   const [isConnectorsStoreOpen, setIsConnectorsStoreOpen] = useState(false);
   const [selectedConfigConnectorId, setSelectedConfigConnectorId] = useState<string | null>(null);
   const [activeConnectorTags, setActiveConnectorTags] = useState<string[]>([]);
+
+  const handleSubmitSketchFromHome = React.useCallback(
+    (payload: { dataUrl: string; prompt: string }) => {
+      const sketchMessage = `[Attached Image: sketch.png]\n[IMAGE_DATA_URL:${payload.dataUrl}]\n${payload.prompt}`;
+      setToolStates((prev) => ({
+        ...prev,
+        sketch: { status: 'completed', completedAt: Date.now(), error: null },
+      }));
+      onStartTask(sketchMessage, {
+        format: 'chat',
+        mode: 'chat',
+        thinkHarder: isThinkHarder,
+        plugins: activePlugins,
+        connectorTags: activeConnectorTags,
+        fileData: payload.dataUrl,
+        fileName: 'sketch.png',
+        isImage: true,
+      });
+      toast.success('Sketch submitted');
+    },
+    [onStartTask, isThinkHarder, activePlugins, activeConnectorTags]
+  );
   const [showMentionPicker, setShowMentionPicker] = useState<boolean>(false);
   const [mentionQuery, setMentionQuery] = useState<string>('');
   const [mentionIndex, setMentionIndex] = useState<number>(0);
@@ -453,7 +568,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
     dragCounterRef.current = 0;
     const files = e.dataTransfer?.files;
     if (files && files.length > 0) {
-      handleProcessFile(files[0]);
+      addHomeFiles(files);
     }
   };
 
@@ -661,18 +776,33 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
 
   const handleStart = (overridePrompt?: string | React.MouseEvent) => {
     if (!startTapGuardRef.current.canFire()) return;
+    if (hasHomeUploading) {
+      toast.info('Please wait for attachments to finish uploading.');
+      return;
+    }
+    if (hasHomeAttachmentErrors) {
+      toast.error('Remove or retry failed attachments before sending.');
+      return;
+    }
     if (isListening) {
       window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
     }
     const rawPrompt = typeof overridePrompt === 'string' ? overridePrompt : prompt;
-    const effectivePrompt = rawPrompt.trim() || (uploadedFile ? `Examine and analyze ${uploadedFile.name} in detail` : '');
+    const primaryAttachmentName = homeAttachments[0]?.name || uploadedFile?.name;
+    const effectivePrompt =
+      rawPrompt.trim() ||
+      (primaryAttachmentName
+        ? homeAttachments.length > 1
+          ? `Examine and analyze these ${homeAttachments.length} attached files in detail`
+          : `Examine and analyze ${primaryAttachmentName} in detail`
+        : '');
     if (!effectivePrompt) {
       toast.error('Please enter a prompt');
       return;
     }
 
     const isWritingAssistant = activeIntent?.label === 'Writing assistant';
-    const taskPrompt = isWritingAssistant ? buildWritingAssistantPrompt(effectivePrompt) : effectivePrompt;
+    let taskPrompt = isWritingAssistant ? buildWritingAssistantPrompt(effectivePrompt) : effectivePrompt;
 
     const options: any = { 
       format: isWritingAssistant ? 'chat' : selectedFormat || 'report',
@@ -684,7 +814,19 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
       mode: isWritingAssistant ? 'chat' : chatWorkMode,
     };
 
-    if (fileData) {
+    if (homeAttachments.length > 0) {
+      taskPrompt = buildAttachmentsMessagePayload(taskPrompt, homeAttachments);
+      const firstReady = homeAttachments.find((a) => a.status === 'ready');
+      if (firstReady?.imageDataUrl) {
+        options.fileData = firstReady.imageDataUrl;
+        options.fileName = firstReady.name;
+        options.isImage = true;
+      } else if (firstReady?.extractedText) {
+        options.fileData = firstReady.extractedText;
+        options.fileName = firstReady.name;
+        options.isImage = false;
+      }
+    } else if (fileData) {
       options.fileData = fileData;
       options.fileName = uploadedFile?.name;
       options.isImage = Boolean(uploadedFile?.type.startsWith('image/') || fileData.startsWith('data:image/'));
@@ -700,12 +842,37 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
       options.url = effectivePrompt;
     }
 
+    // Apply active tool modes from Connectors menu
+    if (isStudyMode) {
+      if (!studySource) {
+        toast.info('Select a PDF or connected document to study first.');
+        setIsStudySourcePickerOpen(true);
+        return;
+      }
+      if (!studySource.readable) {
+        toast.error(
+          studySource.errorMessage ||
+            `Cannot study "${studySource.name}" because the document could not be read.`
+        );
+        return;
+      }
+      taskPrompt = buildIsolatedStudyMessagePayload(taskPrompt, studySource);
+    } else if (activeComposerTool === 'create_image') {
+      if (!/\b(generate|create|draw|render|make)\b.*\b(image|picture|photo|art|illustration)\b/i.test(taskPrompt)) {
+        taskPrompt = `Generate an image (aspect ratio 1:1): ${taskPrompt}`;
+      }
+      setActiveComposerTool(null);
+    } else if (isDeepResearchMode) {
+      taskPrompt = `[MODE:DEEP_RESEARCH]\n${taskPrompt}`;
+    }
+
     clearDraftPrompt();
     setPrompt('');
     speechBasePromptRef.current = '';
     setInterimSpeech('');
     setUploadedFile(null);
     setFileData(null);
+    clearHomeAttachments(true);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -781,29 +948,6 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
         </div>
 
         <div className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-6 animate-on-load">
-          {/* File Upload indicators */}
-          {uploadedFile && (
-            <div className="flex gap-2 justify-center flex-wrap">
-              <div className="manus-tag-pop flex max-w-full min-w-0 items-center gap-2 px-3 py-2 bg-white dark:bg-card rounded-full border border-primary/20 shadow-sm">
-                <FileText size={18} strokeWidth={2.4} className="text-primary" />
-                <span className="min-w-0 truncate text-sm font-medium">{uploadedFile.name}</span>
-                {isExtracting ? (
-                  <div className="w-3 h-3 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleRemoveFile}
-                    className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-manus-soft rounded-full transition-colors inline-flex items-center justify-center"
-                    title="Remove file"
-                    aria-label="Remove file"
-                  >
-                    <X size={16} strokeWidth={2.4} />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           <div 
             data-testid="manus-input-container"
             data-listening={isListening ? "true" : "false"}
@@ -834,14 +978,40 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
               </div>
             )}
 
-            {/* Connectors & Plugins Popup Menu */}
+            {/* Tools & Connectors Popup Menu — Tools available to every user; Connectors strictly show active integrations */}
             <ConnectorsPopupMenu
               isOpen={isConnectorsMenuOpen}
               onOpenChange={setIsConnectorsMenuOpen}
               activeConnectors={activePlugins}
-              onToggleConnector={handleTogglePlugin}
+              activeConnectorRecords={backendActiveConnectors}
+              onlyActive={true}
+              onToggleConnector={(id) => {
+                handleTogglePlugin(id);
+                const currentlyEnabled = activePlugins.includes(id);
+                void toggleConnectorEnabledOnBackend(id, !currentlyEnabled);
+              }}
               onOpenStore={() => setIsConnectorsStoreOpen(true)}
               onOpenConfigModal={(id) => setSelectedConfigConnectorId(id)}
+              onSelectTool={handleSelectHomeTool}
+              activeToolId={
+                activeComposerTool
+                  ? activeComposerTool
+                  : isGameStudioOpen
+                    ? 'game_studio'
+                    : isSketchModalOpen
+                      ? 'sketch'
+                      : isStudyMode
+                        ? 'study'
+                        : isDeepResearchMode
+                          ? 'deep_research'
+                          : isThinkHarder
+                            ? 'thinking'
+                            : null
+              }
+              thinkingEnabled={isThinkHarder}
+              deepResearchEnabled={isDeepResearchMode}
+              studyModeEnabled={isStudyMode}
+              toolStates={toolStates}
             >
               <span className="w-0 h-0 inline-block pointer-events-none opacity-0" aria-hidden="true" />
             </ConnectorsPopupMenu>
@@ -873,6 +1043,13 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
               isVideoSearchTriggerActive={isVideoSearchTriggerActive}
               silenceTimeoutSeconds={normalizeVideoSearchSilenceTimeout(getSettings().videoSearchSilenceTimeout)}
               className="mb-1"
+            />
+
+            {/* ChatGPT-Style File & Image Attachment Preview inside Composer above Textarea */}
+            <ComposerAttachmentPreview
+              attachments={homeAttachments}
+              onRemove={removeHomeAttachment}
+              onRetry={retryHomeAttachment}
             />
 
             {/* Top Row: Textarea */}
@@ -937,7 +1114,8 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
               {/* Left Side: Circular + Button & Connector Tags / Badges */}
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5">
                 <AttachmentMenu
-                  onFileSelect={handleProcessFile}
+                  onFileSelect={(file) => addHomeFiles([file])}
+                  onFilesSelect={(files) => addHomeFiles(files)}
                   isThinkHarder={isThinkHarder}
                   onToggleThinkHarder={() => setIsThinkHarder(prev => !prev)}
                   activePlugins={activePlugins}
@@ -1038,6 +1216,64 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                     </button>
                   </div>
                 )}
+
+                {activeComposerTool === 'create_image' && (
+                  <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
+                    <ImageIcon size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <span className="shrink-0">Create image</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveComposerTool(null)}
+                      className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-white/15 dark:hover:bg-black/15 rounded-full transition-colors ml-0.5 shrink-0 inline-flex items-center justify-center"
+                      title="Exit Create image mode"
+                      aria-label="Exit Create image mode"
+                    >
+                      <X size={13} strokeWidth={2.4} />
+                    </button>
+                  </div>
+                )}
+
+                {isDeepResearchMode && (
+                  <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
+                    <Telescope size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <span className="shrink-0">Deep research</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsDeepResearchMode(false)}
+                      className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-white/15 dark:hover:bg-black/15 rounded-full transition-colors ml-0.5 shrink-0 inline-flex items-center justify-center"
+                      title="Disable Deep research mode"
+                      aria-label="Disable Deep research mode"
+                    >
+                      <X size={13} strokeWidth={2.4} />
+                    </button>
+                  </div>
+                )}
+
+                {isStudyMode && (
+                  <div
+                    onClick={() => setIsStudySourcePickerOpen(true)}
+                    className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap cursor-pointer"
+                    title="Click to select or change Study source"
+                  >
+                    <BookOpen size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <span className="shrink-0 truncate max-w-[140px]">
+                      {studySource ? `Study: ${studySource.name}` : 'Study Mode'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsStudyMode(false);
+                        setStudySource(null);
+                      }}
+                      className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-white/15 dark:hover:bg-black/15 rounded-full transition-colors ml-0.5 shrink-0 inline-flex items-center justify-center"
+                      title="Exit Study mode"
+                      aria-label="Exit Study mode"
+                    >
+                      <X size={13} strokeWidth={2.4} />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Right Side: Expand (only when question has >= 50 words), Mic & Circular Send Button */}
@@ -1091,7 +1327,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                   onClick={handleStart}
                   className={cn(
                     "manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full flex items-center justify-center transition-[transform,opacity,box-shadow,background-color] duration-150 ease-out cursor-pointer shadow-md shrink-0",
-                    (prompt.trim() || uploadedFile || activeConnectorTags.length > 0)
+                    (prompt.trim() || uploadedFile || hasHomeAttachments || activeConnectorTags.length > 0)
                       ? "manus-send-btn-ready bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] hover:scale-105 active:scale-95 shadow-lg opacity-100"
                       : "bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] opacity-85 hover:opacity-100"
                   )}
@@ -1105,6 +1341,28 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
           </div>
 
           <div className="flex flex-col items-center justify-center gap-3.5 sm:gap-4 w-full">
+            {/* Active Connected Integrations Strip — strictly hidden unless enabled && connected && status === 'active' */}
+            {backendActiveConnectors.length > 0 && (
+              <div
+                data-testid="home-active-connectors-strip"
+                className="flex flex-wrap items-center justify-center gap-1.5 px-2 max-w-2xl"
+              >
+                {backendActiveConnectors.map((conn) => (
+                  <button
+                    key={conn.id}
+                    type="button"
+                    data-testid={`home-active-connector-${conn.id}`}
+                    onClick={() => setSelectedConfigConnectorId(conn.id)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E0E0E0] dark:border-[#2E2E2E] bg-[#FFFFFF] dark:bg-[#141414] px-3 py-1 text-[11.5px] font-medium text-[#000000] dark:text-[#FFFFFF] shadow-2xs transition-colors hover:bg-[#F2F2F2] dark:hover:bg-[#1E1E1E]"
+                    title={`${conn.name} active${conn.accountEmail ? ` (${conn.accountEmail})` : ''}`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                    <span>{conn.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Chat / Work mode switch centered in the middle with spring-gliding active pill */}
             <div className="flex justify-center w-full px-2">
               <div 
@@ -1354,6 +1612,56 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
             }}
             onInsertPrompt={(promptText) => {
               setPrompt(prev => prev ? `${prev} ${promptText}` : promptText);
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Study Mode Source Picker */}
+      <StudySourcePickerModal
+        open={isStudySourcePickerOpen}
+        onClose={() => setIsStudySourcePickerOpen(false)}
+        activeStudyConnectors={activeStudyConnectors}
+        selectedSource={studySource}
+        onSourceLoaded={(loadedSource) => {
+          setStudySource(loadedSource);
+          setIsStudyMode(true);
+          toast.success(`Study Mode isolated to "${loadedSource.name}" (${loadedSource.connectorName})`);
+        }}
+        onOpenSettingsConnectors={() => setIsConnectorsStoreOpen(true)}
+      />
+
+      {/* Lazy-Loaded Interactive Sketch Workspace */}
+      {isSketchModalOpen && (
+        <React.Suspense fallback={null}>
+          <SketchWorkspaceModal
+            open={isSketchModalOpen}
+            onClose={() => setIsSketchModalOpen(false)}
+            onSubmitSketch={handleSubmitSketchFromHome}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Lazy-Loaded Game Studio Workspace */}
+      {isGameStudioOpen && (
+        <React.Suspense fallback={null}>
+          <GameStudioWorkspace
+            open={isGameStudioOpen}
+            onClose={() => setIsGameStudioOpen(false)}
+            latestAssistantHtml={null}
+            onSendGamePrompt={(gamePrompt) => {
+              setToolStates((prev) => ({
+                ...prev,
+                game_studio: { status: 'running', startedAt: Date.now(), error: null },
+              }));
+              onStartTask(gamePrompt, {
+                format: 'chat',
+                mode: 'chat',
+                thinkHarder: isThinkHarder,
+                plugins: activePlugins,
+                connectorTags: activeConnectorTags,
+              });
+              toast.success('Game Studio prompt sent to AI');
             }}
           />
         </React.Suspense>

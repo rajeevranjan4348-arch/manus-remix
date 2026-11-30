@@ -18,6 +18,15 @@ import {
   recordFirestoreReadSaved,
   recordFirestoreWriteCoalesced,
 } from './performanceEngine';
+import {
+  enqueueOfflineTaskUpdate,
+  isClientOffline,
+  isNetworkOrOfflineError,
+} from './backgroundTaskSync';
+
+export interface FirestoreWriteOptions {
+  skipOfflineQueue?: boolean;
+}
 
 export interface FirebaseUserProfile {
   id: string;
@@ -216,9 +225,25 @@ function sanitizeStepsForFirestore(steps: unknown): Array<Record<string, unknown
 }
 
 // Conversation / Task Operations
-export async function saveConversationToFirestore(conv: StoredConversation): Promise<void> {
+export async function saveConversationToFirestore(
+  conv: StoredConversation,
+  options?: FirestoreWriteOptions
+): Promise<void> {
+  if (!isValidFirestoreDocId(conv?.id)) return;
   const currentUser = getAuthenticatedUser();
-  if (!currentUser || !isValidFirestoreDocId(conv?.id)) return;
+
+  if (!options?.skipOfflineQueue && isClientOffline()) {
+    await enqueueOfflineTaskUpdate({
+      opType: 'upsert_conversation',
+      taskId: conv.id,
+      userId: currentUser?.uid,
+      payload: conv,
+      updatedAt: conv.updatedAt || new Date().toISOString(),
+    });
+    return;
+  }
+
+  if (!currentUser) return;
 
   const path = `conversations/${conv.id}`;
   const rawSerializedResult = conv.result
@@ -237,7 +262,7 @@ export async function saveConversationToFirestore(conv: StoredConversation): Pro
   const resultSig = `${serializedResult.length}:${serializedResult.slice(0, 48)}:${serializedResult.slice(-48)}`;
   const signature = `${conv.title || ''}|${conv.status || 'idle'}|${conv.projectId || ''}|${stepsSig}|${resultSig}`;
 
-  if (writeSignatureCache.get(path) === signature) {
+  if (!options?.skipOfflineQueue && writeSignatureCache.get(path) === signature) {
     recordFirestoreWriteCoalesced();
     return;
   }
@@ -289,6 +314,18 @@ export async function saveConversationToFirestore(conv: StoredConversation): Pro
     writeSignatureCache.set(path, signature);
     conversationsReadCache.delete(currentUser.uid);
   } catch (error) {
+    if (options?.skipOfflineQueue) {
+      throw error;
+    }
+    if (isNetworkOrOfflineError(error)) {
+      await enqueueOfflineTaskUpdate({
+        opType: 'upsert_conversation',
+        taskId: conv.id,
+        userId: currentUser.uid,
+        payload: conv,
+        updatedAt: conv.updatedAt || new Date().toISOString(),
+      });
+    }
     console.warn(`[Firestore] Skipped conversation save (${path}):`, (error as any)?.message || error);
   }
 }
@@ -311,9 +348,8 @@ export async function saveActiveTaskProgressToFirestore(params: {
   createdAt?: string;
 }): Promise<boolean> {
   const currentUser = getAuthenticatedUser();
-  if (!currentUser || !isValidFirestoreDocId(params.taskId)) return false;
+  if (!isValidFirestoreDocId(params.taskId)) return false;
 
-  const path = `conversations/${params.taskId}`;
   const status = params.status || 'running';
   const mode = params.mode === 'work' ? 'work' : 'chat';
   const sanitizedSteps = sanitizeStepsForFirestore(params.steps);
@@ -327,6 +363,34 @@ export async function saveActiveTaskProgressToFirestore(params: {
         savedAt: new Date().toISOString(),
       }).slice(0, MAX_CONVERSATION_RESULT_LEN)
     : '';
+
+  if (isClientOffline()) {
+    const now = new Date().toISOString();
+    await enqueueOfflineTaskUpdate({
+      opType: 'upsert_conversation',
+      taskId: params.taskId,
+      userId: currentUser?.uid,
+      updatedAt: now,
+      payload: {
+        id: params.taskId,
+        title: String(params.title || 'New Conversation').slice(0, MAX_CONVERSATION_TITLE_LEN),
+        createdAt: params.createdAt || now,
+        updatedAt: now,
+        mode,
+        status,
+        outputFormat: params.outputFormat,
+        chartType: params.chartType,
+        projectId: params.projectId || undefined,
+        steps: sanitizedSteps,
+        result: serializedPartialResult || undefined,
+      },
+    });
+    return false;
+  }
+
+  if (!currentUser) return false;
+
+  const path = `conversations/${params.taskId}`;
 
   const stepsSig = sanitizedSteps
     ? `${sanitizedSteps.length}:${sanitizedSteps.map((s) => `${s.label}:${s.status}`).join('|')}`
@@ -381,6 +445,28 @@ export async function saveActiveTaskProgressToFirestore(params: {
     conversationsReadCache.delete(currentUser.uid);
     return true;
   } catch (error) {
+    if (isNetworkOrOfflineError(error)) {
+      const now = new Date().toISOString();
+      await enqueueOfflineTaskUpdate({
+        opType: 'upsert_conversation',
+        taskId: params.taskId,
+        userId: currentUser.uid,
+        updatedAt: now,
+        payload: {
+          id: params.taskId,
+          title: String(params.title || 'New Conversation').slice(0, MAX_CONVERSATION_TITLE_LEN),
+          createdAt: params.createdAt || now,
+          updatedAt: now,
+          mode,
+          status,
+          outputFormat: params.outputFormat,
+          chartType: params.chartType,
+          projectId: params.projectId || undefined,
+          steps: sanitizedSteps,
+          result: serializedPartialResult || undefined,
+        },
+      });
+    }
     console.warn(`[Firestore] Skipped active task auto-save (${path}):`, (error as any)?.message || error);
     return false;
   }
@@ -446,8 +532,23 @@ export async function getConversationsFromFirestore(): Promise<StoredConversatio
   }
 }
 
-export async function deleteConversationFromFirestore(conversationId: string): Promise<void> {
+export async function deleteConversationFromFirestore(
+  conversationId: string,
+  options?: FirestoreWriteOptions
+): Promise<void> {
+  if (!isValidFirestoreDocId(conversationId)) return;
   const currentUser = getAuthenticatedUser();
+
+  if (!options?.skipOfflineQueue && isClientOffline()) {
+    await enqueueOfflineTaskUpdate({
+      opType: 'delete_conversation',
+      taskId: conversationId,
+      userId: currentUser?.uid,
+      payload: { id: conversationId },
+    });
+    return;
+  }
+
   if (!currentUser) return;
 
   const path = `conversations/${conversationId}`;
@@ -459,25 +560,53 @@ export async function deleteConversationFromFirestore(conversationId: string): P
     conversationsReadCache.delete(currentUser.uid);
     messagesReadCache.delete(conversationId);
   } catch (error) {
+    if (options?.skipOfflineQueue) {
+      throw error;
+    }
+    if (isNetworkOrOfflineError(error)) {
+      await enqueueOfflineTaskUpdate({
+        opType: 'delete_conversation',
+        taskId: conversationId,
+        userId: currentUser.uid,
+        payload: { id: conversationId },
+      });
+    }
     console.warn(`[Firestore] Skipped conversation delete (${path}):`, (error as any)?.message || error);
   }
 }
 
 // Message Operations
-export async function saveMessageToFirestore(msg: StoredMessage): Promise<void> {
-  const currentUser = getAuthenticatedUser();
-  if (!currentUser) return;
-
+export async function saveMessageToFirestore(
+  msg: StoredMessage,
+  options?: FirestoreWriteOptions
+): Promise<void> {
   // Skip persisting intermediate streaming states to Firestore to save quota & battery
   if (msg.status === 'streaming') {
     recordFirestoreWriteCoalesced();
     return;
   }
 
+  if (!isValidFirestoreDocId(msg?.conversationId) || !isValidFirestoreDocId(msg?.id)) return;
+  const currentUser = getAuthenticatedUser();
+
+  if (!options?.skipOfflineQueue && isClientOffline()) {
+    await enqueueOfflineTaskUpdate({
+      opType: 'upsert_message',
+      taskId: msg.conversationId,
+      messageId: msg.id,
+      userId: currentUser?.uid,
+      payload: msg,
+      updatedAt: msg.timestamp || new Date().toISOString(),
+    });
+    return;
+  }
+
+  if (!currentUser) return;
+
   const path = `conversations/${msg.conversationId}/messages/${msg.id}`;
   const rawContent = msg.content || '';
   const signature = `${msg.status || 'success'}|${rawContent.length}|${rawContent.slice(0, 64)}|${rawContent.slice(-64)}`;
-  if (writeSignatureCache.get(path) === signature) {
+  if (!options?.skipOfflineQueue && writeSignatureCache.get(path) === signature) {
     recordFirestoreWriteCoalesced();
     return;
   }
@@ -496,16 +625,43 @@ export async function saveMessageToFirestore(msg: StoredMessage): Promise<void> 
     writeSignatureCache.set(path, signature);
     messagesReadCache.delete(msg.conversationId);
   } catch (error) {
+    if (options?.skipOfflineQueue) {
+      throw error;
+    }
+    if (isNetworkOrOfflineError(error)) {
+      await enqueueOfflineTaskUpdate({
+        opType: 'upsert_message',
+        taskId: msg.conversationId,
+        messageId: msg.id,
+        userId: currentUser.uid,
+        payload: msg,
+        updatedAt: msg.timestamp || new Date().toISOString(),
+      });
+    }
     console.warn(`[Firestore] Skipped message save (${path}):`, (error as any)?.message || error);
   }
 }
 
 export async function deleteMessageFromFirestore(
   conversationId: string,
-  messageId: string
+  messageId: string,
+  options?: FirestoreWriteOptions
 ): Promise<void> {
+  if (!isValidFirestoreDocId(conversationId) || !isValidFirestoreDocId(messageId)) return;
   const currentUser = getAuthenticatedUser();
-  if (!currentUser || !conversationId || !messageId) return;
+
+  if (!options?.skipOfflineQueue && isClientOffline()) {
+    await enqueueOfflineTaskUpdate({
+      opType: 'delete_message',
+      taskId: conversationId,
+      messageId,
+      userId: currentUser?.uid,
+      payload: { conversationId, messageId },
+    });
+    return;
+  }
+
+  if (!currentUser) return;
 
   const path = `conversations/${conversationId}/messages/${messageId}`;
   try {
@@ -513,6 +669,18 @@ export async function deleteMessageFromFirestore(
     writeSignatureCache.delete(path);
     messagesReadCache.delete(conversationId);
   } catch (error) {
+    if (options?.skipOfflineQueue) {
+      throw error;
+    }
+    if (isNetworkOrOfflineError(error)) {
+      await enqueueOfflineTaskUpdate({
+        opType: 'delete_message',
+        taskId: conversationId,
+        messageId,
+        userId: currentUser.uid,
+        payload: { conversationId, messageId },
+      });
+    }
     console.warn(`[Firestore] Skipped message delete (${path}):`, (error as any)?.message || error);
   }
 }

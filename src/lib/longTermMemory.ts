@@ -22,6 +22,8 @@ export interface MemoryRecord {
   createdAt: string;
   updatedAt: string;
   isEnabled: boolean;
+  lastRetrievedAt?: string;
+  retrievalCount?: number;
 }
 
 export interface MessageMemoryUpdate {
@@ -439,6 +441,7 @@ export function scoreMemoryRelevance(
 
 class LongTermMemoryService {
   private memoryCache = new Map<string, MemoryRecord[]>();
+  private firestoreSyncedUsers = new Set<string>();
 
   private getStorageKey(userId: string): string {
     return `${LOCAL_STORAGE_PREFIX}${encodeURIComponent(userId || 'default')}`;
@@ -450,8 +453,13 @@ class LongTermMemoryService {
   public async getMemories(userId: string): Promise<MemoryRecord[]> {
     if (!userId) return [];
 
-    // Check cache
-    if (this.memoryCache.has(userId)) {
+    const currentUser = auth?.currentUser;
+    const canSyncFirestore = Boolean(
+      currentUser && currentUser.uid === userId && !currentUser.isAnonymous
+    );
+
+    // Check cache (re-sync once if user just became authenticated with Firestore)
+    if (this.memoryCache.has(userId) && (!canSyncFirestore || this.firestoreSyncedUsers.has(userId))) {
       return this.memoryCache.get(userId)!;
     }
 
@@ -462,25 +470,30 @@ class LongTermMemoryService {
       try {
         const raw = window.localStorage.getItem(this.getStorageKey(userId));
         if (raw) {
-          records = JSON.parse(raw);
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            records = parsed;
+          }
         }
       } catch {}
     }
 
     // 2. Sync from Firestore if authenticated (bounded with 1200ms timeout so it never stalls AI requests)
-    const currentUser = auth?.currentUser;
-    if (currentUser && currentUser.uid === userId && !currentUser.isAnonymous) {
+    if (canSyncFirestore) {
       const path = `users/${userId}/settings/memories`;
       try {
         const snap = await Promise.race([
           getDoc(doc(db, 'users', userId, 'settings', 'memories')),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
         ]);
-        if (snap && snap.exists()) {
-          const remoteRecords = snap.data()?.records as MemoryRecord[];
-          if (Array.isArray(remoteRecords)) {
-            records = remoteRecords;
-            this.saveLocally(userId, records);
+        if (snap !== null) {
+          this.firestoreSyncedUsers.add(userId);
+          if (snap.exists()) {
+            const remoteRecords = snap.data()?.records as MemoryRecord[];
+            if (Array.isArray(remoteRecords)) {
+              records = remoteRecords;
+              this.saveLocally(userId, records);
+            }
           }
         }
       } catch (e) {
@@ -494,6 +507,15 @@ class LongTermMemoryService {
   }
 
   /**
+   * Force-refresh memories from localStorage / Firestore, bypassing cache.
+   */
+  public async refreshMemories(userId: string): Promise<MemoryRecord[]> {
+    if (!userId) return [];
+    this.invalidateCache(userId);
+    return this.getMemories(userId);
+  }
+
+  /**
    * Save a new memory record with secret sanitization
    */
   public async addMemory(params: {
@@ -502,6 +524,7 @@ class LongTermMemoryService {
     key: string;
     value: string;
     source?: string;
+    isEnabled?: boolean;
   }): Promise<MemoryRecord> {
     const result = await this.addMemoryVerified(params);
     if (!result.persisted || !result.record) {
@@ -520,8 +543,9 @@ class LongTermMemoryService {
     key: string;
     value: string;
     source?: string;
+    isEnabled?: boolean;
   }): Promise<{ persisted: boolean; record?: MemoryRecord; error?: string }> {
-    const { userId, category, key, value, source } = params;
+    const { userId, category, key, value, source, isEnabled } = params;
 
     if (!userId || !value || !value.trim()) {
       return { persisted: false, error: 'Invalid memory payload' };
@@ -541,7 +565,7 @@ class LongTermMemoryService {
       source: source || 'User Statement',
       createdAt: now,
       updatedAt: now,
-      isEnabled: true,
+      isEnabled: isEnabled ?? true,
     };
 
     const current = await this.getMemories(userId);
@@ -651,35 +675,134 @@ class LongTermMemoryService {
   }
 
   /**
-   * Update an existing memory
+   * Update an existing memory with input validation and secret sanitization
    */
-  public async updateMemory(userId: string, id: string, updates: Partial<MemoryRecord>): Promise<boolean> {
+  public async updateMemoryVerified(
+    userId: string,
+    id: string,
+    updates: Partial<Pick<MemoryRecord, 'category' | 'key' | 'value' | 'isEnabled' | 'source'>>
+  ): Promise<{ persisted: boolean; record?: MemoryRecord; error?: string }> {
+    if (!userId || !id) {
+      return { persisted: false, error: 'Invalid memory identifier' };
+    }
     const records = await this.getMemories(userId);
     const index = records.findIndex((r) => r.id === id);
-    if (index === -1) return false;
+    if (index === -1) {
+      return { persisted: false, error: 'Memory not found' };
+    }
 
-    const next = [...records];
-    next[index] = {
-      ...next[index],
-      ...updates,
+    const existing = records[index];
+    const validCategories: MemoryRecord['category'][] = [
+      'preference',
+      'fact',
+      'instruction',
+      'project_context',
+    ];
+
+    let nextKey = existing.key;
+    if (typeof updates.key === 'string') {
+      const trimmedKey = updates.key.trim().slice(0, 80);
+      if (!trimmedKey) {
+        return { persisted: false, error: 'Memory label cannot be empty' };
+      }
+      nextKey = trimmedKey;
+    }
+
+    let nextValue = existing.value;
+    if (typeof updates.value === 'string') {
+      const sanitizedVal = securityCenter.scanInput(updates.value).sanitizedText.trim().slice(0, 600);
+      if (!sanitizedVal) {
+        return { persisted: false, error: 'Memory content cannot be empty' };
+      }
+      nextValue = sanitizedVal;
+    }
+
+    const nextCategory =
+      updates.category && validCategories.includes(updates.category)
+        ? updates.category
+        : existing.category;
+
+    const updatedRecord: MemoryRecord = {
+      ...existing,
+      category: nextCategory,
+      key: nextKey,
+      value: nextValue,
+      source: typeof updates.source === 'string' ? updates.source.trim().slice(0, 120) : existing.source,
+      isEnabled: typeof updates.isEnabled === 'boolean' ? updates.isEnabled : existing.isEnabled,
       updatedAt: new Date().toISOString(),
     };
 
+    const next = [...records];
+    next[index] = updatedRecord;
+
     const res = await this.persistMemoriesVerified(userId, next);
+    if (!res.persisted) {
+      this.memoryCache.set(userId, records);
+      return { persisted: false, error: res.error || 'Failed to update memory' };
+    }
+
+    // Re-index updated memory in vector store if authenticated
+    if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+      void getFirebaseAuthorizationHeader()
+        .then((authHeader) => {
+          if (!authHeader) return;
+          return fetch('/api/rag/index', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: authHeader },
+            body: JSON.stringify({
+              documentId: `mem_${updatedRecord.id}`,
+              title: `User Memory: ${updatedRecord.key}`,
+              content: `[${updatedRecord.category.toUpperCase()}] ${updatedRecord.key}: ${updatedRecord.value}`,
+              sourceType: 'memory',
+              metadata: { memoryId: updatedRecord.id, category: updatedRecord.category },
+            }),
+          });
+        })
+        .catch(() => {});
+    }
+
+    return { persisted: true, record: updatedRecord };
+  }
+
+  /**
+   * Update an existing memory
+   */
+  public async updateMemory(userId: string, id: string, updates: Partial<MemoryRecord>): Promise<boolean> {
+    const res = await this.updateMemoryVerified(userId, id, updates);
     return res.persisted;
+  }
+
+  /**
+   * Delete a specific memory with verified persistence status
+   */
+  public async deleteMemoryVerified(
+    userId: string,
+    id: string
+  ): Promise<{ persisted: boolean; error?: string }> {
+    if (!userId || !id) {
+      return { persisted: false, error: 'Invalid memory identifier' };
+    }
+    const records = await this.getMemories(userId);
+    const filtered = records.filter((r) => r.id !== id);
+    if (filtered.length === records.length) {
+      return { persisted: false, error: 'Memory not found' };
+    }
+
+    const res = await this.persistMemoriesVerified(userId, filtered);
+    if (!res.persisted) {
+      this.memoryCache.set(userId, records);
+      return { persisted: false, error: res.error || 'Failed to delete memory' };
+    }
+
+    return { persisted: true };
   }
 
   /**
    * Delete a memory
    */
   public async deleteMemory(userId: string, id: string): Promise<boolean> {
-    const records = await this.getMemories(userId);
-    const filtered = records.filter((r) => r.id !== id);
-    if (filtered.length !== records.length) {
-      const res = await this.persistMemoriesVerified(userId, filtered);
-      return res.persisted;
-    }
-    return false;
+    const res = await this.deleteMemoryVerified(userId, id);
+    return res.persisted;
   }
 
   /**
@@ -688,6 +811,44 @@ class LongTermMemoryService {
   public async clearAllMemories(userId: string): Promise<void> {
     await this.persistMemoriesVerified(userId, []);
     clearAgentMemory(userId);
+  }
+
+  /**
+   * Record retrieval timestamps/counts for memories the AI just retrieved (non-blocking)
+   */
+  private recordMemoryRetrieval(userId: string, recordIds: string[]): void {
+    if (!userId || recordIds.length === 0) return;
+    const idSet = new Set(recordIds);
+    const current = this.memoryCache.get(userId);
+    if (!current || current.length === 0) return;
+
+    const now = new Date().toISOString();
+    let changed = false;
+    const next = current.map((record) => {
+      if (!idSet.has(record.id)) return record;
+      changed = true;
+      return {
+        ...record,
+        lastRetrievedAt: now,
+        retrievalCount: (record.retrievalCount || 0) + 1,
+      };
+    });
+
+    if (!changed) return;
+    this.memoryCache.set(userId, next);
+    this.saveLocally(userId, next);
+
+    const currentUser = auth?.currentUser;
+    if (currentUser && currentUser.uid === userId && !currentUser.isAnonymous) {
+      void setDoc(
+        doc(db, 'users', userId, 'settings', 'memories'),
+        { records: next, updatedAt: now },
+        { merge: true }
+      ).catch((e) => {
+        const errInfo = buildFirestoreErrorInfo(e, OperationType.WRITE, `users/${userId}/settings/memories`);
+        console.warn('[LongTermMemory] Retrieval telemetry sync notice:', JSON.stringify(errInfo));
+      });
+    }
   }
 
   /**
@@ -708,8 +869,9 @@ class LongTermMemoryService {
 
     // 2. Explicit memory recall ("What do you remember about me?", "List my saved memories")
     if (isExplicitMemoryRecallQuery(cleanedQuery)) {
-      return records
-        .slice(0, 10)
+      const selected = records.slice(0, 10);
+      this.recordMemoryRetrieval(userId, selected.map((r) => r.id));
+      return selected
         .map((r) => `- [${r.category.toUpperCase()}] ${r.key}: ${r.value}`)
         .join('\n');
     }
@@ -735,8 +897,9 @@ class LongTermMemoryService {
 
     if (scored.length === 0) return '';
 
-    return scored
-      .slice(0, 5)
+    const selected = scored.slice(0, 5);
+    this.recordMemoryRetrieval(userId, selected.map(({ record }) => record.id));
+    return selected
       .map(({ record }) => `- [${record.category.toUpperCase()}] ${record.key}: ${record.value}`)
       .join('\n');
   }
@@ -809,8 +972,10 @@ class LongTermMemoryService {
   public invalidateCache(userId?: string): void {
     if (userId) {
       this.memoryCache.delete(userId);
+      this.firestoreSyncedUsers.delete(userId);
     } else {
       this.memoryCache.clear();
+      this.firestoreSyncedUsers.clear();
     }
   }
 

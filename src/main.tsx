@@ -5,6 +5,11 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
 import './manus-motion.css'
+import { registerOfflineServiceWorker } from './lib/offlineServiceWorker'
+import { initBackgroundTaskSync } from './lib/backgroundTaskSync'
+
+registerOfflineServiceWorker()
+initBackgroundTaskSync()
 
 // Tier 1 Google Maps Platform auth & quota detection (registered before React mount)
 if (typeof window !== 'undefined') {

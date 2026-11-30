@@ -80,6 +80,8 @@ export default async (req: Request) => {
       }
       const images = await searchVerifiedEntityImages({
         primarySubject: typeof body?.primarySubject === 'string' ? body.primarySubject : queries[0],
+        franchise: typeof body?.franchise === 'string' ? body.franchise : undefined,
+        category: typeof body?.category === 'string' ? body.category : undefined,
         subjects: Array.isArray(body?.subjects) ? body.subjects : undefined,
         queries,
         requiredTokens: Array.isArray(body?.requiredTokens) ? body.requiredTokens : undefined,

@@ -1,10 +1,8 @@
 import React, { useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
-import { FileText } from 'lucide-react';
+import { toast } from 'sonner';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
-import { TaskNotesPanel } from './components/agent/TaskNotesPanel';
-import { getLocalTaskNote, TASK_NOTES_UPDATED_EVENT } from './lib/taskNotesService';
 import { useAgentTask } from './hooks/useAgentTask';
 import { useWebsiteBuilder } from './hooks/useWebsiteBuilder';
 import { BlinkProvider, BlinkAuthProvider, useBlinkAuth } from '@blinkdotnew/react';
@@ -80,7 +78,7 @@ function RouteLoadingFallback() {
 const PROJECT_ID = (import.meta as any).env?.VITE_BLINK_PROJECT_ID || 'manus-agent-clone-tkzhogvs';
 const PUBLISHABLE_KEY = (import.meta as any).env?.VITE_BLINK_PUBLISHABLE_KEY || '';
 
-// Wrapper for ChatView to handle params and per-task persistent markdown notes
+// Wrapper for ChatView to handle route task params
 function TaskView({ 
   useAgentTaskResult, 
   onReset 
@@ -91,8 +89,6 @@ function TaskView({
   const { taskId } = useParams();
   const { loadTask, resetTask, stopTask, currentTask, messages, steps, reorderSteps, result, chartData, taskStatus, phase, exportToPDF, sendMessage, editMessage, appendVoiceExchange, isLoading, activities } = useAgentTaskResult;
   const activeTaskId = taskId || useAgentTaskResult.taskId || '';
-  const [isNotesOpen, setIsNotesOpen] = React.useState(false);
-  const [hasNote, setHasNote] = React.useState(() => Boolean(activeTaskId && getLocalTaskNote(activeTaskId)?.content?.trim()));
 
   useEffect(() => {
     if (taskId) {
@@ -100,28 +96,11 @@ function TaskView({
     }
   }, [taskId]);
 
-  useEffect(() => {
-    setHasNote(Boolean(activeTaskId && getLocalTaskNote(activeTaskId)?.content?.trim()));
-    const handleNotesEvent = (e: Event) => {
-      const detail = (e as CustomEvent)?.detail;
-      if (!detail || detail.taskId === activeTaskId) {
-        setHasNote(Boolean(activeTaskId && getLocalTaskNote(activeTaskId)?.content?.trim()));
-      }
-    };
-    window.addEventListener(TASK_NOTES_UPDATED_EVENT, handleNotesEvent);
-    return () => window.removeEventListener(TASK_NOTES_UPDATED_EVENT, handleNotesEvent);
-  }, [activeTaskId]);
-
-  useEffect(() => {
-    const handleShortcut = (e: KeyboardEvent) => {
-      if (e.altKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        setIsNotesOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleShortcut);
-    return () => window.removeEventListener('keydown', handleShortcut);
-  }, []);
+  const effectiveStatus = (isLoading && taskStatus === 'idle' ? 'running' : taskStatus) as
+    | 'idle'
+    | 'running'
+    | 'completed'
+    | 'error';
 
   if (!currentTask && !taskId) return null;
 
@@ -133,63 +112,28 @@ function TaskView({
     >
       <div className="flex h-full w-full min-w-0 relative overflow-hidden">
         <div className="flex-1 min-w-0 h-full relative flex flex-col">
-          {activeTaskId && (
-            <div className="absolute top-3 right-3 sm:right-5 z-30 pointer-events-auto">
-              <button
-                type="button"
-                data-testid="task-notes-toggle-btn"
-                onClick={() => setIsNotesOpen((prev) => !prev)}
-                aria-expanded={isNotesOpen}
-                aria-label={isNotesOpen ? 'Hide task notes' : 'Open task notes'}
-                title="Task Markdown Notes (Alt+N)"
-                className={
-                  isNotesOpen
-                    ? 'inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] text-xs font-semibold shadow-sm hover:opacity-90 active:scale-[0.98] transition-[transform,opacity] cursor-pointer'
-                    : 'inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-[#FFFFFF]/95 dark:bg-[#141414]/95 backdrop-blur-md text-[#000000] dark:text-[#FFFFFF] border border-[#E0E0E0] dark:border-[#2E2E2E] hover:border-[#000000] dark:hover:border-[#FFFFFF] text-xs font-semibold shadow-xs active:scale-[0.98] transition-[transform,border-color] cursor-pointer'
-                }
-              >
-                <FileText size={14} />
-                <span>Notes</span>
-                {hasNote && !isNotesOpen && (
-                  <span
-                    aria-label="Has saved notes"
-                    className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF]"
-                  />
-                )}
-              </button>
-            </div>
-          )}
-
-          <ChatView
-            taskId={activeTaskId}
-            activities={activities}
-            prompt={currentTask?.prompt || ''}
-            messages={messages}
-            steps={steps}
-            onReorderSteps={reorderSteps}
-            result={result}
-            chartData={chartData}
-            status={isLoading && taskStatus === 'idle' ? 'running' : taskStatus as any}
-            phase={phase}
-            onReset={onReset}
-            onExport={exportToPDF}
-            onSubmit={sendMessage}
-            onEditMessage={editMessage}
-            onVoiceExchangeComplete={appendVoiceExchange}
-            onStop={stopTask}
-            isLoading={isLoading}
-          />
+          <div className="flex-1 min-h-0 relative">
+            <ChatView
+              taskId={activeTaskId}
+              activities={activities}
+              prompt={currentTask?.prompt || ''}
+              messages={messages}
+              steps={steps}
+              onReorderSteps={reorderSteps}
+              result={result}
+              chartData={chartData}
+              status={effectiveStatus}
+              phase={phase}
+              onReset={onReset}
+              onExport={exportToPDF}
+              onSubmit={sendMessage}
+              onEditMessage={editMessage}
+              onVoiceExchangeComplete={appendVoiceExchange}
+              onStop={stopTask}
+              isLoading={isLoading}
+            />
+          </div>
         </div>
-
-        {activeTaskId && (
-          <TaskNotesPanel
-            taskId={activeTaskId}
-            taskTitle={currentTask?.prompt || ''}
-            isOpen={isNotesOpen}
-            onClose={() => setIsNotesOpen(false)}
-            onNotePresenceChange={setHasNote}
-          />
-        )}
       </div>
     </ErrorBoundary>
   );

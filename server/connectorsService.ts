@@ -220,6 +220,21 @@ export function getUserToken(
 }
 
 /**
+ * Revoke and delete a user's stored provider token from the encrypted server vault.
+ */
+export function revokeUserToken(userId: string, connectorId: string): boolean {
+  const safeUser = (userId || '').trim();
+  const safeConnector = (connectorId || '').trim().toLowerCase();
+  if (!safeConnector) return false;
+  let removed = false;
+  if (safeUser) {
+    removed = userTokenVault.delete(`${safeUser}:${safeConnector}`) || removed;
+  }
+  removed = userTokenVault.delete(`usr_manus_default:${safeConnector}`) || removed;
+  return removed;
+}
+
+/**
  * Refreshes a user's connector token (supporting Google OAuth2 refresh_token exchange and sliding lease renewal).
  * Deduplicates concurrent refresh calls per user + connector.
  */

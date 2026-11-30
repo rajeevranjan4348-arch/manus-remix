@@ -43,6 +43,11 @@ import {
 import { cn } from '@/lib/utils';
 import { googleSignIn, logoutWorkspace, getAccessToken, getCurrentUser } from '@/lib/workspaceAuth';
 import { handleConnectorError } from '@/lib/connectors';
+import {
+  disconnectConnectorOnBackend,
+  notifyConnectorsChanged,
+  toggleConnectorEnabledOnBackend,
+} from '@/lib/activeConnectors';
 import { toast } from 'sonner';
 
 export interface ConnectorItem {
@@ -232,17 +237,19 @@ export function ConnectorsStorePanel({
   }, [isOpen]);
 
   const toggleConnector = (id: string) => {
-    let next: string[];
-    if (enabledConnectors.includes(id)) {
-      next = enabledConnectors.filter(c => c !== id);
-      toast.info(`Disabled connector`);
-    } else {
-      next = [...enabledConnectors, id];
+    const willEnable = !enabledConnectors.includes(id);
+    const next = willEnable
+      ? [...enabledConnectors, id]
+      : enabledConnectors.filter(c => c !== id);
+    if (willEnable) {
       toast.success(`Enabled connector`);
+    } else {
+      toast.info(`Disabled connector`);
     }
     setEnabledConnectors(next);
     localStorage.setItem('manus_enabled_connectors', JSON.stringify(next));
     if (propOnToggle) propOnToggle(id);
+    void toggleConnectorEnabledOnBackend(id, willEnable);
     window.dispatchEvent(new CustomEvent('manus_connectors_updated', { detail: next }));
   };
 
@@ -260,6 +267,10 @@ export function ConnectorsStorePanel({
         const next = Array.from(new Set([...enabledConnectors, ...workspaceIds]));
         setEnabledConnectors(next);
         localStorage.setItem('manus_enabled_connectors', JSON.stringify(next));
+        for (const wid of ['drive', 'docs', 'gmail', 'calendar', 'sheets']) {
+          void toggleConnectorEnabledOnBackend(wid, true);
+        }
+        notifyConnectorsChanged();
         window.dispatchEvent(new CustomEvent('manus_connectors_updated', { detail: next }));
       }
     } catch (err: any) {
@@ -273,6 +284,10 @@ export function ConnectorsStorePanel({
     await logoutWorkspace();
     setWorkspaceConnected(false);
     setUserEmail(null);
+    for (const wid of ['drive', 'docs', 'gmail', 'calendar', 'sheets']) {
+      void disconnectConnectorOnBackend(wid);
+    }
+    notifyConnectorsChanged();
     toast.info('Disconnected from Google Workspace');
   };
 

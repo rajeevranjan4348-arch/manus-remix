@@ -317,22 +317,26 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       audioContextRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.72;
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.68;
       source.connect(analyser);
       const freqData = new Uint8Array(analyser.frequencyBinCount);
       const timeData = new Uint8Array(analyser.fftSize);
+      let lastEmitTimestamp = 0;
 
-      const sampleLoop = () => {
+      const sampleLoop = (frameTime = performance.now()) => {
         analyser.getByteFrequencyData(freqData);
         analyser.getByteTimeDomainData(timeData);
         let sum = 0;
         for (let i = 0; i < freqData.length; i++) sum += freqData[i];
         const avg = sum / freqData.length;
-        const normalized = Math.min(1, Math.max(0, (avg / 128) * 1.5));
-        setVoiceAudioLevel(normalized);
-        setVoiceFrequencyBands(computeFrequencyBands(freqData, 5));
-        setVoiceWaveformBars(computeDynamicWaveformBars(freqData, timeData, 16));
+        const normalized = Math.min(1, Math.max(0, (avg / 128) * 1.55));
+        if (frameTime - lastEmitTimestamp >= 33) {
+          lastEmitTimestamp = frameTime;
+          setVoiceAudioLevel(normalized);
+          setVoiceFrequencyBands(computeFrequencyBands(freqData, 5));
+          setVoiceWaveformBars(computeDynamicWaveformBars(freqData, timeData, 24));
+        }
 
         if (videoSearchActiveRef.current && normalized >= 0.08) {
           const now = Date.now();

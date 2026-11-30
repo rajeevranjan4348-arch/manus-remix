@@ -37,6 +37,8 @@ import {
   detectThreeDSceneIntent,
   formatProcedural3DSceneMarkdown,
 } from '../src/lib/threeSceneSpec';
+import { buildPremiumResponseSystemInstruction } from './premiumResponseSystem';
+import { buildStrictStudyModeSystemBlock } from './studySourceService';
 import {
   VerifiedExecutionMetadata,
   resolveRequestedModelRoute,
@@ -182,9 +184,9 @@ export function needsLiveSearch(text: string): boolean {
 export function parseMultimodalMessageParts(content: string): { parts: any[]; cleanText: string } {
   const raw = String(content || '');
   const parts: any[] = [];
-  const imgRegex = /\[IMAGE_DATA_URL:(data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+))\]/gi;
+  const mediaRegex = /\[(?:IMAGE_DATA_URL|PDF_DATA_URL):(data:((?:image\/[a-zA-Z0-9.+-]+)|application\/pdf);base64,([A-Za-z0-9+/=\s]+))\]/gi;
   let match: RegExpExecArray | null;
-  while ((match = imgRegex.exec(raw)) !== null) {
+  while ((match = mediaRegex.exec(raw)) !== null) {
     const mimeType = match[2];
     const base64Data = match[3].replace(/\s+/g, '');
     if (mimeType && base64Data) {
@@ -197,10 +199,39 @@ export function parseMultimodalMessageParts(content: string): { parts: any[]; cl
     }
   }
   const cleanText = raw
-    .replace(/\[IMAGE_DATA_URL:[^\]]+\]\s*/gi, '')
+    .replace(/\[(?:IMAGE_DATA_URL|PDF_DATA_URL):[^\]]+\]\s*/gi, '')
     .trim();
-  parts.push({ text: cleanText || 'Analyze this image and answer the user question.' });
+  parts.push({ text: cleanText || 'Analyze the attached file and answer the user question.' });
   return { parts, cleanText };
+}
+
+export function extractStudyModeIsolationMeta(content: string): {
+  isStudyMode: boolean;
+  sourceName: string;
+  connectorName: string;
+  pageCount?: number;
+  hasReadableContent: boolean;
+} | null {
+  const match = String(content || '').match(
+    /\[STUDY_MODE_ISOLATED_SOURCE:([^\]]+)\]/i
+  );
+  if (!match) return null;
+  const fields = match[1];
+  const readField = (key: string) => {
+    const m = fields.match(new RegExp(`${key}=([^|]+)`, 'i'));
+    return m ? m[1].trim() : '';
+  };
+  const sourceName = readField('name') || 'Selected document';
+  const connectorName = readField('connector') || 'Selected source';
+  const pagesNum = Number(readField('pages'));
+  const readableFlag = readField('readable').toLowerCase();
+  return {
+    isStudyMode: true,
+    sourceName,
+    connectorName,
+    pageCount: Number.isFinite(pagesNum) && pagesNum > 0 ? pagesNum : undefined,
+    hasReadableContent: readableFlag !== 'false',
+  };
 }
 
 export const SERVER_MEMORY_BEHAVIOR_POLICY =
@@ -516,17 +547,33 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     }
   }
 
-  const useGoogleSearch = rtieResult.route.requiresLiveResearch || isRealtimeOrLiveFactQuery(latestUserText);
+  const studyIsolationMeta = extractStudyModeIsolationMeta(rawLatestUserContent);
+  const isExplicitDeepResearch = /\[MODE:DEEP_RESEARCH\]/i.test(rawLatestUserContent);
+  // Strict source isolation: when Study Mode is active on a selected document, NEVER mix external web search.
+  const useGoogleSearch = studyIsolationMeta
+    ? false
+    : (isExplicitDeepResearch || rtieResult.route.requiresLiveResearch || isRealtimeOrLiveFactQuery(latestUserText));
   const realtimeSnapshot = {
     temporal: getLiveTemporalContext(),
-    hasLiveDomainData: rtieResult.sources.length > 0 || Boolean(rtieResult.directFallbackMarkdown),
-    sources: rtieResult.sources.map(s => ({ title: s.title, url: s.url })),
-    systemContextBlock: rtieResult.systemContextBlock || buildRealtimeTemporalSystemBlock(),
-    directFallbackMarkdown: rtieResult.directFallbackMarkdown,
+    hasLiveDomainData: !studyIsolationMeta && (rtieResult.sources.length > 0 || Boolean(rtieResult.directFallbackMarkdown)),
+    sources: studyIsolationMeta ? [] : rtieResult.sources.map(s => ({ title: s.title, url: s.url })),
+    systemContextBlock: studyIsolationMeta
+      ? buildStrictStudyModeSystemBlock(studyIsolationMeta)
+      : (rtieResult.systemContextBlock || buildRealtimeTemporalSystemBlock()),
+    directFallbackMarkdown: studyIsolationMeta ? undefined : rtieResult.directFallbackMarkdown,
   };
 
+  const premiumResponseBlock = buildPremiumResponseSystemInstruction({
+    userPrompt: latestUserText,
+    mode: options.mode || 'chat',
+    hasLiveResearch: useGoogleSearch,
+    temporalDate: realtimeSnapshot.temporal.istDate,
+  });
+
   const enrichedSystemInstruction =
-    (options.systemInstruction || '') + realtimeSnapshot.systemContextBlock;
+    (options.systemInstruction || '') +
+    ((options.systemInstruction || '').includes('[PREMIUM AI RESPONSE EXPERIENCE') ? '' : premiumResponseBlock) +
+    realtimeSnapshot.systemContextBlock;
 
   // Smart Context Compaction for long multi-turn threads (prevents context overflow cleanly)
   const compactionResult = await compactConversationMessages(
@@ -674,6 +721,10 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       baseSystemPrompt += SERVER_MEMORY_BEHAVIOR_POLICY;
     }
 
+    if (!baseSystemPrompt.includes('[PREMIUM AI RESPONSE EXPERIENCE')) {
+      baseSystemPrompt += premiumResponseBlock;
+    }
+
     baseSystemPrompt += realtimeSnapshot.systemContextBlock;
 
     if (options.thinkHarder) {
@@ -704,7 +755,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     const contents = effectiveMessages
       .filter(m => m.role === 'user' || m.role === 'assistant')
       .map(m => {
-        if (m.role === 'user' && m.content.includes('[IMAGE_DATA_URL:')) {
+        if (m.role === 'user' && (m.content.includes('[IMAGE_DATA_URL:') || m.content.includes('[PDF_DATA_URL:'))) {
           const { parts } = parseMultimodalMessageParts(m.content);
           return { role: 'user', parts };
         }

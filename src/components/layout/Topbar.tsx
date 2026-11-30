@@ -20,7 +20,6 @@ import {
   preloadSettingsModal,
 } from '@/lib/instantPreload';
 import { createActionTapGuard } from '@/lib/touchOptimization';
-import { GlobalTaskSearch } from '@/components/layout/GlobalTaskSearch';
 
 interface TopbarProps {
   onToggleSidebar?: () => void;
@@ -210,7 +209,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       className="min-h-16 bg-manus-cream/90 dark:bg-background/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40 shrink-0"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
-      {/* Left section: Sidebar toggle & Global task search */}
+      {/* Left section: Sidebar toggle */}
       <div className="flex items-center gap-2 sm:gap-3 z-10">
         {onToggleSidebar && (
           <button
@@ -222,7 +221,6 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             <PanelLeft size={22} strokeWidth={2.4} />
           </button>
         )}
-        <GlobalTaskSearch onSelectTask={onSelectTask} onOpenHistory={onOpenHistory} />
       </div>
 
       {/* Middle section: Centered Model Selection on Home OR Interactive Robot Head on Chat Page */}

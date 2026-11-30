@@ -46,6 +46,8 @@ import {
   VerifiedExecutionMetadata,
 } from '../../server/modelIdentity';
 import { compactConversationMessages } from '../../server/contextCompaction';
+import { buildPremiumResponseSystemInstruction } from '../../server/premiumResponseSystem';
+import { buildStrictStudyModeSystemBlock } from '../../server/studySourceService';
 
 const jsonResponse = (data: any, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -376,9 +378,35 @@ export default async (req: Request) => {
       researchScope.cleanup();
     }
 
-    const useGoogleSearch = Boolean(
-      realtimeSnapshot?.route.requiresLiveResearch || isRealtimeOrLiveFactQuery(latestUserText)
+    const rawLatestPromptStr = String(
+      [...messages].reverse().find((m: any) => m.role === 'user')?.content || body.prompt || ''
     );
+    const studyMatch = rawLatestPromptStr.match(/\[STUDY_MODE_ISOLATED_SOURCE:([^\]]+)\]/i);
+    const studyIsolationMeta = studyMatch
+      ? (() => {
+          const fields = studyMatch[1];
+          const readField = (key: string) => {
+            const m = fields.match(new RegExp(`${key}=([^|]+)`, 'i'));
+            return m ? m[1].trim() : '';
+          };
+          const pagesNum = Number(readField('pages'));
+          return {
+            sourceName: readField('name') || 'Selected document',
+            connectorName: readField('connector') || 'Selected source',
+            pageCount: Number.isFinite(pagesNum) && pagesNum > 0 ? pagesNum : undefined,
+            hasReadableContent: readField('readable').toLowerCase() !== 'false',
+          };
+        })()
+      : null;
+    const isExplicitDeepResearch = /\[MODE:DEEP_RESEARCH\]/i.test(rawLatestPromptStr);
+
+    const useGoogleSearch = studyIsolationMeta
+      ? false
+      : Boolean(
+          isExplicitDeepResearch ||
+          realtimeSnapshot?.route.requiresLiveResearch ||
+          isRealtimeOrLiveFactQuery(latestUserText)
+        );
 
     if (!apiKey && openRouterKeys.length === 0) {
       return createFallbackSseResponse(
@@ -429,7 +457,18 @@ export default async (req: Request) => {
         '- Avoid repetitive references to saved memories across turns.';
     }
 
-    if (realtimeSnapshot) {
+    if (!systemInstruction.includes('[PREMIUM AI RESPONSE EXPERIENCE')) {
+      systemInstruction += buildPremiumResponseSystemInstruction({
+        userPrompt: latestUserText,
+        mode: body.mode === 'work' ? 'work' : 'chat',
+        hasLiveResearch: useGoogleSearch,
+        temporalDate: getLiveTemporalContext().istDate,
+      });
+    }
+
+    if (studyIsolationMeta) {
+      systemInstruction += buildStrictStudyModeSystemBlock(studyIsolationMeta);
+    } else if (realtimeSnapshot) {
       systemInstruction += realtimeSnapshot.systemContextBlock;
     } else {
       systemInstruction += buildRealtimeTemporalSystemBlock();
@@ -498,17 +537,17 @@ export default async (req: Request) => {
 
     const parseMessageParts = (rawContent: string) => {
       const parts: any[] = [];
-      const imgRegex = /\[IMAGE_DATA_URL:(data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+))\]/gi;
+      const mediaRegex = /\[(?:IMAGE_DATA_URL|PDF_DATA_URL):(data:((?:image\/[a-zA-Z0-9.+-]+)|application\/pdf);base64,([A-Za-z0-9+/=\s]+))\]/gi;
       let match: RegExpExecArray | null;
-      while ((match = imgRegex.exec(rawContent)) !== null) {
+      while ((match = mediaRegex.exec(rawContent)) !== null) {
         const mimeType = match[2];
         const base64Data = match[3].replace(/\s+/g, '');
         if (mimeType && base64Data) {
           parts.push({ inlineData: { mimeType, data: base64Data } });
         }
       }
-      const cleanText = rawContent.replace(/\[IMAGE_DATA_URL:[^\]]+\]\s*/gi, '').trim();
-      parts.push({ text: cleanText || 'Analyze this image and answer the user question.' });
+      const cleanText = rawContent.replace(/\[(?:IMAGE_DATA_URL|PDF_DATA_URL):[^\]]+\]\s*/gi, '').trim();
+      parts.push({ text: cleanText || 'Analyze the attached file and answer the user question.' });
       return parts;
     };
 
@@ -541,7 +580,7 @@ export default async (req: Request) => {
       .filter((m: any) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim().length > 0)
       .map((m: any) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
-        parts: m.role === 'user' && m.content.includes('[IMAGE_DATA_URL:')
+        parts: m.role === 'user' && (m.content.includes('[IMAGE_DATA_URL:') || m.content.includes('[PDF_DATA_URL:'))
           ? parseMessageParts(m.content)
           : [{ text: m.content }],
       }));
@@ -549,7 +588,7 @@ export default async (req: Request) => {
     if (contents.length === 0 && body.prompt) {
       contents.push({
         role: 'user',
-        parts: typeof body.prompt === 'string' && body.prompt.includes('[IMAGE_DATA_URL:')
+        parts: typeof body.prompt === 'string' && (body.prompt.includes('[IMAGE_DATA_URL:') || body.prompt.includes('[PDF_DATA_URL:'))
           ? parseMessageParts(body.prompt)
           : [{ text: body.prompt }],
       });

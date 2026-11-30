@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Virtuoso } from 'react-virtuoso';
 import {
   Library, 
   Clock, 
@@ -36,12 +37,23 @@ import {
   classifyTaskTags,
   getTagStyle,
   getAvailableTags,
+  getTaskTagDisplayLabel,
   getStoredSessionTags,
+  groupTasksByCategory,
+  normalizeClientTaskTags,
   removeSessionTags,
   resolveTaskTags,
   autoTagSessionBatch,
   TaskTag,
 } from '@/lib/taskTaggingService';
+import {
+  flattenGroupedHistoryRows,
+  INITIAL_STAGGER_WINDOW_SIZE,
+  VIRTUALIZATION_OVERSCAN_PX,
+  type HistoryGroupMode,
+  type HistoryTaskGroup,
+  type VirtualHistoryRow,
+} from '@/lib/historyVirtualization';
 import { getTagColorHex, TagSummaryMetric } from '@/lib/tagAnalyticsService';
 import { generateSessionSummary, getStoredSessionSummaries, removeSessionSummary } from '@/lib/sessionSummaryService';
 import { TaskQuickPreviewCard } from './TaskQuickPreviewCard';
@@ -62,6 +74,8 @@ import {
   WORKSPACE_REDUCED_MOTION_VARIANTS,
   WORKSPACE_TAB_HEADER_SPRING,
 } from '@/lib/panelMotion';
+
+export { groupTasksByCategory };
 
 const TagAnalyticsModal = React.lazy(() =>
   import('@/components/analytics/TagAnalyticsModal').then((m) => ({ default: m.TagAnalyticsModal }))
@@ -348,7 +362,51 @@ export function getContentSnippet(content?: string, query?: string): string {
 }
 
 /**
- * Filters past tasks by search query (title or content) and date range presets/custom dates.
+ * Safely splits text into React nodes highlighting matching search terms
+ * using pure monochrome styling (no raw HTML injection).
+ */
+export function highlightSearchMatch(text: string, rawQuery: string): React.ReactNode {
+  const cleanQuery = rawQuery.trim();
+  if (!cleanQuery || !text) return text;
+
+  const terms = cleanQuery
+    .split(/\s+/)
+    .filter((token) => token.length > 0 && !/^date:/i.test(token));
+  if (terms.length === 0) return text;
+
+  const escaped = terms
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length);
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(regex);
+  if (parts.length === 1) return text;
+
+  return parts.map((part, i) => {
+    const isMatch = terms.some((t) => part.toLowerCase() === t.toLowerCase());
+    return isMatch ? (
+      <mark
+        key={`${part}-${i}`}
+        className="bg-[#E5E5E5] dark:bg-[#2F2F2F] text-[#000000] dark:text-[#FFFFFF] rounded-[3px] px-0.5 font-semibold"
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={`${part}-${i}`}>{part}</React.Fragment>
+    );
+  });
+}
+
+function toLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Filters past tasks by search query (name, title, prompt, content, summary, or date)
+ * and date range presets/custom dates. Supports combined multi-token name + date queries
+ * (e.g. "dashboard today", "oct 14 backend") and inline `date:` directives (e.g. "date:2026-10-14").
  */
 export function filterTasks(
   tasks: TaskHistoryItem[],
@@ -359,18 +417,58 @@ export function filterTasks(
   referenceDate: Date = new Date(),
   selectedTag: string = 'all'
 ): TaskHistoryItem[] {
+  const rawTrimmed = searchQuery.trim();
+  const rawTokens = rawTrimmed ? rawTrimmed.toLowerCase().split(/\s+/).filter(Boolean) : [];
+
+  // Extract inline `date:` directive if typed in the search bar
+  let inlineDatePreset: 'today' | 'yesterday' | 'week' | 'month' | null = null;
+  let inlineExactDate: string | null = null;
+  const keywordTokens: string[] = [];
+
+  for (const token of rawTokens) {
+    const dateMatch = token.match(/^date:(.+)$/i);
+    if (dateMatch) {
+      const val = dateMatch[1].toLowerCase();
+      if (val === 'today' || val === 'yesterday' || val === 'week' || val === 'month') {
+        inlineDatePreset = val;
+        continue;
+      }
+      if (val === '7d' || val === '7days') {
+        inlineDatePreset = 'week';
+        continue;
+      }
+      if (val === '30d' || val === '30days') {
+        inlineDatePreset = 'month';
+        continue;
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+        inlineExactDate = val;
+        continue;
+      }
+    }
+    keywordTokens.push(token);
+  }
+
+  const effectiveDateFilter = inlineDatePreset || dateFilter;
+
+  const normalizedSelectedTag =
+    selectedTag && selectedTag !== 'all'
+      ? normalizeClientTaskTags([selectedTag])[0] || (selectedTag as TaskTag)
+      : null;
+
   return tasks.filter(task => {
     const resolvedTags = resolveTaskTags(task);
 
-    // Tag Filter
-    if (selectedTag && selectedTag !== 'all') {
-      if (!resolvedTags.includes(selectedTag as TaskTag)) {
+    // Tag Filter (supports both canonical tags like 'Analysis' and display labels like 'Data Analysis')
+    if (normalizedSelectedTag) {
+      if (!resolvedTags.includes(normalizedSelectedTag)) {
         return false;
       }
     }
 
     const created = new Date(task.created_at || referenceDate);
     const createdTime = created.getTime();
+    const isValidDate = !Number.isNaN(createdTime);
 
     // 1. Date Range Filter
     const todayStart = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate()).getTime();
@@ -378,15 +476,22 @@ export function filterTasks(
     const weekStart = todayStart - 7 * 86400000;
     const monthStart = todayStart - 30 * 86400000;
 
-    if (dateFilter === 'today') {
+    if (inlineExactDate && isValidDate) {
+      const isoDay = created.toISOString().slice(0, 10);
+      if (toLocalYmd(created) !== inlineExactDate && isoDay !== inlineExactDate) {
+        return false;
+      }
+    }
+
+    if (effectiveDateFilter === 'today') {
       if (createdTime < todayStart) return false;
-    } else if (dateFilter === 'yesterday') {
+    } else if (effectiveDateFilter === 'yesterday') {
       if (createdTime < yesterdayStart || createdTime >= todayStart) return false;
-    } else if (dateFilter === 'week') {
+    } else if (effectiveDateFilter === 'week') {
       if (createdTime < weekStart) return false;
-    } else if (dateFilter === 'month') {
+    } else if (effectiveDateFilter === 'month') {
       if (createdTime < monthStart) return false;
-    } else if (dateFilter === 'custom') {
+    } else if (effectiveDateFilter === 'custom') {
       if (startDate) {
         const sTime = new Date(startDate).getTime();
         if (!isNaN(sTime) && createdTime < sTime) return false;
@@ -397,26 +502,38 @@ export function filterTasks(
       }
     }
 
-    // 2. Keyword Filter (Search by title, content, or tag)
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
+    // 2. Keyword Filter (Search by session name/title, prompt, content, summary, tag, or date)
+    if (keywordTokens.length === 0) return true;
+    const q = keywordTokens.join(' ');
 
     const title = (task.title || '').toLowerCase();
+    const websiteName = (task.websiteName || '').toLowerCase();
     const prompt = (task.prompt || '').toLowerCase();
     const content = (task.content || '').toLowerCase();
     const summary = (task.summary || '').toLowerCase();
     const status = (task.status || '').toLowerCase();
     const mode = ((task as any).mode || '').toLowerCase();
-    const tagsStr = resolvedTags.join(' ').toLowerCase();
+    const tagsStr = resolvedTags
+      .flatMap((t) => [t, getTaskTagDisplayLabel(t)])
+      .join(' ')
+      .toLowerCase();
 
-    const dateFormatted = created.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      weekday: 'short'
-    }).toLowerCase();
-    const fullDate = created.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).toLowerCase();
-    const isoDate = created.toISOString().toLowerCase();
+    const dateFormatted = isValidDate
+      ? created.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          weekday: 'short'
+        }).toLowerCase()
+      : '';
+    const fullDate = isValidDate
+      ? created.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).toLowerCase()
+      : '';
+    const numericDate = isValidDate
+      ? created.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }).toLowerCase()
+      : '';
+    const isoDate = isValidDate ? created.toISOString().toLowerCase() : '';
+    const localYmd = isValidDate ? toLocalYmd(created) : '';
     const relTime = getRelativeTime(task.created_at).toLowerCase();
     const relativeDayKeyword = createdTime >= todayStart
       ? 'today'
@@ -424,20 +541,35 @@ export function filterTasks(
         ? 'yesterday'
         : '';
 
-    return (
-      title.includes(q) ||
-      prompt.includes(q) ||
-      content.includes(q) ||
-      summary.includes(q) ||
-      status.includes(q) ||
-      mode.includes(q) ||
-      tagsStr.includes(q) ||
-      dateFormatted.includes(q) ||
-      fullDate.includes(q) ||
-      isoDate.includes(q) ||
-      relTime.includes(q) ||
-      (Boolean(relativeDayKeyword) && relativeDayKeyword.includes(q))
-    );
+    const combinedSearchHaystack = [
+      title,
+      websiteName,
+      prompt,
+      content,
+      summary,
+      status,
+      mode,
+      tagsStr,
+      dateFormatted,
+      fullDate,
+      numericDate,
+      isoDate,
+      localYmd,
+      relTime,
+      relativeDayKeyword,
+    ].join(' ');
+
+    // Fast path: full phrase matches any field directly
+    if (combinedSearchHaystack.includes(q)) {
+      return true;
+    }
+
+    // Multi-token path: every token (e.g. "react" + "today" or "backend" + "oct" + "14") matches
+    if (keywordTokens.length > 1) {
+      return keywordTokens.every((token) => combinedSearchHaystack.includes(token));
+    }
+
+    return false;
   });
 }
 
@@ -492,6 +624,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'>('all');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
+  const [groupByMode, setGroupByMode] = useState<HistoryGroupMode>('category');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [showDateFilter, setShowDateFilter] = useState(false);
@@ -524,7 +657,12 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const historyScrollRef = useRef<HTMLDivElement>(null);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
+  const setHistoryScrollContainerRef = useCallback((node: HTMLDivElement | null) => {
+    historyScrollRef.current = node;
+    setScrollContainerEl(node);
+  }, []);
   const pullStartRef = useRef<{ x: number; y: number } | null>(null);
   const [pullDistancePx, setPullDistancePx] = useState(0);
   const [pullReady, setPullReady] = useState(false);
@@ -659,18 +797,40 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     const handleLibraryUpdate = () => {
       loadLibraryData();
     };
+    const handleTagsUpdate = () => {
+      setSessionTags(getStoredSessionTags());
+    };
 
     window.addEventListener('manus_library_updated', handleLibraryUpdate);
+    window.addEventListener('manus_session_tags_updated', handleTagsUpdate);
+    window.addEventListener('task_tagged', handleTagsUpdate);
     return () => {
       window.removeEventListener('manus_library_updated', handleLibraryUpdate);
+      window.removeEventListener('manus_session_tags_updated', handleTagsUpdate);
+      window.removeEventListener('task_tagged', handleTagsUpdate);
     };
   }, [isOpen, initialTab]);
 
-  // Replay staggered card cascade smoothly when switching date or tag filters
+  // Replay staggered card cascade smoothly when switching date, category filter, or grouping mode
   useEffect(() => {
     if (!isOpen || tasks.length === 0) return;
     setListLoadCycle((prev) => prev + 1);
-  }, [dateFilter, selectedTagFilter]);
+  }, [dateFilter, selectedTagFilter, groupByMode]);
+
+  // Press '/' inside HistoryPanel to focus the session search bar immediately
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleFocusShortcut = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleFocusShortcut);
+    return () => window.removeEventListener('keydown', handleFocusShortcut);
+  }, [isOpen]);
 
   const loadLibraryData = async () => {
     setIsLoading(true);
@@ -690,12 +850,12 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
         console.warn('Failed to load message content for task search:', err);
       }
 
-      // 2. Load tasks from DB and IndexedDB
+      // 2. Load tasks from DB and IndexedDB (high limit to support hundreds of saved sessions smoothly)
       let blinkTasks: any[] = [];
       try {
         blinkTasks = await (blink.db as any).tasks.list({
           orderBy: { created_at: 'desc' },
-          limit: 100
+          limit: 1000
         });
       } catch (err) {
         console.warn('Blink tasks list fallback:', err);
@@ -720,17 +880,18 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
         console.warn('IndexedDB list error:', err);
       }
 
-      // Ensure content is attached to blink tasks
-      for (const t of blinkTasks) {
+      // Ensure content is attached to blink tasks and deduplicate in O(N) using a Map
+      const combinedMap = new Map<string, any>();
+      for (const t of blinkTasks || []) {
+        if (!t?.id) continue;
         if (!t.content) {
           t.content = messagesMap[t.id] || t.prompt || '';
         }
+        combinedMap.set(t.id, t);
       }
-
-      // Combine and deduplicate
-      const combined = [...(blinkTasks || [])];
       for (const conv of localConversations) {
-        const existing = combined.find(t => t.id === conv.id);
+        if (!conv?.id) continue;
+        const existing = combinedMap.get(conv.id);
         if (existing) {
           if (!existing.content && conv.content) {
             existing.content = conv.content;
@@ -739,9 +900,10 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
             existing.tags = conv.tags;
           }
         } else {
-          combined.push(conv);
+          combinedMap.set(conv.id, conv);
         }
       }
+      const combined = Array.from(combinedMap.values());
       // Sort newest first
       combined.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       setTasks(combined);
@@ -1285,10 +1447,23 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }, [tasksWithSummaries, sessionTags, searchQuery, dateFilter, startDate, endDate, visibleChartTags]);
 
-  // Automatically group task sessions by date periods ('Today', 'This Week', 'Older')
-  const groupedTasks = useMemo(() => {
-    return groupTasksByDate(filteredTasks);
-  }, [filteredTasks]);
+  // Group task sessions either by inferred prompt category ('Coding', 'Research', 'Design', 'Data Analysis', ...)
+  // or chronologically by date periods ('Today', 'This Week', 'Older')
+  const groupedTasks: HistoryTaskGroup<TaskHistoryItem>[] = useMemo(() => {
+    if (groupByMode === 'category') {
+      return groupTasksByCategory(filteredTasks, sessionTags);
+    }
+    return groupTasksByDate(filteredTasks).map((g) => ({
+      id: `date-${g.label.toLowerCase().replace(/\s+/g, '-')}`,
+      label: g.label,
+      tasks: g.tasks,
+    }));
+  }, [filteredTasks, groupByMode, sessionTags]);
+
+  // Flatten grouped sessions into a linear virtualizable row stream for react-virtuoso
+  const virtualHistoryRows: VirtualHistoryRow<TaskHistoryItem>[] = useMemo(() => {
+    return flattenGroupedHistoryRows(groupedTasks);
+  }, [groupedTasks]);
 
   const topTagMetric = inlineTagSummaries[0];
   const photosCount = libraryItems.filter(i => i.type === 'photo').length;
@@ -1375,7 +1550,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
 
         {/* Single Primary Vertical Scroll Container */}
         <div
-          ref={historyScrollRef}
+          ref={setHistoryScrollContainerRef}
           data-testid="history-panel-scroll-container"
           onTouchStart={handlePullTouchStart}
           onTouchMove={handlePullTouchMove}
@@ -1442,8 +1617,11 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
             })}
           </div>
 
-          {/* Prominent Search Bar + Compact Date Filter Icon Button */}
-          <div className="space-y-2">
+          {/* Sticky Search Bar + Quick Date Filter Strip */}
+          <div
+            data-testid="history-search-toolbar"
+            className="sticky top-0 z-20 -mx-3.5 sm:-mx-5 px-3.5 sm:px-5 py-2.5 bg-[#FFFFFF]/95 dark:bg-[#000000]/95 backdrop-blur-md border-b border-[#E0E0E0]/80 dark:border-[#262626]/80 space-y-2"
+          >
             <div className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
                 <Search animated={false} size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#777777] pointer-events-none" />
@@ -1457,53 +1635,115 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                     if (e.key === 'Escape' && searchQuery) {
                       e.stopPropagation();
                       setSearchQuery('');
+                    } else if (e.key === 'Enter' && activeTab === 'sessions' && filteredTasks.length === 1) {
+                      e.preventDefault();
+                      handleOpenTask(filteredTasks[0].id);
                     }
                   }}
                   placeholder="Search past tasks by keyword or date..."
                   aria-label="Search past tasks by title, content, or date"
-                  className="w-full h-9 pl-9 pr-8 bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] rounded-xl text-xs text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] focus:outline-none focus:border-[#000000] dark:focus:border-[#FFFFFF] transition-colors"
+                  className="w-full h-10 pl-9 pr-9 bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] rounded-xl text-xs text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] focus:outline-none focus:border-[#000000] dark:focus:border-[#FFFFFF] transition-colors"
                 />
-                {searchQuery && (
+                {searchQuery ? (
                   <button
                     type="button"
                     data-size="icon"
                     data-testid="history-search-clear"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#EAEAEA] dark:hover:bg-[#1F1F1F] cursor-pointer"
                     title="Clear search query"
                     aria-label="Clear search query"
                   >
                     <X size={13} />
                   </button>
+                ) : (
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden sm:inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded border border-[#E0E0E0] dark:border-[#2A2A2A] text-[10px] font-mono text-[#777777] pointer-events-none select-none"
+                  >
+                    /
+                  </kbd>
                 )}
               </div>
 
               <button
                 type="button"
                 data-size="icon"
-                onClick={() => setShowDateFilter(!showDateFilter)}
+                data-testid="history-date-filter-toggle"
+                onClick={() => {
+                  const next = !showDateFilter;
+                  setShowDateFilter(next);
+                  if (next && dateFilter !== 'custom') {
+                    setDateFilter('custom');
+                  }
+                }}
                 className={cn(
-                  "relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all shrink-0 cursor-pointer",
-                  (dateFilter !== 'all' || showDateFilter)
+                  "relative w-10 h-10 rounded-xl border flex items-center justify-center transition-all shrink-0 cursor-pointer",
+                  (dateFilter === 'custom' || showDateFilter)
                     ? "bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-[#000000] dark:border-[#FFFFFF]"
                     : "bg-[#FAFAFA] dark:bg-[#111111] border-[#E0E0E0] dark:border-[#262626] text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
                 )}
-                title="Filter by date range"
-                aria-label="Filter by date range"
+                title="Filter by custom date range"
+                aria-label="Filter by custom date range"
+                aria-expanded={showDateFilter || dateFilter === 'custom'}
               >
                 <Calendar size={15} />
-                {dateFilter !== 'all' && (
+                {(dateFilter !== 'all' || Boolean(startDate) || Boolean(endDate)) && (
                   <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-current" />
                 )}
               </button>
             </div>
 
-            {/* Expandable Date Filter Panel */}
-            {(showDateFilter || dateFilter !== 'all') && (
-              <div className="p-2.5 rounded-xl bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] space-y-2">
+            {/* Always-Visible Quick Date Presets */}
+            <div
+              data-testid="history-quick-date-filters"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x pb-0.5"
+              role="group"
+              aria-label="Filter sessions by date"
+            >
+              {[
+                { id: 'all', label: 'All Dates' },
+                { id: 'today', label: 'Today' },
+                { id: 'yesterday', label: 'Yesterday' },
+                { id: 'week', label: 'Past 7 Days' },
+                { id: 'month', label: 'Past 30 Days' },
+                { id: 'custom', label: 'Custom Range' }
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-size="icon"
+                  data-testid={`history-date-preset-${p.id}`}
+                  onClick={() => {
+                    setDateFilter(p.id as any);
+                    if (p.id === 'custom') {
+                      setShowDateFilter(true);
+                    } else {
+                      setShowDateFilter(false);
+                    }
+                  }}
+                  aria-pressed={dateFilter === p.id}
+                  className={cn(
+                    "h-7 px-2.5 rounded-lg text-[11px] font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer border",
+                    dateFilter === p.id
+                      ? "bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-[#000000] dark:border-[#FFFFFF] font-semibold"
+                      : "bg-[#FAFAFA] dark:bg-[#111111] text-[#666666] dark:text-[#AAAAAA] border-[#E0E0E0] dark:border-[#262626] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:border-[#777777]"
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Expandable Custom Date Range Inputs */}
+            {(showDateFilter || dateFilter === 'custom') && (
+              <div
+                data-testid="history-custom-date-range"
+                className="p-2.5 rounded-xl bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] space-y-2"
+              >
                 <div className="flex items-center justify-between text-[11px] text-[#777777] font-medium px-0.5">
                   <span className="flex items-center gap-1">
-                    <Filter size={11} /> Date Filter
+                    <Filter size={11} /> Custom Date Range
                   </span>
                   {(dateFilter !== 'all' || searchQuery || startDate || endDate) && (
                     <button
@@ -1514,6 +1754,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                         setStartDate('');
                         setEndDate('');
                         setSearchQuery('');
+                        setShowDateFilter(false);
                       }}
                       className="text-[11px] text-[#000000] dark:text-[#FFFFFF] underline cursor-pointer"
                     >
@@ -1522,74 +1763,74 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x pb-0.5">
-                  {[
-                    { id: 'all', label: 'All Dates' },
-                    { id: 'today', label: 'Today' },
-                    { id: 'yesterday', label: 'Yesterday' },
-                    { id: 'week', label: 'Past 7 Days' },
-                    { id: 'month', label: 'Past 30 Days' },
-                    { id: 'custom', label: 'Custom Range' }
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      data-size="icon"
-                      onClick={() => setDateFilter(p.id as any)}
-                      className={cn(
-                        "h-7 px-2.5 rounded-lg text-[11px] font-medium transition-all shrink-0 cursor-pointer border",
-                        dateFilter === p.id
-                          ? "bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-[#000000] dark:border-[#FFFFFF] font-semibold"
-                          : "bg-[#FFFFFF] dark:bg-[#1A1A1A] text-[#777777] border-[#E0E0E0] dark:border-[#262626] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
-                      )}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-
-                {dateFilter === 'custom' && (
-                  <div className="flex items-center gap-2 pt-1.5 border-t border-[#E0E0E0] dark:border-[#262626]">
-                    <div className="flex-1 space-y-1">
-                      <label className="text-[10px] text-[#777777] font-mono block">Start Date</label>
-                      <input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                        className="w-full px-2 py-1 bg-[#FFFFFF] dark:bg-[#000000] border border-[#E0E0E0] dark:border-[#262626] rounded-lg text-xs text-[#000000] dark:text-[#FFFFFF]"
-                      />
-                    </div>
-                    <div className="flex-1 space-y-1">
-                      <label className="text-[10px] text-[#777777] font-mono block">End Date</label>
-                      <input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                        className="w-full px-2 py-1 bg-[#FFFFFF] dark:bg-[#000000] border border-[#E0E0E0] dark:border-[#262626] rounded-lg text-xs text-[#000000] dark:text-[#FFFFFF]"
-                      />
-                    </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 space-y-1">
+                    <label htmlFor="history-start-date" className="text-[10px] text-[#777777] font-mono block">
+                      Start Date
+                    </label>
+                    <input
+                      id="history-start-date"
+                      data-testid="history-start-date-input"
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => {
+                        setStartDate(e.target.value);
+                        if (dateFilter !== 'custom') setDateFilter('custom');
+                      }}
+                      className="w-full px-2 py-1.5 bg-[#FFFFFF] dark:bg-[#000000] border border-[#E0E0E0] dark:border-[#262626] rounded-lg text-xs text-[#000000] dark:text-[#FFFFFF] tabular-nums"
+                    />
                   </div>
-                )}
+                  <div className="flex-1 space-y-1">
+                    <label htmlFor="history-end-date" className="text-[10px] text-[#777777] font-mono block">
+                      End Date
+                    </label>
+                    <input
+                      id="history-end-date"
+                      data-testid="history-end-date-input"
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => {
+                        setEndDate(e.target.value);
+                        if (dateFilter !== 'custom') setDateFilter('custom');
+                      }}
+                      className="w-full px-2 py-1.5 bg-[#FFFFFF] dark:bg-[#000000] border border-[#E0E0E0] dark:border-[#262626] rounded-lg text-xs text-[#000000] dark:text-[#FFFFFF] tabular-nums"
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
-
-
-
-
-            {/* Real-time search match indicator */}
-            {searchQuery.trim() && (
-              <div className="flex items-center justify-between text-[11px] px-1 text-[#777777]">
-                <span>
-                  Found <strong className="text-[#000000] dark:text-[#FFFFFF]">{activeTab === 'sessions' ? filteredTasks.length : filteredItems.length}</strong> matching "{searchQuery}"
+            {/* Real-time search / date filter match indicator */}
+            {(searchQuery.trim() || dateFilter !== 'all' || selectedTagFilter !== 'all') && (
+              <div
+                data-testid="history-active-filter-summary"
+                className="flex items-center justify-between text-[11px] px-0.5 text-[#777777] tabular-nums"
+              >
+                <span className="truncate pr-2">
+                  Showing{' '}
+                  <strong className="text-[#000000] dark:text-[#FFFFFF]">
+                    {activeTab === 'sessions' ? filteredTasks.length : filteredItems.length}
+                  </strong>{' '}
+                  of {activeTab === 'sessions' ? tasks.length : libraryItems.length}
+                  {searchQuery.trim() ? ` matching "${searchQuery.trim()}"` : ''}
+                  {selectedTagFilter !== 'all' ? ` · ${getTaskTagDisplayLabel(selectedTagFilter)}` : ''}
+                  {dateFilter !== 'all' ? ` · ${dateFilter === 'week' ? 'Past 7 Days' : dateFilter === 'month' ? 'Past 30 Days' : dateFilter}` : ''}
                 </span>
                 <button
                   type="button"
                   data-size="icon"
-                  onClick={() => setSearchQuery('')}
-                  className="text-[11px] text-[#000000] dark:text-[#FFFFFF] underline cursor-pointer"
+                  data-testid="history-reset-filters-btn"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setDateFilter('all');
+                    setStartDate('');
+                    setEndDate('');
+                    setSelectedTagFilter('all');
+                    setShowDateFilter(false);
+                  }}
+                  className="text-[11px] text-[#000000] dark:text-[#FFFFFF] underline cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  Clear search
+                  Reset filters
                 </button>
               </div>
             )}
@@ -2083,6 +2324,146 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   </div>
                 )}
 
+                {/* Automated Category Grouping, Tag Filter Strip & Collapsible Distribution */}
+                {tasks.length > 0 && (
+                  <div
+                    data-testid="tag-distribution-card"
+                    className="space-y-2 px-3 py-2.5 rounded-xl bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626]"
+                  >
+                    <div
+                      data-testid="history-category-toolbar"
+                      className="flex items-center justify-between gap-2 flex-wrap"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#555555] dark:text-[#AAAAAA]">
+                        <Tag size={12} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+                        <span>Auto-Categorized</span>
+                        <button
+                          type="button"
+                          data-size="icon"
+                          data-testid="toggle-tag-distribution-btn"
+                          aria-expanded={showTagBars}
+                          onClick={() => setShowTagBars((prev) => !prev)}
+                          className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-[#E0E0E0] dark:border-[#262626] bg-[#FFFFFF] dark:bg-[#171717] text-[10px] font-medium text-[#555555] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer whitespace-nowrap"
+                          title={showTagBars ? 'Hide category distribution' : 'Show category distribution'}
+                        >
+                          <BarChart3 size={11} />
+                          <span>{showTagBars ? 'Hide Stats' : 'Stats'}</span>
+                        </button>
+                      </div>
+
+                      <div
+                        role="group"
+                        aria-label="Group past tasks by"
+                        className="inline-flex items-center p-0.5 rounded-lg bg-[#F2F2F2] dark:bg-[#1A1A1A] border border-[#E0E0E0] dark:border-[#262626]"
+                      >
+                        <button
+                          type="button"
+                          data-size="icon"
+                          data-testid="history-group-by-category-btn"
+                          aria-pressed={groupByMode === 'category'}
+                          onClick={() => setGroupByMode('category')}
+                          className={cn(
+                            'h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                            groupByMode === 'category'
+                              ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] font-semibold'
+                              : 'text-[#666666] dark:text-[#999999] hover:text-[#000000] dark:hover:text-[#FFFFFF]'
+                          )}
+                        >
+                          By Category
+                        </button>
+                        <button
+                          type="button"
+                          data-size="icon"
+                          data-testid="history-group-by-date-btn"
+                          aria-pressed={groupByMode === 'date'}
+                          onClick={() => setGroupByMode('date')}
+                          className={cn(
+                            'h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                            groupByMode === 'date'
+                              ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] font-semibold'
+                              : 'text-[#666666] dark:text-[#999999] hover:text-[#000000] dark:hover:text-[#FFFFFF]'
+                          )}
+                        >
+                          By Date
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      data-testid="history-category-filter-bar"
+                      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x pb-0.5"
+                      role="group"
+                      aria-label="Filter sessions by inferred category"
+                    >
+                      <button
+                        type="button"
+                        data-size="icon"
+                        data-testid="history-category-pill-all"
+                        aria-pressed={selectedTagFilter === 'all'}
+                        onClick={() => setSelectedTagFilter('all')}
+                        className={cn(
+                          'h-7 px-2.5 rounded-lg text-[11px] font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer border tabular-nums',
+                          selectedTagFilter === 'all'
+                            ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-[#000000] dark:border-[#FFFFFF] font-semibold'
+                            : 'bg-[#FFFFFF] dark:bg-[#0D0D0D] text-[#666666] dark:text-[#AAAAAA] border-[#E0E0E0] dark:border-[#262626] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:border-[#777777]'
+                        )}
+                      >
+                        All ({tasks.length})
+                      </button>
+
+                      {inlineTagSummaries
+                        .filter((metric) => metric.count > 0 || selectedTagFilter === metric.tag)
+                        .map((metric) => {
+                          const isSelectedTag = selectedTagFilter === metric.tag;
+                          const displayLabel = getTaskTagDisplayLabel(metric.tag);
+                          return (
+                            <button
+                              key={metric.tag}
+                              type="button"
+                              data-size="icon"
+                              data-testid={`history-category-pill-${metric.tag.toLowerCase()}`}
+                              aria-pressed={isSelectedTag}
+                              onClick={() =>
+                                setSelectedTagFilter((prev) => (prev === metric.tag ? 'all' : metric.tag))
+                              }
+                              className={cn(
+                                'h-7 px-2.5 rounded-lg text-[11px] font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer border tabular-nums',
+                                isSelectedTag
+                                  ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] border-[#000000] dark:border-[#FFFFFF] font-semibold'
+                                  : 'bg-[#FFFFFF] dark:bg-[#0D0D0D] text-[#666666] dark:text-[#AAAAAA] border-[#E0E0E0] dark:border-[#262626] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:border-[#777777]'
+                              )}
+                            >
+                              {displayLabel} ({metric.count})
+                            </button>
+                          );
+                        })}
+                    </div>
+
+                    {showTagBars && (
+                      <div className="pt-1.5 border-t border-[#E0E0E0] dark:border-[#262626] space-y-1.5">
+                        {inlineTagSummaries
+                          .filter((m) => m.count > 0)
+                          .map((metric) => (
+                            <div key={`bar-${metric.tag}`} className="flex items-center gap-2 text-[11px]">
+                              <span className="w-24 truncate font-medium text-[#333333] dark:text-[#CCCCCC]">
+                                {getTaskTagDisplayLabel(metric.tag)}
+                              </span>
+                              <div className="flex-1 h-1.5 rounded-full bg-[#EAEAEA] dark:bg-[#222222] overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-[#000000] dark:bg-[#FFFFFF] transition-[width] duration-200"
+                                  style={{ width: `${Math.max(4, metric.percentage)}%` }}
+                                />
+                              </div>
+                              <span className="w-10 text-right font-mono tabular-nums text-[10px] text-[#777777]">
+                                {metric.percentage}%
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {isLoading && tasks.length === 0 ? (
                   <div
                     data-testid="history-task-list-skeleton"
@@ -2107,27 +2488,37 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                 ) : groupedTasks.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-14 text-center px-4 space-y-3">
                     <div className="w-11 h-11 rounded-2xl bg-[#F2F2F2] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] text-[#777777] flex items-center justify-center">
-                      {searchQuery ? <Search animated={false} size={18} /> : <MessageSquare animated={false} size={18} />}
+                      {(searchQuery || dateFilter !== 'all' || selectedTagFilter !== 'all') ? <Search animated={false} size={18} /> : <MessageSquare animated={false} size={18} />}
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-[#000000] dark:text-[#FFFFFF]">
-                        {searchQuery ? `No tasks found matching "${searchQuery}"` : 'No chat sessions found'}
+                        {searchQuery
+                          ? `No tasks found matching "${searchQuery}"`
+                          : (dateFilter !== 'all' || selectedTagFilter !== 'all')
+                            ? 'No tasks match your active filters'
+                            : 'No chat sessions found'}
                       </p>
                       <p className="text-xs text-[#777777] max-w-xs mt-1">
-                        {searchQuery ? 'No past tasks match your search by title or content. Try searching with different keywords.' : 'All research and conversation tasks will be archived here.'}
+                        {(searchQuery || dateFilter !== 'all' || selectedTagFilter !== 'all')
+                          ? 'Try a different task name, keyword, category, or date range.'
+                          : 'All research and conversation tasks will be archived here.'}
                       </p>
                     </div>
-                    {searchQuery && (
+                    {(searchQuery || dateFilter !== 'all' || selectedTagFilter !== 'all') && (
                       <button
                         type="button"
                         data-size="icon"
                         onClick={() => {
                           setSearchQuery('');
                           setDateFilter('all');
+                          setStartDate('');
+                          setEndDate('');
+                          setSelectedTagFilter('all');
+                          setShowDateFilter(false);
                         }}
                         className="h-8 px-3 rounded-xl bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] text-xs font-semibold cursor-pointer"
                       >
-                        Clear search
+                        Reset filters
                       </button>
                     )}
                   </div>
@@ -2135,6 +2526,9 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   <motion.div
                     key={`history-task-list-${openAnimationCycle}-${listLoadCycle}`}
                     data-testid="history-task-list-container"
+                    data-virtualized="true"
+                    data-virtual-row-count={virtualHistoryRows.length}
+                    data-group-mode={groupByMode}
                     data-stagger-open-cycle={openAnimationCycle}
                     data-stagger-load-cycle={listLoadCycle}
                     variants={prefersReducedMotion ? undefined : HISTORY_TASK_LIST_CONTAINER_VARIANTS}
@@ -2142,238 +2536,237 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                     animate="visible"
                     className="space-y-2.5"
                   >
-                  {(() => {
-                    let cumulativeSessionIndex = 0;
-                    return groupedTasks.map((group) => {
-                      const groupHeaderIndex = cumulativeSessionIndex;
-                      return (
-                    <div key={group.label} className="space-y-2 pt-1">
-                      {/* Date Group Header */}
-                      <motion.div
-                        custom={groupHeaderIndex}
-                        variants={prefersReducedMotion ? undefined : HISTORY_GROUP_HEADER_VARIANTS}
-                        initial={prefersReducedMotion ? false : 'hidden'}
-                        animate="visible"
-                        className="flex items-center gap-2 px-1 py-1"
-                      >
-                        <span className="text-[11px] font-bold tracking-wider text-[#777777] dark:text-[#888888] uppercase">
-                          {group.label}
-                        </span>
-                        <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#F2F2F2] dark:bg-[#1A1A1A] font-mono text-[#777777] font-semibold">
-                          {group.tasks.length}
-                        </span>
-                        <div className="h-px bg-[#E0E0E0] dark:bg-[#262626] flex-1 ml-1" />
-                        {isSelectionMode && (
-                          <button
-                            type="button"
-                            data-size="icon"
-                            onClick={(e) => handleSelectGroupTasks(group.tasks, e)}
-                            className="text-[10px] font-medium text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] px-1.5 py-0.5 rounded cursor-pointer"
-                          >
-                            {group.tasks.every(t => selectedTaskIds.has(t.id)) ? 'Deselect group' : 'Select group'}
-                          </button>
-                        )}
-                      </motion.div>
-
-                      {/* Grouped session cards */}
-                      <div className="space-y-2">
-                        {group.tasks.map((task) => {
-                          const staggerIndex = cumulativeSessionIndex++;
-                          const isSelected = selectedTaskIds.has(task.id);
-                          const isSummarizing = Boolean(summarizingIds[task.id]);
-                          const activeSummary = sessionSummaries[task.id] || task.summary;
-                          const cardContent = (
-                            <div
-                              onClick={(e) => {
-                                if (isSelectionMode) {
-                                  toggleSelectTask(task.id, e);
-                                } else {
-                                  handleOpenTask(task.id);
-                                }
-                              }}
-                              className={cn(
-                                "group relative p-3 rounded-xl border transition-all cursor-pointer",
-                                isSelected
-                                  ? "border-[#000000] dark:border-[#FFFFFF] bg-[#FAFAFA] dark:bg-[#1A1A1A]"
-                                  : "border-[#E0E0E0] dark:border-[#262626] bg-[#FFFFFF] dark:bg-[#111111] hover:border-[#777777]"
-                              )}
+                    {(() => {
+                      const renderVirtualRow = (row: VirtualHistoryRow<TaskHistoryItem>) => {
+                        if (row.kind === 'header') {
+                          const shouldAnimateHeader = !prefersReducedMotion && row.groupIndex < INITIAL_STAGGER_WINDOW_SIZE;
+                          return (
+                            <motion.div
+                              key={row.key}
+                              data-testid={`history-group-header-${row.groupId}`}
+                              custom={row.groupIndex}
+                              variants={shouldAnimateHeader ? HISTORY_GROUP_HEADER_VARIANTS : undefined}
+                              initial={shouldAnimateHeader ? 'hidden' : false}
+                              animate="visible"
+                              className="flex items-center gap-2 px-1 pt-2.5 pb-1.5"
                             >
-                              <div className="flex items-start gap-2.5">
-                                {/* Selection Checkbox */}
-                                <div
-                                  onClick={(e) => toggleSelectTask(task.id, e)}
-                                  className={cn(
-                                    "mt-0.5 shrink-0 w-4 h-4 rounded border flex items-center justify-center transition-all cursor-pointer",
-                                    isSelected
-                                      ? "bg-[#000000] dark:bg-[#FFFFFF] border-[#000000] dark:border-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] opacity-100"
-                                      : isSelectionMode
-                                        ? "border-[#777777] bg-transparent opacity-100"
-                                        : "border-[#777777] bg-transparent opacity-0 group-hover:opacity-100"
-                                  )}
-                                  title={isSelected ? "Deselect task" : "Select task"}
+                              <span className="text-[11px] font-bold tracking-wider text-[#777777] dark:text-[#888888] uppercase">
+                                {row.label}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#F2F2F2] dark:bg-[#1A1A1A] font-mono tabular-nums text-[#777777] font-semibold">
+                                {row.count}
+                              </span>
+                              <div className="h-px bg-[#E0E0E0] dark:bg-[#262626] flex-1 ml-1" />
+                              {isSelectionMode && (
+                                <button
+                                  type="button"
+                                  data-size="icon"
+                                  onClick={(e) => handleSelectGroupTasks(row.tasks, e)}
+                                  className="text-[10px] font-medium text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] px-1.5 py-0.5 rounded cursor-pointer"
                                 >
-                                  {isSelected && <Check size={11} strokeWidth={3} />}
+                                  {row.tasks.every((t) => selectedTaskIds.has(t.id)) ? 'Deselect group' : 'Select group'}
+                                </button>
+                              )}
+                            </motion.div>
+                          );
+                        }
+
+                        const { task, staggerIndex } = row;
+                        const isSelected = selectedTaskIds.has(task.id);
+                        const isSummarizing = Boolean(summarizingIds[task.id]);
+                        const activeSummary = sessionSummaries[task.id] || task.summary;
+                        const resolvedTaskTags = resolveTaskTags(task, sessionTags);
+
+                        const cardContent = (
+                          <div
+                            onClick={(e) => {
+                              if (isSelectionMode) {
+                                toggleSelectTask(task.id, e);
+                              } else {
+                                handleOpenTask(task.id);
+                              }
+                            }}
+                            className={cn(
+                              "group relative p-3 rounded-xl border transition-all cursor-pointer",
+                              isSelected
+                                ? "border-[#000000] dark:border-[#FFFFFF] bg-[#FAFAFA] dark:bg-[#1A1A1A]"
+                                : "border-[#E0E0E0] dark:border-[#262626] bg-[#FFFFFF] dark:bg-[#111111] hover:border-[#777777]"
+                            )}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              {/* Selection Checkbox */}
+                              <div
+                                onClick={(e) => toggleSelectTask(task.id, e)}
+                                className={cn(
+                                  "mt-0.5 shrink-0 w-4 h-4 rounded border flex items-center justify-center transition-all cursor-pointer",
+                                  isSelected
+                                    ? "bg-[#000000] dark:bg-[#FFFFFF] border-[#000000] dark:border-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] opacity-100"
+                                    : isSelectionMode
+                                      ? "border-[#777777] bg-transparent opacity-100"
+                                      : "border-[#777777] bg-transparent opacity-0 group-hover:opacity-100"
+                                )}
+                                title={isSelected ? "Deselect task" : "Select task"}
+                              >
+                                {isSelected && <Check size={11} strokeWidth={3} />}
+                              </div>
+
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F2F2F2] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] font-medium">
+                                    <MessageSquare animated={false} size={10} /> {((task as any).mode === 'work' || task.outputFormat === 'website' || Boolean(task.websiteName)) ? 'Work' : 'Chat'}
+                                  </span>
+                                  {resolvedTaskTags.map((tag: string) => {
+                                    const style = getTagStyle(tag);
+                                    return (
+                                      <span key={tag} className={cn("text-[9px] font-bold px-2 py-0.5 rounded-full border tracking-wide", style.badgeClass)}>
+                                        {getTaskTagDisplayLabel(tag)}
+                                      </span>
+                                    );
+                                  })}
+                                  <span className="text-[10px] text-[#777777] font-mono">
+                                    {getRelativeTime(task.created_at)}
+                                  </span>
                                 </div>
+                                <h4 className="font-semibold text-xs text-[#000000] dark:text-[#FFFFFF] line-clamp-1">
+                                  {highlightSearchMatch(formatTitle(task), searchQuery)}
+                                </h4>
+                                <p className="text-[11px] text-[#777777] dark:text-[#888888] line-clamp-2 leading-relaxed">
+                                  {highlightSearchMatch(task.prompt, searchQuery)}
+                                </p>
 
-                                <div className="flex-1 min-w-0 space-y-1">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F2F2F2] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] font-medium">
-                                      <MessageSquare animated={false} size={10} /> {((task as any).mode === 'work' || task.outputFormat === 'website' || Boolean(task.websiteName)) ? 'Work' : 'Chat'}
-                                    </span>
-                                    {((Array.isArray(task.tags) && task.tags.length > 0)
-                                      ? task.tags
-                                      : typeof task.tags === 'string'
-                                        ? JSON.parse(task.tags)
-                                        : classifyTaskTags(task.prompt || task.title || '', (task as any).result)
-                                    ).map((tag: string) => {
-                                      const style = getTagStyle(tag);
-                                      return (
-                                        <span key={tag} className={cn("text-[9px] font-bold px-2 py-0.5 rounded-full border tracking-wide", style.badgeClass)}>
-                                          {tag}
+                                {activeSummary && (
+                                  <div
+                                    data-testid={`session-summary-${task.id}`}
+                                    data-no-swipe
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="mt-1.5 p-2 rounded-lg bg-[#FAFAFA] dark:bg-[#1A1A1A] border border-[#E0E0E0] dark:border-[#262626] text-[11px] text-[#000000] dark:text-[#FFFFFF] leading-relaxed"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                      <button
+                                        type="button"
+                                        data-size="icon"
+                                        onClick={(e) => handleToggleCollapseSummary(task.id, e)}
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#000000] dark:text-[#FFFFFF] hover:underline cursor-pointer"
+                                        title={collapsedSummaryIds[task.id] ? 'Show summary' : 'Hide summary'}
+                                      >
+                                        <Sparkles size={11} className="shrink-0" />
+                                        <span>AI Summary</span>
+                                        <span className="text-[9px] text-[#777777] font-normal">
+                                          ({collapsedSummaryIds[task.id] ? 'Expand' : 'Hide'})
                                         </span>
-                                      );
-                                    })}
-                                    <span className="text-[10px] text-[#777777] font-mono">
-                                      {getRelativeTime(task.created_at)}
-                                    </span>
-                                  </div>
-                                  <h4 className="font-semibold text-xs text-[#000000] dark:text-[#FFFFFF] line-clamp-1">
-                                    {formatTitle(task)}
-                                  </h4>
-                                  <p className="text-[11px] text-[#777777] dark:text-[#888888] line-clamp-2 leading-relaxed">
-                                    {task.prompt}
-                                  </p>
-
-                                  {activeSummary && (
-                                    <div
-                                      data-testid={`session-summary-${task.id}`}
-                                      data-no-swipe
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="mt-1.5 p-2 rounded-lg bg-[#FAFAFA] dark:bg-[#1A1A1A] border border-[#E0E0E0] dark:border-[#262626] text-[11px] text-[#000000] dark:text-[#FFFFFF] leading-relaxed"
-                                    >
-                                      <div className="flex items-center justify-between gap-2 mb-1">
+                                      </button>
+                                      <div className="flex items-center gap-1">
                                         <button
                                           type="button"
                                           data-size="icon"
-                                          onClick={(e) => handleToggleCollapseSummary(task.id, e)}
-                                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#000000] dark:text-[#FFFFFF] hover:underline cursor-pointer"
-                                          title={collapsedSummaryIds[task.id] ? 'Show summary' : 'Hide summary'}
+                                          data-testid={`copy-summary-btn-${task.id}`}
+                                          onClick={(e) => handleCopySessionSummary(task.id, activeSummary, e)}
+                                          className="p-1 rounded-md text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer"
+                                          title="Copy summary"
+                                          aria-label="Copy summary"
                                         >
-                                          <Sparkles size={11} className="shrink-0" />
-                                          <span>AI Summary</span>
-                                          <span className="text-[9px] text-[#777777] font-normal">
-                                            ({collapsedSummaryIds[task.id] ? 'Expand' : 'Hide'})
-                                          </span>
+                                          {copiedSummaryId === task.id ? (
+                                            <Check size={11} />
+                                          ) : (
+                                            <Copy size={11} />
+                                          )}
                                         </button>
-                                        <div className="flex items-center gap-1">
-                                          <button
-                                            type="button"
-                                            data-size="icon"
-                                            data-testid={`copy-summary-btn-${task.id}`}
-                                            onClick={(e) => handleCopySessionSummary(task.id, activeSummary, e)}
-                                            className="p-1 rounded-md text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer"
-                                            title="Copy summary"
-                                            aria-label="Copy summary"
-                                          >
-                                            {copiedSummaryId === task.id ? (
-                                              <Check size={11} />
-                                            ) : (
-                                              <Copy size={11} />
-                                            )}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            data-size="icon"
-                                            data-testid={`clear-summary-btn-${task.id}`}
-                                            onClick={(e) => handleClearSessionSummary(task.id, e)}
-                                            className="p-1 rounded-md text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer"
-                                            title="Clear summary"
-                                            aria-label="Clear summary"
-                                          >
-                                            <X size={11} />
-                                          </button>
-                                        </div>
+                                        <button
+                                          type="button"
+                                          data-size="icon"
+                                          data-testid={`clear-summary-btn-${task.id}`}
+                                          onClick={(e) => handleClearSessionSummary(task.id, e)}
+                                          className="p-1 rounded-md text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer"
+                                          title="Clear summary"
+                                          aria-label="Clear summary"
+                                        >
+                                          <X size={11} />
+                                        </button>
                                       </div>
-                                      {!collapsedSummaryIds[task.id] && (
-                                        <p className="text-[11px] text-[#333333] dark:text-[#CCCCCC] leading-relaxed">
-                                          {activeSummary}
-                                        </p>
-                                      )}
                                     </div>
-                                  )}
+                                    {!collapsedSummaryIds[task.id] && (
+                                      <p className="text-[11px] text-[#333333] dark:text-[#CCCCCC] leading-relaxed">
+                                        {activeSummary}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
 
-                                  {searchQuery.trim() && task.content && !formatTitle(task).toLowerCase().includes(searchQuery.toLowerCase().trim()) && !task.prompt?.toLowerCase().includes(searchQuery.toLowerCase().trim()) && (
-                                    <div className="text-[10px] text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-[#1A1A1A] border border-[#E0E0E0] dark:border-[#262626] rounded-lg px-2 py-0.5 line-clamp-1 font-mono">
-                                      <span className="font-semibold">Match in content:</span> "{getContentSnippet(task.content, searchQuery)}"
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Session Actions: Generate Summary & Delete */}
-                                {!isSelectionMode && (
-                                  <div className="flex items-center gap-1 shrink-0" data-no-swipe>
-                                    <button
-                                      type="button"
-                                      data-size="icon"
-                                      data-testid={`generate-summary-btn-${task.id}`}
-                                      data-action="generate-summary"
-                                      disabled={isSummarizing}
-                                      onClick={(e) => handleGenerateSessionSummary(task, e)}
-                                      className={cn(
-                                        "inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[10px] font-semibold transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait",
-                                        activeSummary
-                                          ? "bg-[#F2F2F2] dark:bg-[#1A1A1A] border-[#000000] dark:border-[#FFFFFF] text-[#000000] dark:text-[#FFFFFF]"
-                                          : "bg-[#FFFFFF] dark:bg-[#1A1A1A] border-[#E0E0E0] dark:border-[#262626] text-[#000000] dark:text-[#FFFFFF] hover:border-[#000000] dark:hover:border-[#FFFFFF]"
-                                      )}
-                                      title="Generate a one-sentence AI summary of this session"
-                                      aria-label="Generate Summary"
-                                    >
-                                      {isSummarizing ? (
-                                        <>
-                                          <Loader2 size={11} className="animate-spin shrink-0" />
-                                          <span className="hidden sm:inline">Summarizing...</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Sparkles size={11} className="shrink-0" />
-                                          <span className="hidden sm:inline">Generate Summary</span>
-                                        </>
-                                      )}
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      data-size="icon"
-                                      onClick={(e) => handleDeleteTask(task.id, e, formatTitle(task))}
-                                      className="p-1.5 rounded-lg text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A] transition-colors cursor-pointer"
-                                      title="Delete session"
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
+                                {searchQuery.trim() && task.content && !formatTitle(task).toLowerCase().includes(searchQuery.toLowerCase().trim()) && !task.prompt?.toLowerCase().includes(searchQuery.toLowerCase().trim()) && (
+                                  <div className="text-[10px] text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-[#1A1A1A] border border-[#E0E0E0] dark:border-[#262626] rounded-lg px-2 py-0.5 line-clamp-1 font-mono">
+                                    <span className="font-semibold">Match in content:</span> "{getContentSnippet(task.content, searchQuery)}"
                                   </div>
                                 )}
                               </div>
+
+                              {/* Session Actions: Generate Summary & Delete */}
+                              {!isSelectionMode && (
+                                <div className="flex items-center gap-1 shrink-0" data-no-swipe>
+                                  <button
+                                    type="button"
+                                    data-size="icon"
+                                    data-testid={`generate-summary-btn-${task.id}`}
+                                    data-action="generate-summary"
+                                    disabled={isSummarizing}
+                                    onClick={(e) => handleGenerateSessionSummary(task, e)}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[10px] font-semibold transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait",
+                                      activeSummary
+                                        ? "bg-[#F2F2F2] dark:bg-[#1A1A1A] border-[#000000] dark:border-[#FFFFFF] text-[#000000] dark:text-[#FFFFFF]"
+                                        : "bg-[#FFFFFF] dark:bg-[#1A1A1A] border-[#E0E0E0] dark:border-[#262626] text-[#000000] dark:text-[#FFFFFF] hover:border-[#000000] dark:hover:border-[#FFFFFF]"
+                                    )}
+                                    title="Generate a one-sentence AI summary of this session"
+                                    aria-label="Generate Summary"
+                                  >
+                                    {isSummarizing ? (
+                                      <>
+                                        <Loader2 size={11} className="animate-spin shrink-0" />
+                                        <span className="hidden sm:inline">Summarizing...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Sparkles size={11} className="shrink-0" />
+                                        <span className="hidden sm:inline">Generate Summary</span>
+                                      </>
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    data-size="icon"
+                                    onClick={(e) => handleDeleteTask(task.id, e, formatTitle(task))}
+                                    className="p-1.5 rounded-lg text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A] transition-colors cursor-pointer"
+                                    title="Delete session"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                          );
+                          </div>
+                        );
 
-                          const wrappedCard = isSelectionMode ? (
-                            cardContent
-                          ) : (
-                            <TaskQuickPreviewCard task={task} side="left" align="start">
-                              {cardContent}
-                            </TaskQuickPreviewCard>
-                          );
+                        const wrappedCard = isSelectionMode ? (
+                          cardContent
+                        ) : (
+                          <TaskQuickPreviewCard task={task} side="left" align="start">
+                            {cardContent}
+                          </TaskQuickPreviewCard>
+                        );
 
-                          const staggerDelayMs = Math.round(getHistoryItemStaggerDelay(staggerIndex) * 1000);
-                          return (
+                        const staggerDelayMs = Math.round(getHistoryItemStaggerDelay(staggerIndex) * 1000);
+                        const shouldStaggerCard = !prefersReducedMotion && staggerIndex < INITIAL_STAGGER_WINDOW_SIZE;
+
+                        return (
+                          <div className="pb-2">
                             <motion.div
                               key={`session-${openAnimationCycle}-${listLoadCycle}-${task.id}`}
                               data-testid="history-session-list-item"
                               data-stagger-index={staggerIndex}
                               data-stagger-delay-ms={staggerDelayMs}
                               custom={staggerIndex}
-                              variants={prefersReducedMotion ? undefined : HISTORY_LIST_ITEM_VARIANTS}
-                              initial={prefersReducedMotion ? false : 'hidden'}
+                              variants={shouldStaggerCard ? HISTORY_LIST_ITEM_VARIANTS : undefined}
+                              initial={shouldStaggerCard ? 'hidden' : false}
                               animate="visible"
                               className="will-change-transform"
                             >
@@ -2386,13 +2779,31 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                 {wrappedCard}
                               </SwipeableHistoryItem>
                             </motion.div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                          </div>
+                        );
+                      };
+
+                      if (!scrollContainerEl) {
+                        return (
+                          <div data-testid="history-virtual-fallback-window">
+                            {virtualHistoryRows.slice(0, 16).map((row) => (
+                              <React.Fragment key={row.key}>{renderVirtualRow(row)}</React.Fragment>
+                            ))}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <Virtuoso
+                          data={virtualHistoryRows}
+                          customScrollParent={scrollContainerEl}
+                          computeItemKey={(_, row) => row.key}
+                          overscan={VIRTUALIZATION_OVERSCAN_PX}
+                          increaseViewportBy={{ top: 240, bottom: 360 }}
+                          itemContent={(_, row) => renderVirtualRow(row)}
+                        />
                       );
-                    });
-                  })()}
+                    })()}
                   </motion.div>
                 )}
               </TabsContent>

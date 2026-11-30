@@ -131,7 +131,11 @@ export function startRecoveryMonitoring(options: RecoveryMonitorOptions = {}): (
         : typeof event?.reason === 'string'
           ? event.reason
           : '';
-    if (reasonMsg.includes('controls.start() should only be called after a component has mounted')) {
+    if (
+      reasonMsg.includes('controls.start() should only be called after a component has mounted') ||
+      reasonMsg.includes('Failed to register a ServiceWorker') ||
+      reasonMsg.includes('The script resource is behind a redirect')
+    ) {
       event?.preventDefault?.();
       return;
     }

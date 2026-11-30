@@ -47,21 +47,34 @@ body,
   transition-duration: 50ms;
 }
 
-/* Animate message-like containers and cards smoothly when they enter the DOM. */
+/* Animate message-like containers and cards smoothly when they enter the DOM (without overriding directional ChatView spring bubbles). */
 @media (prefers-reduced-motion: no-preference) {
-  :where([data-message], .chat-message, .message-bubble, .message-item) {
-    animation: manus-message-enter var(--manus-motion-standard) var(--manus-motion-ease) both;
+  :where(
+    [data-message]:not(.chat-message-enter):not(.chat-message-spring-settled),
+    .chat-message:not(.chat-message-enter):not(.chat-message-spring-settled),
+    .message-bubble,
+    .message-item
+  ) {
+    animation: manus-message-enter 340ms var(--manus-spring-bubble, cubic-bezier(0.18, 1.38, 0.32, 1)) both;
     animation-delay: var(--chat-stagger-delay, 0ms);
   }
 
   @keyframes manus-message-enter {
     from {
       opacity: 0;
-      transform: translate3d(0, 5px, 0) scale(0.996);
+      transform: translate3d(0, 14px, 0) scale(0.90);
+    }
+    52% {
+      opacity: 1;
+      transform: translate3d(0, -2.5px, 0) scale(1.032);
+    }
+    76% {
+      opacity: 1;
+      transform: translate3d(0, 0.8px, 0) scale(0.994);
     }
     to {
       opacity: 1;
-      transform: translate3d(0, 0, 0) scale(1);
+      transform: none;
     }
   }
 }

@@ -34,6 +34,7 @@ import {
 // Removed import AndroidGeneralSettings
 import { useFirebase } from '@/context/FirebaseContext';
 import { GitHubRepositoryBrowser } from './GitHubRepositoryBrowser';
+import { PersonalizationMemoriesSection } from './PersonalizationMemoriesSection';
 import {
   MIN_VIDEO_SEARCH_SILENCE_TIMEOUT,
   MAX_VIDEO_SEARCH_SILENCE_TIMEOUT,
@@ -1252,6 +1253,9 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                     className="w-full text-xs bg-muted/30 border border-border/70 rounded-lg p-2.5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-foreground/20 leading-relaxed resize-none"
                   />
                 </div>
+
+                {/* Saved Memories Management */}
+                <PersonalizationMemoriesSection />
               </div>
             )}
 

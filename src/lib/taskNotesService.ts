@@ -15,6 +15,11 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '@/lib/firebase';
+import {
+  enqueueOfflineTaskUpdate,
+  isClientOffline,
+  isNetworkOrOfflineError,
+} from '@/lib/backgroundTaskSync';
 
 export const MAX_TASK_NOTE_LENGTH = 50000;
 export const TASK_NOTES_STORAGE_KEY = 'deku_task_notes_v1';
@@ -205,19 +210,32 @@ export async function saveTaskNote(taskId: string, rawContent: string): Promise<
 
   saveLocalTaskNote(localRecord);
 
+  const firestorePayload: TaskNoteRecord = {
+    noteId,
+    taskId: safeTaskId,
+    userId: currentUser?.uid || localRecord.userId,
+    content,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+
+  if (isClientOffline()) {
+    await enqueueOfflineTaskUpdate({
+      opType: 'upsert_task_note',
+      taskId: safeTaskId,
+      noteId,
+      userId: currentUser?.uid,
+      payload: firestorePayload,
+      updatedAt: now,
+    });
+    return localRecord;
+  }
+
   if (!currentUser?.uid) {
     return localRecord;
   }
 
   const path = `users/${currentUser.uid}/task_notes/${noteId}`;
-  const firestorePayload: TaskNoteRecord = {
-    noteId,
-    taskId: safeTaskId,
-    userId: currentUser.uid,
-    content,
-    createdAt: existing?.createdAt || now,
-    updatedAt: now,
-  };
 
   try {
     await setDoc(doc(db, 'users', currentUser.uid, 'task_notes', noteId), firestorePayload);
@@ -227,9 +245,83 @@ export async function saveTaskNote(taskId: string, rawContent: string): Promise<
     if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
+    if (isNetworkOrOfflineError(error)) {
+      await enqueueOfflineTaskUpdate({
+        opType: 'upsert_task_note',
+        taskId: safeTaskId,
+        noteId,
+        userId: currentUser.uid,
+        payload: firestorePayload,
+        updatedAt: now,
+      });
+    }
     console.warn('[TaskNotes] Saved locally; Firestore sync deferred:', msg);
     return localRecord;
   }
+}
+
+export const MAX_HIGHLIGHT_EXCERPT_LENGTH = 8000;
+
+/**
+ * Formats a highlighted AI response excerpt as a clean markdown blockquote
+ * and merges it onto any existing note content while respecting MAX_TASK_NOTE_LENGTH.
+ */
+export function formatHighlightedExcerptForNote(
+  rawExcerpt: string,
+  options?: { existingContent?: string; savedAt?: Date }
+): string {
+  const normalized = String(rawExcerpt || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+  if (!normalized) {
+    return String(options?.existingContent || '');
+  }
+
+  const clipped =
+    normalized.length > MAX_HIGHLIGHT_EXCERPT_LENGTH
+      ? `${normalized.slice(0, MAX_HIGHLIGHT_EXCERPT_LENGTH).trimEnd()}...`
+      : normalized;
+
+  const quotedLines = clipped
+    .split('\n')
+    .map((line) => (line.trim().length > 0 ? `> ${line}` : '>'))
+    .join('\n');
+
+  const timestamp = (options?.savedAt ?? new Date()).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const block = `### Saved Excerpt (${timestamp})\n${quotedLines}`;
+
+  const existing = String(options?.existingContent || '').trimEnd();
+  if (!existing) {
+    return clampContent(block);
+  }
+
+  const merged = `${existing}\n\n${block}`;
+  return clampContent(merged);
+}
+
+/**
+ * Appends a highlighted AI response excerpt directly into the task's persistent
+ * markdown note (localStorage + live TASK_NOTES_UPDATED_EVENT + Firestore / offline sync).
+ */
+export async function appendExcerptToTaskNote(
+  taskId: string,
+  rawExcerpt: string
+): Promise<TaskNoteRecord | null> {
+  if (!taskId) return null;
+  const trimmed = String(rawExcerpt || '').trim();
+  if (!trimmed) return null;
+
+  const existing = getLocalTaskNote(taskId);
+  const nextContent = formatHighlightedExcerptForNote(trimmed, {
+    existingContent: existing?.content || '',
+  });
+  if (!nextContent.trim()) return null;
+
+  return saveTaskNote(taskId, nextContent);
 }
 
 /**
@@ -240,9 +332,22 @@ export async function deleteTaskNote(taskId: string): Promise<void> {
   removeLocalTaskNote(taskId);
 
   const currentUser = auth.currentUser;
+  const noteId = sanitizeNoteDocId(taskId);
+  const safeTaskId = sanitizeTaskFieldId(taskId);
+
+  if (isClientOffline()) {
+    await enqueueOfflineTaskUpdate({
+      opType: 'delete_task_note',
+      taskId: safeTaskId,
+      noteId,
+      userId: currentUser?.uid,
+      payload: { noteId, taskId: safeTaskId },
+    });
+    return;
+  }
+
   if (!currentUser?.uid) return;
 
-  const noteId = sanitizeNoteDocId(taskId);
   const path = `users/${currentUser.uid}/task_notes/${noteId}`;
 
   try {
@@ -251,6 +356,15 @@ export async function deleteTaskNote(taskId: string): Promise<void> {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
       handleFirestoreError(error, OperationType.DELETE, path);
+    }
+    if (isNetworkOrOfflineError(error)) {
+      await enqueueOfflineTaskUpdate({
+        opType: 'delete_task_note',
+        taskId: safeTaskId,
+        noteId,
+        userId: currentUser.uid,
+        payload: { noteId, taskId: safeTaskId },
+      });
     }
     console.warn('[TaskNotes] Removed locally; Firestore delete deferred:', msg);
   }

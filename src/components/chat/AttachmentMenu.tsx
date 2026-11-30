@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Image, Brain, Check, PhoneCall, Plug, MonitorUp } from 'lucide-react';
+import { Camera, Image, Brain, Check, PhoneCall, Plug, MonitorUp, AudioLines } from 'lucide-react';
 import { Paperclip } from 'pulsoicon-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -16,9 +16,13 @@ const LiveCameraModal = React.lazy(() =>
 const LiveScreenShareModal = React.lazy(() =>
   import('../screen/LiveScreenShareModal').then((module) => ({ default: module.LiveScreenShareModal }))
 );
+const LiveAudioTranscribeModal = React.lazy(() =>
+  import('../voice/LiveAudioTranscribeModal').then((module) => ({ default: module.LiveAudioTranscribeModal }))
+);
 
 export interface AttachmentMenuProps {
   onFileSelect: (file: File) => void;
+  onFilesSelect?: (files: File[]) => void;
   isThinkHarder: boolean;
   onToggleThinkHarder: () => void;
   activePlugins?: string[];
@@ -34,6 +38,7 @@ export interface AttachmentMenuProps {
 
 export function AttachmentMenu({
   onFileSelect,
+  onFilesSelect,
   isThinkHarder,
   onToggleThinkHarder,
   activePlugins = ['web_search', 'code_sandbox', 'charts'],
@@ -50,6 +55,7 @@ export function AttachmentMenu({
   const [isVoiceCallOpen, setIsVoiceCallOpen] = useState(false);
   const [isLiveCameraOpen, setIsLiveCameraOpen] = useState(false);
   const [isLiveScreenShareOpen, setIsLiveScreenShareOpen] = useState(false);
+  const [isLiveTranscribeOpen, setIsLiveTranscribeOpen] = useState(false);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const photosInputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
@@ -60,35 +66,37 @@ export function AttachmentMenu({
     setIsLiveCameraOpen(true);
   };
 
-  const handleCameraChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  const dispatchFiles = (files: File[], sourceLabel: string) => {
+    if (files.length === 0) return;
+    if (onFilesSelect) {
+      onFilesSelect(files);
+      return;
+    }
+    for (const file of files) {
       const val = validateFile(file);
       if (!val.valid) {
         toast.error(val.error);
-        return;
+        continue;
       }
-      saveSharedFileToLibrary(file, 'Camera Capture').catch(console.error);
+      saveSharedFileToLibrary(file, sourceLabel).catch(console.error);
       onFileSelect(file);
-      setIsOpen(false);
-      toast.success(`Photo captured & saved to Library: ${val.sanitizedName}`);
     }
-    // Allow selecting/capturing the same image again.
+  };
+
+  const handleCameraChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      dispatchFiles(files, 'Camera Capture');
+      setIsOpen(false);
+    }
     e.target.value = '';
   };
 
   const handlePhotosChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const val = validateFile(file);
-      if (!val.valid) {
-        toast.error(val.error);
-        return;
-      }
-      saveSharedFileToLibrary(file, 'Photo Attachment').catch(console.error);
-      onFileSelect(file);
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      dispatchFiles(files, 'Photo Attachment');
       setIsOpen(false);
-      toast.success(`Image attached & saved to Library: ${val.sanitizedName}`);
     }
     e.target.value = '';
   };
@@ -96,24 +104,14 @@ export function AttachmentMenu({
   const handleFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-
-    for (const file of files) {
-      const val = validateFile(file);
-      if (!val.valid) {
-        toast.error(val.error);
-        continue;
-      }
-      saveSharedFileToLibrary(file, 'File Attachment').catch(console.error);
-      onFileSelect(file);
-      toast.success(`File attached: ${val.sanitizedName} (${val.sizeFormatted})`);
-    }
+    dispatchFiles(files, 'File Attachment');
     setIsOpen(false);
     e.target.value = '';
   };
 
   return (
     <>
-      {/* Hidden file inputs for Camera, Photos, and Files */}
+      {/* Hidden file inputs for Camera, Photos, and Files (Android & Desktop compatible) */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -125,7 +123,8 @@ export function AttachmentMenu({
       <input
         ref={photosInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept="image/png,image/jpeg,image/webp,image/gif,image/*"
         onChange={handlePhotosChange}
         className="hidden"
       />
@@ -133,7 +132,7 @@ export function AttachmentMenu({
         ref={filesInputRef}
         type="file"
         multiple
-        accept=".csv,.xlsx,.xls,.pdf,.txt,.json,.doc,.docx,.md,.py,.js,.ts,.tsx,.html,.css"
+        accept=".pdf,.doc,.docx,.txt,.rtf,.md,.xls,.xlsx,.csv,.ppt,.pptx,.js,.ts,.jsx,.tsx,.py,.java,.html,.css,.json,image/*,audio/*,video/*"
         onChange={handleFilesChange}
         className="hidden"
       />
@@ -197,6 +196,24 @@ export function AttachmentMenu({
               </div>
             </button>
 
+            {/* Live Audio Transcribe Option */}
+            <button
+              data-testid="attachment-live-transcribe-btn"
+              onClick={() => {
+                setIsOpen(false);
+                setIsLiveTranscribeOpen(true);
+              }}
+              className="w-full flex items-center gap-3.5 px-3 py-2.5 rounded-2xl hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors text-left group cursor-pointer"
+            >
+              <div className="w-10 h-10 rounded-full bg-[#F2F2F2] dark:bg-[#111111] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
+                <AudioLines size={22} strokeWidth={2.4} />
+              </div>
+              <div className="flex flex-col">
+                <span className="font-semibold text-base text-[#000000] dark:text-[#FFFFFF] tracking-tight">Live transcribe</span>
+                <span className="text-[11px] text-[#777777] dark:text-[#AAAAAA] leading-tight">Real-time audio feed transcription</span>
+              </div>
+            </button>
+
             {/* Photos Option */}
             <button
               onClick={() => {
@@ -244,7 +261,7 @@ export function AttachmentMenu({
               </div>
               <div className="flex flex-col">
                 <span className="font-semibold text-base text-[#000000] dark:text-[#FFFFFF] tracking-tight">Connectors</span>
-                <span className="text-[11px] text-[#777777] dark:text-[#AAAAAA] leading-tight">Google Drive & Workspace tools</span>
+                <span className="text-[11px] text-[#777777] dark:text-[#AAAAAA] leading-tight">Tools, Google Drive & Workspace</span>
               </div>
             </button>
 
@@ -336,6 +353,21 @@ export function AttachmentMenu({
             }}
             conversationMessages={conversationMessages}
             onExchangeComplete={onVoiceExchangeComplete}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Live Audio Transcription Modal (Real-time microphone, tab/system audio, and file transcription) */}
+      {isLiveTranscribeOpen && (
+        <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 text-sm text-white">Opening live transcription…</div>}>
+          <LiveAudioTranscribeModal
+            isOpen
+            onClose={() => setIsLiveTranscribeOpen(false)}
+            onSendMessageToChat={onSendMessageToChat}
+            onAttachFile={(file) => {
+              onFileSelect(file);
+              setIsOpen(false);
+            }}
           />
         </React.Suspense>
       )}

@@ -7,6 +7,14 @@ import { useUltraLiteImage } from '@/hooks/useUltraLiteImage';
 import { CodeBlock } from './CodeBlock';
 import { ThreeSceneViewer } from '@/components/three/ThreeSceneViewer';
 import { parseProcedural3DSceneCodeFence } from '@/lib/threeSceneSpec';
+import {
+  EditorialImageMosaic,
+  type EditorialMosaicItem,
+  StatusBadgeRow,
+  TechnicalDiagramBlock,
+  isDiagramCodeLanguage,
+  parseStatusBadgesFromLine,
+} from './PremiumResponseVisuals';
 
 interface MarkdownStreamingContextValue {
   isStreaming: boolean;
@@ -192,6 +200,11 @@ function MarkdownPreBlock({ children }: React.HTMLAttributes<HTMLPreElement>) {
       return <ThreeSceneViewer initialSpec={sceneSpec} />;
     }
 
+    const langMatch = className.match(/language-([a-zA-Z0-9_+-]+)/i);
+    if (langMatch && isDiagramCodeLanguage(langMatch[1])) {
+      return <TechnicalDiagramBlock code={rawText} language={langMatch[1]} />;
+    }
+
     const isThisBlockGenerating =
       streamingCtx.isGeneratingCodeBlock &&
       streamingCtx.activeCodeText !== null &&
@@ -245,6 +258,10 @@ function MarkdownCodeElement(
       const sceneSpec = parseProcedural3DSceneCodeFence(text);
       return <ThreeSceneViewer initialSpec={sceneSpec} />;
     }
+    const langMatch = (className || '').match(/language-([a-zA-Z0-9_+-]+)/i);
+    if (langMatch && isDiagramCodeLanguage(langMatch[1])) {
+      return <TechnicalDiagramBlock code={text} language={langMatch[1]} />;
+    }
     const meta = typeof node?.data?.meta === 'string' ? node.data.meta : undefined;
     const isThisBlockGenerating =
       streamingCtx.isGeneratingCodeBlock &&
@@ -288,11 +305,130 @@ function MarkdownTable({
   );
 }
 
+function extractPlainTextFromReactNode(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractPlainTextFromReactNode).join('');
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractPlainTextFromReactNode(node.props?.children);
+  }
+  return '';
+}
+
+function MarkdownParagraph({
+  children,
+  node,
+  ...props
+}: React.HTMLAttributes<HTMLParagraphElement> & { node?: any }) {
+  // 1. Detect multi-image paragraph (`![a](...) ![b](...)`) and upgrade to EditorialImageMosaic
+  const hastChildren: any[] = Array.isArray(node?.children) ? node.children : [];
+  if (hastChildren.length >= 2) {
+    const imageNodes = hastChildren.filter((c) => c?.type === 'element' && c?.tagName === 'img');
+    const hasOnlyImagesAndSpace =
+      imageNodes.length >= 2 &&
+      hastChildren.every(
+        (c) =>
+          (c?.type === 'element' && c?.tagName === 'img') ||
+          (c?.type === 'text' && !String(c?.value || '').trim())
+      );
+
+    if (hasOnlyImagesAndSpace) {
+      const mosaicItems: EditorialMosaicItem[] = imageNodes
+        .map((imgNode, idx) => {
+          const src = String(imgNode?.properties?.src || '').trim();
+          const alt = String(imgNode?.properties?.alt || '').trim();
+          return {
+            id: `md-img-${idx}-${src.slice(-16)}`,
+            url: src,
+            thumbnailUrl: src,
+            title: alt || undefined,
+          };
+        })
+        .filter((item) => Boolean(item.url));
+
+      if (mosaicItems.length >= 2) {
+        return <EditorialImageMosaic images={mosaicItems} />;
+      }
+    }
+  }
+
+  // 2. Detect dedicated Visual Status Badge row (e.g. `🟢 CONFIRMED · 🔵 LATEST`)
+  const plainText = extractPlainTextFromReactNode(children).trim();
+  if (plainText && /[🟢🟡🔵🔴⚪]/u.test(plainText)) {
+    const parsedBadges = parseStatusBadgesFromLine(plainText);
+    if (parsedBadges && parsedBadges.length > 0) {
+      return <StatusBadgeRow badges={parsedBadges} />;
+    }
+  }
+
+  return <p {...props}>{children}</p>;
+}
+
+function MarkdownBlockquote({
+  children,
+  node: _node,
+  className,
+  ...props
+}: React.BlockquoteHTMLAttributes<HTMLQuoteElement> & { node?: unknown }) {
+  const plain = extractPlainTextFromReactNode(children).trim();
+  const isGrammarNote = /^Grammar\s*&\s*Hindi\s*:/i.test(plain);
+
+  return (
+    <blockquote
+      data-callout-type={isGrammarNote ? 'grammar-hindi' : 'editorial'}
+      className={cn(
+        isGrammarNote
+          ? 'manus-callout-grammar not-italic'
+          : 'manus-callout-editorial not-italic',
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </blockquote>
+  );
+}
+
+function MarkdownLink({
+  href,
+  children,
+  node: _node,
+  className,
+  ...props
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & { node?: unknown }) {
+  const safeHref = safeMarkdownUrlTransform(href || '');
+  const isExternal = /^https?:\/\//i.test(safeHref);
+  if (!safeHref) {
+    return <span>{children}</span>;
+  }
+  return (
+    <a
+      href={safeHref}
+      target={isExternal ? '_blank' : undefined}
+      rel={isExternal ? 'noopener noreferrer' : undefined}
+      className={cn(
+        'inline-flex items-baseline gap-0.5 font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground transition-colors',
+        className
+      )}
+      {...props}
+    >
+      <span>{children}</span>
+      {isExternal && (
+        <span aria-hidden="true" className="text-[11px] opacity-65 select-none">
+          ↗
+        </span>
+      )}
+    </a>
+  );
+}
+
 const MARKDOWN_COMPONENTS = {
   img: UltraLiteMarkdownImage,
   pre: MarkdownPreBlock,
   code: MarkdownCodeElement,
   table: MarkdownTable,
+  p: MarkdownParagraph,
+  blockquote: MarkdownBlockquote,
+  a: MarkdownLink,
 };
 
 /**

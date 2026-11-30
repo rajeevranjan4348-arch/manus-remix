@@ -271,13 +271,14 @@ export function VoiceInputButton({
       audioContextRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.72;
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.68;
       source.connect(analyser);
       const freqDataArray = new Uint8Array(analyser.frequencyBinCount);
       const timeDomainArray = new Uint8Array(analyser.fftSize);
+      let lastEmitTimestamp = 0;
 
-      const checkVolume = () => {
+      const checkVolume = (frameTime = performance.now()) => {
         if (!analyser) return;
         analyser.getByteFrequencyData(freqDataArray);
         analyser.getByteTimeDomainData(timeDomainArray);
@@ -286,11 +287,16 @@ export function VoiceInputButton({
           sum += freqDataArray[i];
         }
         const avg = sum / freqDataArray.length;
-        const normalized = Math.min(1.0, Math.max(0, (avg / 128) * 1.5));
-        setAudioLevel(normalized);
-        onAudioLevelChange?.(normalized);
-        onFrequencyDataChange?.(computeFrequencyBands(freqDataArray, 5));
-        onWaveformBarsChange?.(computeDynamicWaveformBars(freqDataArray, timeDomainArray, 16));
+        const normalized = Math.min(1.0, Math.max(0, (avg / 128) * 1.55));
+
+        // Commit React updates at ~30fps (~33ms) while DynamicVoiceWaveform canvas interpolates at 60/90/120fps
+        if (frameTime - lastEmitTimestamp >= 33) {
+          lastEmitTimestamp = frameTime;
+          setAudioLevel(normalized);
+          onAudioLevelChange?.(normalized);
+          onFrequencyDataChange?.(computeFrequencyBands(freqDataArray, 5));
+          onWaveformBarsChange?.(computeDynamicWaveformBars(freqDataArray, timeDomainArray, 24));
+        }
 
         // Reset video-search silence timeout when active microphone speech is detected
         if (videoSearchActiveRef.current && normalized >= 0.08) {

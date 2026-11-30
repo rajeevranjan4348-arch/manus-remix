@@ -83,6 +83,26 @@ export const TASK_TAG_STYLES: Record<TaskTag, TagStyle> = {
   },
 };
 
+export const TASK_TAG_DISPLAY_LABELS: Record<TaskTag, string> = {
+  Coding: 'Coding',
+  Research: 'Research',
+  Design: 'Design',
+  Analysis: 'Data Analysis',
+  Writing: 'Writing',
+  Automation: 'Automation',
+  General: 'General',
+};
+
+export const TASK_CATEGORY_ORDER: TaskTag[] = [
+  'Coding',
+  'Research',
+  'Design',
+  'Analysis',
+  'Writing',
+  'Automation',
+  'General',
+];
+
 const TAG_SYNONYM_MAP: Record<string, TaskTag> = {
   research: 'Research',
   search: 'Research',
@@ -94,13 +114,21 @@ const TAG_SYNONYM_MAP: Record<string, TaskTag> = {
   debugging: 'Coding',
   engineering: 'Coding',
   analysis: 'Analysis',
+  'data analysis': 'Analysis',
+  'data-analysis': 'Analysis',
+  'data science': 'Analysis',
   analytics: 'Analysis',
   data: 'Analysis',
   finance: 'Analysis',
   statistics: 'Analysis',
+  visualization: 'Analysis',
+  spreadsheet: 'Analysis',
   design: 'Design',
   ui: 'Design',
   ux: 'Design',
+  'ui/ux': 'Design',
+  figma: 'Design',
+  prototype: 'Design',
   graphics: 'Design',
   styling: 'Design',
   writing: 'Writing',
@@ -123,6 +151,16 @@ const TAG_SYNONYM_MAP: Record<string, TaskTag> = {
  */
 export function getAvailableTags(): TaskTag[] {
   return ['Research', 'Coding', 'Analysis', 'Design', 'Writing', 'Automation', 'General'];
+}
+
+/**
+ * Returns the human-friendly category label shown in the UI (e.g. 'Analysis' -> 'Data Analysis').
+ */
+export function getTaskTagDisplayLabel(tag: string): string {
+  const exact = TASK_TAG_DISPLAY_LABELS[tag as TaskTag];
+  if (exact) return exact;
+  const mapped = TAG_SYNONYM_MAP[tag.trim().toLowerCase()];
+  return mapped ? TASK_TAG_DISPLAY_LABELS[mapped] : tag;
 }
 
 /**
@@ -247,6 +285,45 @@ export function saveSessionTags(sessionId: string, tags: TaskTag[] | string[]): 
 }
 
 /**
+ * Persists a batch of session tags in a single localStorage write and single event dispatch
+ * so auto-tagging hundreds of sessions never triggers redundant storage writes or re-renders.
+ */
+export function saveSessionTagsBatch(
+  updates: Record<string, TaskTag[] | string[]>
+): Record<string, TaskTag[]> {
+  const entries = Object.entries(updates).filter(([id]) => Boolean(id));
+  if (entries.length === 0) return getStoredSessionTags();
+
+  const current = getStoredSessionTags();
+  const merged: Record<string, TaskTag[]> = { ...current };
+  let changed = false;
+
+  for (const [sessionId, rawTags] of entries) {
+    const normalized = normalizeClientTaskTags(rawTags);
+    const prev = merged[sessionId];
+    if (!prev || prev.length !== normalized.length || prev.some((t, i) => t !== normalized[i])) {
+      merged[sessionId] = normalized;
+      changed = true;
+    }
+  }
+
+  if (changed && typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(SESSION_TAGS_STORAGE_KEY, JSON.stringify(merged));
+      window.dispatchEvent(
+        new CustomEvent('manus_session_tags_updated', {
+          detail: { batchCount: entries.length },
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  return merged;
+}
+
+/**
  * Removes stored tags for a deleted session.
  */
 export function removeSessionTags(sessionId: string): Record<string, TaskTag[]> {
@@ -304,7 +381,8 @@ export function classifyTaskTags(prompt: string, resultContext?: any): TaskTag[]
     'code', 'function', 'typescript', 'javascript', 'react', 'python', 'html', 'css',
     'bug', 'fix', 'refactor', 'api', 'endpoint', 'json', 'sql', 'database', 'git',
     'repository', 'script', 'algorithm', 'syntax', 'error', 'compile', 'build',
-    'class', 'import', 'export', 'node', 'express', 'vite', 'component', 'props', 'state'
+    'class', 'import', 'export', 'node', 'express', 'vite', 'component', 'props', 'state',
+    'nextjs', 'docker', 'graphql', 'unit test', 'vitest', 'jest', 'hook', 'middleware', 'regex', 'async'
   ];
   codingKeywords.forEach((kw) => {
     if (lowerPrompt.includes(kw)) scores.Coding += 3;
@@ -318,7 +396,8 @@ export function classifyTaskTags(prompt: string, resultContext?: any): TaskTag[]
   const researchKeywords = [
     'search', 'research', 'find', 'who is', 'what is', 'latest', 'news', 'url', 'http',
     'https', 'article', 'wikipedia', 'google', 'lookup', 'compare', 'review', 'source',
-    'citations', 'history', 'biography', 'study', 'explore', 'investigate', 'facts', 'summary'
+    'citations', 'history', 'biography', 'study', 'explore', 'investigate', 'facts', 'summary',
+    'papers', 'literature', 'market research', 'competitor'
   ];
   researchKeywords.forEach((kw) => {
     if (lowerPrompt.includes(kw)) scores.Research += 3;
@@ -328,11 +407,12 @@ export function classifyTaskTags(prompt: string, resultContext?: any): TaskTag[]
     scores.Research += 4;
   }
 
-  // 3. Analysis Rules
+  // 3. Data Analysis Rules (canonical key: 'Analysis', display label: 'Data Analysis')
   const analysisKeywords = [
-    'analyze', 'analysis', 'csv', 'data', 'chart', 'graph', 'plot', 'statistics',
+    'analyze', 'analysis', 'data analysis', 'csv', 'data', 'chart', 'graph', 'plot', 'statistics',
     'dataset', 'table', 'metrics', 'trend', 'report', 'forecast', 'sales', 'revenue',
-    'growth', 'percent', 'percentage', 'summary', 'insights', 'benchmark', 'correlation'
+    'growth', 'percent', 'percentage', 'summary', 'insights', 'benchmark', 'correlation',
+    'pandas', 'numpy', 'excel', 'spreadsheet', 'kpi', 'cohort', 'funnel', 'regression', 'pivot', 'dashboard'
   ];
   analysisKeywords.forEach((kw) => {
     if (lowerPrompt.includes(kw)) scores.Analysis += 3;
@@ -344,9 +424,10 @@ export function classifyTaskTags(prompt: string, resultContext?: any): TaskTag[]
 
   // 4. Design Rules
   const designKeywords = [
-    'design', 'ui', 'ux', 'layout', 'css', 'tailwind', 'theme', 'color', 'palette',
+    'design', 'ui', 'ux', 'ui/ux', 'layout', 'css', 'tailwind', 'theme', 'color', 'palette',
     'icon', 'logo', 'mockup', 'wireframe', 'styling', 'shadow', 'font', 'typography',
-    'responsive', 'banner', 'illustration', 'image', 'svg', 'component design'
+    'responsive', 'banner', 'illustration', 'image', 'svg', 'component design',
+    'figma', 'prototype', 'design system', 'brand', 'dark mode', 'landing page'
   ];
   designKeywords.forEach((kw) => {
     if (lowerPrompt.includes(kw)) scores.Design += 3;
@@ -436,6 +517,89 @@ export function resolveTaskTags(
     content: task.content,
     ...(typeof task.result === 'object' ? task.result : {}),
   });
+}
+
+export interface InferredTaskCategoryResult {
+  category: TaskTag;
+  displayLabel: string;
+  tags: TaskTag[];
+}
+
+/**
+ * Infers the primary category for a task session based on persisted tags or prompt content.
+ */
+export function inferPrimaryTaskCategory(
+  task: {
+    id?: string;
+    prompt?: string;
+    title?: string;
+    content?: string;
+    tags?: string[] | string;
+    result?: any;
+  },
+  storedTagsMap?: Record<string, TaskTag[]>
+): InferredTaskCategoryResult {
+  const tags = resolveTaskTags(task, storedTagsMap);
+  const primary = tags.find((t) => t !== 'General') || tags[0] || 'General';
+  return {
+    category: primary,
+    displayLabel: getTaskTagDisplayLabel(primary),
+    tags,
+  };
+}
+
+export interface CategoryTaskGroup<T> {
+  id: string;
+  category: TaskTag;
+  label: string;
+  tasks: T[];
+}
+
+/**
+ * Groups tasks into inferred semantic categories ('Coding', 'Research', 'Design', 'Data Analysis',
+ * 'Writing', 'Automation', 'General') based on their prompt content and resolved tags.
+ * Non-empty groups are ordered by task count descending with 'General' placed last.
+ */
+export function groupTasksByCategory<
+  T extends {
+    id?: string;
+    prompt?: string;
+    title?: string;
+    content?: string;
+    tags?: string[] | string;
+    result?: any;
+  }
+>(
+  tasks: T[],
+  storedTagsMap?: Record<string, TaskTag[]>
+): CategoryTaskGroup<T>[] {
+  const map = storedTagsMap || getStoredSessionTags();
+  const buckets = new Map<TaskTag, T[]>();
+
+  for (const task of tasks) {
+    const { category } = inferPrimaryTaskCategory(task, map);
+    const list = buckets.get(category);
+    if (list) {
+      list.push(task);
+    } else {
+      buckets.set(category, [task]);
+    }
+  }
+
+  return Array.from(buckets.entries())
+    .filter(([, list]) => list.length > 0)
+    .sort(([catA, listA], [catB, listB]) => {
+      if (catA === 'General' && catB !== 'General') return 1;
+      if (catB === 'General' && catA !== 'General') return -1;
+      if (listB.length !== listA.length) return listB.length - listA.length;
+      return TASK_CATEGORY_ORDER.indexOf(catA) - TASK_CATEGORY_ORDER.indexOf(catB);
+    })
+    .map(([category, list]) => ({
+      id: `category-${category.toLowerCase()}`,
+      category,
+      label: getTaskTagDisplayLabel(category),
+      tasks: list,
+    }));
 }
 
 const inFlightTagRequests = new Map<string, Promise<TaskTag[]>>();
@@ -573,25 +737,43 @@ export async function autoTagSessionBatch(
   const stored = getStoredSessionTags();
   if (!Array.isArray(sessions) || sessions.length === 0) return stored;
 
+  const preTaggedUpdates: Record<string, TaskTag[]> = {};
   const untagged = sessions.filter((s) => {
     if (!s?.id) return false;
     if (Array.isArray(stored[s.id]) && stored[s.id].length > 0) return false;
     if (Array.isArray(s.tags) && s.tags.length > 0) {
-      saveSessionTags(s.id, s.tags);
+      preTaggedUpdates[s.id] = normalizeClientTaskTags(s.tags, s.prompt || s.title || '', { content: s.content });
       return false;
     }
     if (typeof s.tags === 'string' && s.tags.trim().length > 0) {
-      saveSessionTags(s.id, normalizeClientTaskTags(s.tags, s.prompt || s.title || '', { content: s.content }));
+      preTaggedUpdates[s.id] = normalizeClientTaskTags(s.tags, s.prompt || s.title || '', { content: s.content });
       return false;
     }
     return Boolean((s.prompt || s.title || s.content || '').trim());
   });
 
+  if (Object.keys(preTaggedUpdates).length > 0) {
+    saveSessionTagsBatch(preTaggedUpdates);
+  }
+
   if (untagged.length === 0) {
     return getStoredSessionTags();
   }
 
+  // Immediately tag overflow sessions beyond the Gemini batch window locally in a single batch
+  // so workspaces with hundreds of sessions are categorized cleanly without blocking.
   const batchSlice = untagged.slice(0, 20);
+  const overflowSlice = untagged.slice(20);
+  if (overflowSlice.length > 0) {
+    const overflowUpdates: Record<string, TaskTag[]> = {};
+    for (const session of overflowSlice) {
+      overflowUpdates[session.id] = classifyTaskTags(session.prompt || session.title || '', {
+        content: session.content,
+        messages: session.messages,
+      });
+    }
+    saveSessionTagsBatch(overflowUpdates);
+  }
 
   if (typeof fetch === 'function') {
     try {
@@ -618,13 +800,24 @@ export async function autoTagSessionBatch(
         if (response.ok) {
           const data = await response.json();
           if (data?.results && typeof data.results === 'object') {
+            const batchUpdates: Record<string, TaskTag[]> = {};
+            for (const session of batchSlice) {
+              const raw = data.results[session.id];
+              batchUpdates[session.id] = normalizeClientTaskTags(raw, session.prompt || session.title || '', {
+                content: session.content,
+              });
+            }
+            saveSessionTagsBatch(batchUpdates);
             await Promise.allSettled(
               batchSlice.map(async (session) => {
-                const raw = data.results[session.id];
-                const normalized = normalizeClientTaskTags(raw, session.prompt || session.title || '', {
-                  content: session.content,
-                });
-                await persistTagsForSession(session.id, normalized);
+                const tags = batchUpdates[session.id];
+                try {
+                  await updateConversation(session.id, {
+                    metadata: { tags, taggedAt: new Date().toISOString() },
+                  });
+                } catch {
+                  // Non-fatal in environments without IndexedDB
+                }
               })
             );
             return getStoredSessionTags();
@@ -632,21 +825,18 @@ export async function autoTagSessionBatch(
         }
       }
     } catch {
-      // Fallback to individual or local classification below
+      // Fallback to local batch classification below
     }
   }
 
-  await Promise.allSettled(
-    batchSlice.map(async (session) => {
-      await analyzeTaskTagsWithGemini({
-        id: session.id,
-        title: session.title,
-        prompt: session.prompt,
-        content: session.content,
-        messages: session.messages,
-      });
-    })
-  );
+  const localFallbackUpdates: Record<string, TaskTag[]> = {};
+  for (const session of batchSlice) {
+    localFallbackUpdates[session.id] = classifyTaskTags(session.prompt || session.title || '', {
+      content: session.content,
+      messages: session.messages,
+    });
+  }
+  saveSessionTagsBatch(localFallbackUpdates);
 
   return getStoredSessionTags();
 }

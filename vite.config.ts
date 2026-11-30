@@ -1,5 +1,6 @@
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 import {
   categorizeSessionWithGemini,
@@ -42,6 +43,17 @@ import {
   isSafeUrl,
   refreshUserConnectorToken,
 } from './server/connectorsService';
+import {
+  disconnectServerConnector,
+  resolveBackendActiveConnectors,
+  setServerConnectorEnabledState,
+} from './server/activeConnectorsService';
+import {
+  listStudySourcesForConnector,
+  readIsolatedStudySource,
+  type StudyConnectorId,
+} from './server/studySourceService';
+import { validateAndProcessUploadedAttachment } from './server/attachmentUploadService';
 import { handleCloudSqlApiRequest } from './server/cloudSqlRoutes';
 import { sanitizeVideoSearchQueryContext } from './src/lib/voiceVideoSearch';
 import { searchVerifiedEntityImages } from './server/visualSearchService';
@@ -53,6 +65,12 @@ import { GoogleGenAI } from '@google/genai';
 import { agentActivityHub } from './server/agentActivityService';
 import { runTechnicalVerification } from './server/agentVerificationService';
 import { geocodeLocationServer } from './server/geocodingService';
+import {
+  AudioTranscriptionError,
+  MAX_TRANSCRIPTION_BODY_BYTES,
+  transcribeAudioChunk,
+  validateTranscriptionPayload,
+} from './server/audioTranscriptionService';
 import sandboxFunctionHandler from './netlify/functions/sandbox';
 import browserFunctionHandler from './netlify/functions/browser';
 import permissionsFunctionHandler from './netlify/functions/permissions';
@@ -617,13 +635,290 @@ function geminiApiPlugin(): Plugin {
           return;
         }
 
+        // Attachment Upload & Server-Side Validation Endpoint (Netlify parity)
+        if (url === '/api/attachments/upload' || url === '/api/attachments/validate') {
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'no-store');
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+            return;
+          }
+          const decodedToken = await verifyBearerToken(req.headers.authorization as string | undefined);
+          if (!decodedToken?.uid) {
+            res.statusCode = 401;
+            res.end(
+              JSON.stringify({
+                ok: false,
+                code: 'UNAUTHENTICATED',
+                error: 'Authentication is required to upload attachments.',
+              })
+            );
+            return;
+          }
+          let bodyStr = '';
+          let tooLarge = false;
+          req.on('data', (chunk) => {
+            bodyStr += chunk;
+            if (bodyStr.length > 18 * 1024 * 1024) {
+              tooLarge = true;
+            }
+          });
+          req.on('end', () => {
+            if (tooLarge) {
+              res.statusCode = 413;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  code: 'FILE_TOO_LARGE',
+                  error: 'Uploaded payload exceeds the 18 MB transport limit.',
+                })
+              );
+              return;
+            }
+            try {
+              const body = bodyStr ? JSON.parse(bodyStr) : {};
+              const result = validateAndProcessUploadedAttachment({
+                userId: decodedToken.uid,
+                fileName: String(body?.fileName || ''),
+                mimeType: typeof body?.mimeType === 'string' ? body.mimeType : undefined,
+                sizeBytes: typeof body?.sizeBytes === 'number' ? body.sizeBytes : undefined,
+                base64Content: typeof body?.base64Content === 'string' ? body.base64Content : undefined,
+                textContent: typeof body?.textContent === 'string' ? body.textContent : undefined,
+              });
+              res.statusCode = result.ok ? 200 : result.code === 'FILE_TOO_LARGE' ? 413 : 400;
+              res.end(JSON.stringify(result));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  code: 'UNREADABLE',
+                  error: err?.message || 'Failed to validate uploaded attachment.',
+                })
+              );
+            }
+          });
+          return;
+        }
+
+        // Study Mode — Strict Source-Isolated Listing & Document Reading
+        if (url?.startsWith('/api/study/')) {
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'no-store');
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+            return;
+          }
+          const decodedToken = await verifyBearerToken(req.headers.authorization as string | undefined);
+          if (!decodedToken?.uid) {
+            res.statusCode = 401;
+            res.end(
+              JSON.stringify({
+                ok: false,
+                code: 'UNAUTHENTICATED',
+                error: 'Authentication is required to access Study Mode sources.',
+              })
+            );
+            return;
+          }
+
+          let bodyStr = '';
+          let tooLarge = false;
+          req.on('data', (chunk) => {
+            bodyStr += chunk;
+            if (bodyStr.length > 18 * 1024 * 1024) {
+              tooLarge = true;
+            }
+          });
+          req.on('end', async () => {
+            if (tooLarge) {
+              res.statusCode = 413;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  code: 'INVALID_REQUEST',
+                  error: 'Selected document exceeds the 12 MB Study Mode size limit.',
+                })
+              );
+              return;
+            }
+            try {
+              const body = bodyStr ? JSON.parse(bodyStr) : {};
+              const validStudyConnectors = new Set<StudyConnectorId>([
+                'local',
+                'drive',
+                'docs',
+                'onedrive',
+                'dropbox',
+                'notion',
+              ]);
+              const connectorId = String(body?.connectorId || '').trim().toLowerCase() as StudyConnectorId;
+              if (!validStudyConnectors.has(connectorId)) {
+                res.statusCode = 400;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    code: 'UNSUPPORTED_CONNECTOR',
+                    error: `Connector "${connectorId || 'unknown'}" is not supported in Study Mode.`,
+                  })
+                );
+                return;
+              }
+              const googleAuthHeader =
+                ((req.headers['x-google-authorization'] as string) ||
+                  (req.headers['x-workspace-authorization'] as string) ||
+                  '').trim();
+              const userEmailHeader =
+                ((req.headers['x-user-email'] as string) || decodedToken.email || '').trim();
+
+              if (url === '/api/study/sources') {
+                const result = await listStudySourcesForConnector({
+                  userId: decodedToken.uid,
+                  connectorId,
+                  query: typeof body?.query === 'string' ? body.query : undefined,
+                  googleAuthorizationHeader: googleAuthHeader,
+                  userEmailHeader,
+                });
+                res.statusCode = result.ok ? 200 : result.code === 'AUTH_EXPIRED' ? 401 : 400;
+                res.end(JSON.stringify(result));
+                return;
+              }
+
+              if (url === '/api/study/read-source') {
+                const result = await readIsolatedStudySource({
+                  userId: decodedToken.uid,
+                  connectorId,
+                  sourceId: typeof body?.sourceId === 'string' ? body.sourceId : undefined,
+                  sourceName: typeof body?.sourceName === 'string' ? body.sourceName : undefined,
+                  mimeType: typeof body?.mimeType === 'string' ? body.mimeType : undefined,
+                  localFileBase64: typeof body?.localFileBase64 === 'string' ? body.localFileBase64 : undefined,
+                  googleAuthorizationHeader: googleAuthHeader,
+                  userEmailHeader,
+                });
+                res.statusCode = result.ok ? 200 : result.code === 'AUTH_EXPIRED' ? 401 : 400;
+                res.end(JSON.stringify(result));
+                return;
+              }
+
+              res.statusCode = 404;
+              res.end(JSON.stringify({ ok: false, error: 'Unknown Study Mode endpoint.' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  code: 'SOURCE_UNREADABLE',
+                  error: err?.message || 'Study Mode failed while reading the selected document.',
+                })
+              );
+            }
+          });
+          return;
+        }
+
         // Connector API Endpoints
         if (url?.startsWith('/api/connectors')) {
           res.setHeader('Content-Type', 'application/json');
-          const userId = (req.headers['x-user-id'] as string) || 'usr_manus_default';
+          res.setHeader('Cache-Control', 'no-store');
+          const decodedToken = await verifyBearerToken(req.headers.authorization as string | undefined);
+          const userId = decodedToken?.uid || (req.headers['x-user-id'] as string) || 'usr_manus_default';
+          const googleAuthHeader =
+            ((req.headers['x-google-authorization'] as string) ||
+              (req.headers['x-workspace-authorization'] as string) ||
+              '').trim();
+          const userEmailHeader = ((req.headers['x-user-email'] as string) || decodedToken?.email || '').trim();
+          const disabledHeader = (req.headers['x-disabled-apps'] as string) || '';
+          const disabledConnectorIds = disabledHeader
+            ? disabledHeader.split(',').map((s) => s.trim()).filter(Boolean)
+            : [];
 
-          if (req.method === 'GET' && (url === '/api/connectors' || url === '/api/connectors/')) {
-            res.end(JSON.stringify({ connectors: [] }));
+          if (
+            req.method === 'GET' &&
+            (url === '/api/connectors' || url === '/api/connectors/' || url === '/api/connectors/active')
+          ) {
+            try {
+              const snapshot = await resolveBackendActiveConnectors({
+                userId: decodedToken?.uid || '',
+                googleAuthorizationHeader: googleAuthHeader,
+                userEmailHeader,
+                disabledConnectorIds,
+              });
+              res.statusCode = 200;
+              res.end(JSON.stringify(snapshot));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.end(
+                JSON.stringify({
+                  checkedAt: new Date().toISOString(),
+                  source: 'backend',
+                  connectors: [],
+                  activeConnectors: [],
+                  error: err?.message || 'Failed to resolve active connectors',
+                })
+              );
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && url === '/api/connectors/toggle') {
+            if (!decodedToken?.uid) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ error: 'UNAUTHORIZED', message: 'Authentication required.' }));
+              return;
+            }
+            let bodyStr = '';
+            req.on('data', (chunk) => { bodyStr += chunk; });
+            req.on('end', async () => {
+              try {
+                const body = bodyStr ? JSON.parse(bodyStr) : {};
+                const connectorId = String(body?.connectorId || '').trim().toLowerCase();
+                const enabled = Boolean(body?.enabled);
+                if (!connectorId) {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ error: 'INVALID_REQUEST', message: 'connectorId is required.' }));
+                  return;
+                }
+                setServerConnectorEnabledState(decodedToken.uid, connectorId, enabled);
+                const nextDisabled = new Set(disabledConnectorIds);
+                if (enabled) nextDisabled.delete(connectorId);
+                else nextDisabled.add(connectorId);
+                const snapshot = await resolveBackendActiveConnectors({
+                  userId: decodedToken.uid,
+                  googleAuthorizationHeader: googleAuthHeader,
+                  userEmailHeader,
+                  disabledConnectorIds: Array.from(nextDisabled),
+                });
+                res.statusCode = 200;
+                res.end(JSON.stringify(snapshot));
+              } catch (err: any) {
+                res.statusCode = 500;
+                res.end(JSON.stringify({ error: 'TOGGLE_FAILED', message: err?.message || 'Server error' }));
+              }
+            });
+            return;
+          }
+
+          const disconnectMatch = url.match(/^\/api\/connectors\/([^/]+)\/disconnect$/i);
+          if (req.method === 'POST' && disconnectMatch) {
+            if (!decodedToken?.uid) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ error: 'UNAUTHORIZED', message: 'Authentication required.' }));
+              return;
+            }
+            const connectorId = decodeURIComponent(disconnectMatch[1] || '').trim().toLowerCase();
+            disconnectServerConnector(decodedToken.uid, connectorId);
+            const nextDisabled = new Set(disabledConnectorIds);
+            nextDisabled.add(connectorId);
+            const snapshot = await resolveBackendActiveConnectors({
+              userId: decodedToken.uid,
+              googleAuthorizationHeader: googleAuthHeader,
+              userEmailHeader,
+              disabledConnectorIds: Array.from(nextDisabled),
+            });
+            res.statusCode = 200;
+            res.end(JSON.stringify(snapshot));
             return;
           }
 
@@ -893,6 +1188,79 @@ function geminiApiPlugin(): Plugin {
           return;
         }
 
+        // Server-Side Live Audio Transcription Endpoint (Gemini gemini-3.5-transcribe)
+        if ((url === '/api/transcribe' || url === '/.netlify/functions/transcribe') && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          const decodedToken = await verifyBearerToken(req.headers.authorization as string | undefined);
+          if (!decodedToken?.uid) {
+            res.statusCode = 401;
+            res.end(JSON.stringify({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }));
+            return;
+          }
+          const rateLimit = await checkSharedRateLimit(`transcribe:${decodedToken.uid}`, 60, 60);
+          if (rateLimit.unavailable || !rateLimit.allowed) {
+            res.statusCode = rateLimit.unavailable ? 503 : 429;
+            if (!rateLimit.unavailable) res.setHeader('Retry-After', String(rateLimit.retryAfterSeconds));
+            res.end(JSON.stringify({
+              error: rateLimit.unavailable
+                ? 'Live transcription is temporarily unavailable because the shared rate limiter is not configured.'
+                : 'Too many transcription requests. Please wait a moment and resume.',
+              code: rateLimit.unavailable ? 'RATE_LIMIT_UNAVAILABLE' : 'RATE_LIMITED',
+            }));
+            return;
+          }
+          const chunks: Buffer[] = [];
+          let bodyBytes = 0;
+          let bodyTooLarge = false;
+          req.on('data', (chunk: Buffer | string) => {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            bodyBytes += buf.length;
+            if (bodyBytes > MAX_TRANSCRIPTION_BODY_BYTES) {
+              bodyTooLarge = true;
+            } else if (!bodyTooLarge) {
+              chunks.push(buf);
+            }
+          });
+          req.on('end', async () => {
+            if (bodyTooLarge) {
+              res.statusCode = 413;
+              res.end(JSON.stringify({ error: 'Audio payload exceeds the maximum allowed size.', code: 'PAYLOAD_TOO_LARGE' }));
+              return;
+            }
+            let parsedBody: unknown;
+            try {
+              const rawStr = Buffer.concat(chunks).toString('utf8');
+              parsedBody = rawStr ? JSON.parse(rawStr) : {};
+            } catch {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'Malformed JSON body.', code: 'INVALID_JSON' }));
+              return;
+            }
+            const validated = validateTranscriptionPayload(parsedBody);
+            if (!validated.ok) {
+              res.statusCode = validated.status;
+              res.end(JSON.stringify({ error: validated.error, code: validated.code }));
+              return;
+            }
+            try {
+              const result = await transcribeAudioChunk(validated.data);
+              res.statusCode = 200;
+              res.end(JSON.stringify(result));
+            } catch (err) {
+              if (err instanceof AudioTranscriptionError) {
+                res.statusCode = err.status;
+                res.end(JSON.stringify({ error: err.message, code: err.code }));
+                return;
+              }
+              res.statusCode = 502;
+              res.end(JSON.stringify({ error: 'Failed to transcribe audio chunk.', code: 'TRANSCRIPTION_FAILED' }));
+            }
+          });
+          return;
+        }
+
         // Server-Side Visual Answer Engine Image Search Endpoint
         if ((url === '/api/visual-search' || url === '/.netlify/functions/visual-search') && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -941,6 +1309,8 @@ function geminiApiPlugin(): Plugin {
               }
               const images = await searchVerifiedEntityImages({
                 primarySubject: typeof body?.primarySubject === 'string' ? body.primarySubject : queries[0],
+                franchise: typeof body?.franchise === 'string' ? body.franchise : undefined,
+                category: typeof body?.category === 'string' ? body.category : undefined,
                 subjects: Array.isArray(body?.subjects) ? body.subjects : undefined,
                 queries,
                 requiredTokens: Array.isArray(body?.requiredTokens) ? body.requiredTokens : undefined,
@@ -1653,7 +2023,29 @@ function geminiApiPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), geminiApiPlugin()],
+  plugins: [
+    react(),
+    geminiApiPlugin(),
+    VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      registerType: 'autoUpdate',
+      injectRegister: null,
+      manifest: false,
+      includeAssets: ['favicon.svg', 'deku-ai-logo.svg', 'icons.svg', 'manifest.json'],
+      injectManifest: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
+        globIgnores: ['**/assets/aistudio/**', '**/vendor-syntax*.js'],
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+      },
+      devOptions: {
+        enabled: process.env.VITE_ENABLE_DEV_SW === 'true',
+        type: 'module',
+        navigateFallback: 'index.html',
+      },
+    }),
+  ],
   resolve: {
     alias: [
       { find: /^pulsoicon-react$/, replacement: path.resolve(__dirname, './src/lib/pulsoiconSafe.ts') },

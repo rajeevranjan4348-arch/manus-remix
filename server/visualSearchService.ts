@@ -1,9 +1,12 @@
 import {
   resolveVerifiedEntityProfile,
-  isImageRelevantToEntity,
+  scoreImageRelevanceToEntity,
+  resolveVerifiedImageSource,
   isValidPhotoUrl,
   canonicalImageKey,
+  MIN_IMAGE_RELEVANCE_SCORE,
   VerifiedEntityProfile,
+  VisualSubjectCategory,
 } from '../src/lib/visualAnswerEngine';
 
 export interface ServerVisualImage {
@@ -14,7 +17,10 @@ export interface ServerVisualImage {
   caption?: string;
   sourceUrl: string;
   sourceName: string;
+  sourceVerified: boolean;
+  relevanceScore: number;
   subject: string;
+  franchise?: string;
   width?: number;
   height?: number;
 }
@@ -23,22 +29,63 @@ const serverVisualCache = new Map<string, { timestamp: number; images: ServerVis
 const SERVER_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_SERVER_CACHE_SIZE = 120;
 
+function buildWikimediaFileSource(
+  fullImageUrl: string,
+  rawFileTitle?: string,
+  fallbackArticleUrl?: string
+): { sourceUrl: string; sourceName: string } {
+  const isCommonsAsset = /upload\.wikimedia\.org\/wikipedia\/commons\//i.test(fullImageUrl);
+  if (isCommonsAsset) {
+    const cleanFile = rawFileTitle?.replace(/^File:/i, '').trim() || canonicalImageKey(fullImageUrl);
+    if (cleanFile) {
+      return {
+        sourceUrl: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(
+          cleanFile.replace(/\s+/g, '_')
+        )}`,
+        sourceName: 'Wikimedia Commons',
+      };
+    }
+  }
+  if (fallbackArticleUrl) {
+    return {
+      sourceUrl: fallbackArticleUrl,
+      sourceName: 'Wikipedia',
+    };
+  }
+  return { sourceUrl: '', sourceName: '' };
+}
+
 async function queryWikipediaAndCommonsForVerifiedEntity(
   query: string,
   entityProfile: VerifiedEntityProfile,
   subjectLabel: string
 ): Promise<ServerVisualImage[]> {
+  if (entityProfile.needsClarification || !entityProfile.canonicalName) {
+    return [];
+  }
+
   const images: ServerVisualImage[] = [];
   const seen = new Set<string>();
 
-  const addVerified = (img: ServerVisualImage) => {
+  const addVerified = (
+    img: Omit<ServerVisualImage, 'sourceVerified' | 'relevanceScore'>
+  ) => {
     if (!isValidPhotoUrl(img.url) || !isValidPhotoUrl(img.thumbnailUrl)) return;
-    if (img.width && img.height && (img.width < 100 || img.height < 100)) return;
-    if (!isImageRelevantToEntity(img, entityProfile)) return;
+    if (img.width && img.height && (img.width < 120 || img.height < 120)) return;
+    const score = scoreImageRelevanceToEntity(img, entityProfile);
+    if (score < MIN_IMAGE_RELEVANCE_SCORE) return;
     const key = canonicalImageKey(img.url);
     if (seen.has(key)) return;
     seen.add(key);
-    images.push(img);
+
+    const verifiedSource = resolveVerifiedImageSource(img.sourceUrl, img.sourceName);
+    images.push({
+      ...img,
+      sourceUrl: verifiedSource.sourceUrl,
+      sourceName: verifiedSource.sourceName,
+      sourceVerified: verifiedSource.sourceVerified,
+      relevanceScore: score,
+    });
   };
 
   try {
@@ -65,7 +112,7 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
             `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/\s+/g, '_'))}`
         );
 
-        const probeImg: ServerVisualImage = {
+        const probeImg = {
           id: `srv_wiki_${page.pageid || pageTitle}`,
           url: thumbUrl || 'https://upload.wikimedia.org/valid.jpg',
           thumbnailUrl: thumbUrl || 'https://upload.wikimedia.org/valid.jpg',
@@ -74,11 +121,12 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
           sourceUrl: pageUrl,
           sourceName: 'Wikipedia',
           subject: subjectLabel,
+          franchise: entityProfile.franchise,
           width: page?.thumbnail?.width,
           height: page?.thumbnail?.height,
         };
 
-        if (!isImageRelevantToEntity(probeImg, entityProfile)) {
+        if (scoreImageRelevanceToEntity(probeImg, entityProfile) < MIN_IMAGE_RELEVANCE_SCORE) {
           continue;
         }
 
@@ -92,10 +140,13 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
         }
       }
 
-      // Inspect media-list of top verified entity Wikipedia page
+      // Inspect media-list of top verified entity Wikipedia page without inheriting unrelated page titles
       const topVerifiedPage = verifiedPages[0];
-      if (topVerifiedPage?.title && images.length < 4) {
+      if (topVerifiedPage?.title && images.length < 3) {
         const encodedTitle = encodeURIComponent(String(topVerifiedPage.title).replace(/\s+/g, '_'));
+        const articleUrl = String(
+          topVerifiedPage.fullurl || `https://en.wikipedia.org/wiki/${encodedTitle}`
+        );
         const mediaRes = await fetch(
           `https://en.wikipedia.org/api/rest_v1/page/media-list/${encodedTitle}`,
           {
@@ -113,35 +164,34 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
             if (!bestSrc) continue;
             const fullUrl = bestSrc.startsWith('//') ? `https:${bestSrc}` : bestSrc;
             if (!isValidPhotoUrl(fullUrl)) continue;
-            const itemTitle = String(item?.title || '')
+            const rawFileTitle = String(item?.title || '');
+            const itemTitle = rawFileTitle
               .replace(/^File:/i, '')
               .replace(/\.[a-z0-9]+$/i, '')
               .replace(/[_-]+/g, ' ')
               .trim();
-            const captionText = String(
-              item?.caption?.text || itemTitle || topVerifiedPage.title
-            ).trim();
+            const captionText = String(item?.caption?.text || '').trim();
+            const sourceMeta = buildWikimediaFileSource(fullUrl, rawFileTitle, articleUrl);
 
             addVerified({
               id: `srv_wiki_media_${canonicalImageKey(fullUrl)}`,
               url: fullUrl,
               thumbnailUrl: fullUrl,
-              title: itemTitle || String(topVerifiedPage.title || subjectLabel),
-              caption: captionText.slice(0, 140),
-              sourceUrl: String(
-                topVerifiedPage.fullurl || `https://en.wikipedia.org/wiki/${encodedTitle}`
-              ),
-              sourceName: 'Wikipedia',
+              title: itemTitle,
+              caption: (captionText || itemTitle).slice(0, 140),
+              sourceUrl: sourceMeta.sourceUrl,
+              sourceName: sourceMeta.sourceName,
               subject: subjectLabel,
+              franchise: entityProfile.franchise,
             });
-            if (images.length >= 4) break;
+            if (images.length >= 3) break;
           }
         }
       }
     }
   } catch {}
 
-  if (images.length < 4) {
+  if (images.length < 3) {
     try {
       const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(
         `filetype:bitmap "${query}"`
@@ -158,6 +208,7 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
         for (const page of pages as any[]) {
           const info = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
           const thumbUrl = info?.thumburl || info?.url;
+          const descUrl = String(info?.descriptionurl || '');
           if (!thumbUrl || !isValidPhotoUrl(thumbUrl)) continue;
           const cleanTitle = String(page?.title || '')
             .replace(/^File:/i, '')
@@ -177,25 +228,28 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
             id: `srv_commons_${page.pageid || cleanTitle}`,
             url: info?.url && isValidPhotoUrl(info.url) ? info.url : thumbUrl,
             thumbnailUrl: thumbUrl,
-            title: cleanTitle || subjectLabel,
-            caption: (rawDesc || cleanTitle || subjectLabel).slice(0, 140),
-            sourceUrl: String(info?.descriptionurl || 'https://commons.wikimedia.org'),
-            sourceName: 'Wikimedia Commons',
+            title: cleanTitle,
+            caption: (rawDesc || cleanTitle).slice(0, 140),
+            sourceUrl: descUrl,
+            sourceName: descUrl ? 'Wikimedia Commons' : '',
             subject: subjectLabel,
+            franchise: entityProfile.franchise,
             width: info?.thumbwidth || info?.width,
             height: info?.thumbheight || info?.height,
           });
-          if (images.length >= 4) break;
+          if (images.length >= 3) break;
         }
       }
     } catch {}
   }
 
-  return images;
+  return images.sort((a, b) => b.relevanceScore - a.relevanceScore);
 }
 
 export interface SearchVerifiedEntityImagesParams {
   primarySubject?: string;
+  franchise?: string;
+  category?: VisualSubjectCategory;
   subjects?: string[];
   queries?: string[];
   requiredTokens?: string[];
@@ -219,7 +273,7 @@ export async function searchVerifiedEntityImages(
       }
     : paramsOrQueries || {};
 
-  const limit = Math.min(6, Math.max(1, params.limit || 4));
+  const limit = Math.min(4, Math.max(1, params.limit || 3));
   const primarySubject = String(params.primarySubject || params.queries?.[0] || '').trim();
   const subjects =
     Array.isArray(params.subjects) && params.subjects.length > 0
@@ -228,7 +282,21 @@ export async function searchVerifiedEntityImages(
         ? [primarySubject]
         : [];
 
-  const entityProfile = resolveVerifiedEntityProfile(primarySubject || subjects[0] || '');
+  const entityProfile = resolveVerifiedEntityProfile(
+    primarySubject || subjects[0] || '',
+    params.category || 'person',
+    undefined,
+    params.franchise
+  );
+
+  // Immediately reject ambiguous, placeholder, or unverified entities on the server
+  if (
+    !params.isComparison &&
+    (entityProfile.needsClarification || !entityProfile.canonicalName)
+  ) {
+    return [];
+  }
+
   const queries =
     Array.isArray(params.queries) && params.queries.length > 0
       ? params.queries
@@ -238,7 +306,7 @@ export async function searchVerifiedEntityImages(
 
   if (queries.length === 0) return [];
 
-  const cacheKey = `${entityProfile.canonicalName.toLowerCase()}::${queries.join('|').toLowerCase()}::${Boolean(params.isComparison)}`;
+  const cacheKey = `${entityProfile.canonicalName.toLowerCase()}::${(entityProfile.franchise || '').toLowerCase()}::${queries.join('|').toLowerCase()}::${Boolean(params.isComparison)}`;
   const cachedEntry = serverVisualCache.get(cacheKey);
   if (cachedEntry && Date.now() - cachedEntry.timestamp < SERVER_CACHE_TTL_MS) {
     return cachedEntry.images.slice(0, limit);
@@ -248,21 +316,36 @@ export async function searchVerifiedEntityImages(
   const seen = new Set<string>();
   const pushVerifiedUnique = (img: ServerVisualImage, targetProfile?: VerifiedEntityProfile) => {
     const profileToVerify = targetProfile || entityProfile;
-    if (!isImageRelevantToEntity(img, profileToVerify)) return;
+    const score = scoreImageRelevanceToEntity(img, profileToVerify);
+    if (score < MIN_IMAGE_RELEVANCE_SCORE) return;
     const key = canonicalImageKey(img.url);
     if (seen.has(key)) return;
     seen.add(key);
-    collected.push(img);
+    const verifiedSource = resolveVerifiedImageSource(img.sourceUrl, img.sourceName);
+    collected.push({
+      ...img,
+      sourceUrl: verifiedSource.sourceUrl,
+      sourceName: verifiedSource.sourceName,
+      sourceVerified: verifiedSource.sourceVerified,
+      relevanceScore: score,
+    });
   };
 
   if (params.isComparison && subjects.length >= 2) {
     const profiles = subjects.map((sub) => resolveVerifiedEntityProfile(sub));
+    if (profiles.some((p) => p.needsClarification || !p.canonicalName)) {
+      return [];
+    }
     const lists = await Promise.all(
       subjects.map((sub, idx) =>
-        queryWikipediaAndCommonsForVerifiedEntity(sub, profiles[idx], profiles[idx].canonicalName)
+        queryWikipediaAndCommonsForVerifiedEntity(
+          sub,
+          profiles[idx],
+          profiles[idx].displayName || profiles[idx].canonicalName
+        )
       )
     );
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       for (let sIdx = 0; sIdx < lists.length; sIdx++) {
         const list = lists[sIdx];
         if (list[i]) pushVerifiedUnique(list[i], profiles[sIdx]);
@@ -271,11 +354,11 @@ export async function searchVerifiedEntityImages(
       if (collected.length >= limit) break;
     }
   } else {
-    for (const q of queries.slice(0, 4)) {
+    for (const q of queries.slice(0, 3)) {
       const list = await queryWikipediaAndCommonsForVerifiedEntity(
         q,
         entityProfile,
-        entityProfile.canonicalName || primarySubject || q
+        entityProfile.displayName || entityProfile.canonicalName || primarySubject || q
       );
       for (const img of list) {
         pushVerifiedUnique(img, entityProfile);
@@ -285,14 +368,15 @@ export async function searchVerifiedEntityImages(
     }
   }
 
-  const finalImages = collected.slice(0, limit);
-  if (finalImages.length > 0) {
-    if (serverVisualCache.size >= MAX_SERVER_CACHE_SIZE) {
-      const oldestKey = serverVisualCache.keys().next().value;
-      if (oldestKey) serverVisualCache.delete(oldestKey);
-    }
-    serverVisualCache.set(cacheKey, { timestamp: Date.now(), images: finalImages });
+  const finalImages = collected
+    .sort((a, b) => b.relevanceScore - a.relevanceScore)
+    .slice(0, limit);
+
+  if (serverVisualCache.size >= MAX_SERVER_CACHE_SIZE) {
+    const oldestKey = serverVisualCache.keys().next().value;
+    if (oldestKey) serverVisualCache.delete(oldestKey);
   }
+  serverVisualCache.set(cacheKey, { timestamp: Date.now(), images: finalImages });
 
   return finalImages;
 }
