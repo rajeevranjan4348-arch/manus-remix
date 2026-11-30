@@ -28,9 +28,57 @@ export interface ImageGenerationRequest {
   useGoogleSearch?: boolean;
   useImageSearch?: boolean;
   referenceImages?: ReferenceImagePart[];
+  strictRealGeneration?: boolean;
   taskId?: string;
   signal?: AbortSignal;
   onActivity?: (event: AgentActivityEvent) => void;
+}
+
+export type ImageGenerationErrorCode =
+  | 'IMAGE_BACKEND_UNAVAILABLE'
+  | 'QUOTA_EXCEEDED'
+  | 'SAFETY_BLOCKED'
+  | 'GENERATION_FAILED'
+  | 'CANCELLED';
+
+export class ImageGenerationBackendError extends Error {
+  public readonly code: ImageGenerationErrorCode;
+  public readonly httpStatus: number;
+  public readonly retryable: boolean;
+
+  constructor(
+    message: string,
+    code: ImageGenerationErrorCode = 'GENERATION_FAILED',
+    httpStatus = 502,
+    retryable = true
+  ) {
+    super(message);
+    this.name = 'ImageGenerationBackendError';
+    this.code = code;
+    this.httpStatus = httpStatus;
+    this.retryable = retryable;
+  }
+}
+
+export interface ImageGenerationBackendStatus {
+  available: boolean;
+  configured: boolean;
+  provider: 'Google Gemini';
+  models: string[];
+  message: string;
+}
+
+export function getImageGenerationBackendStatus(): ImageGenerationBackendStatus {
+  const configured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  return {
+    available: configured,
+    configured,
+    provider: 'Google Gemini',
+    models: ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1'],
+    message: configured
+      ? 'Connected to Gemini image generation backend.'
+      : 'Image generation backend is not configured (GEMINI_API_KEY missing on server).',
+  };
 }
 
 export interface ImageGenerationResult {
@@ -522,7 +570,19 @@ export async function generateImageWithGemini(
   });
 
   const taskId = request.taskId || `img_task_${Date.now()}`;
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const strictRealGeneration = Boolean(request.strictRealGeneration);
+
+  if (!apiKey && strictRealGeneration) {
+    throw new ImageGenerationBackendError(
+      'Image generation service is not connected. Configure GEMINI_API_KEY on the backend to generate real AI images.',
+      'IMAGE_BACKEND_UNAVAILABLE',
+      503,
+      true
+    );
+  }
+
+  let lastModelError: { status?: number; message?: string } | null = null;
 
   if (apiKey) {
     const ai = new GoogleGenAI({
@@ -536,7 +596,12 @@ export async function generateImageWithGemini(
 
     for (const model of candidateModels) {
       if (request.signal?.aborted) {
-        throw new Error('Image generation cancelled by client');
+        throw new ImageGenerationBackendError(
+          'Image generation cancelled by client',
+          'CANCELLED',
+          499,
+          true
+        );
       }
 
       const activityHandle = agentActivityHub.startActivity(
@@ -641,9 +706,47 @@ export async function generateImageWithGemini(
         }
 
         activityHandle.fail(`Model ${model} returned no image inlineData; trying fallback`);
+        lastModelError = {
+          status: 502,
+          message: textParts.filter(Boolean).join(' ').trim() || `Model ${model} did not return an image for this prompt.`,
+        };
       } catch (err: any) {
+        const errStatus = Number(err?.status || err?.statusCode || 0) || undefined;
+        const errMessage = typeof err?.message === 'string' ? err.message : 'Image model request failed';
+        lastModelError = { status: errStatus, message: errMessage };
         activityHandle.fail(`Model ${model} unavailable (${err?.status || err?.code || 'fallback'})`);
       }
+    }
+
+    if (strictRealGeneration) {
+      const rawMsg = String(lastModelError?.message || '');
+      const isQuota =
+        lastModelError?.status === 429 || /quota|rate limit|resource_exhausted|429/i.test(rawMsg);
+      const isSafety = /safety|blocked|policy|prohibited/i.test(rawMsg);
+      if (isQuota) {
+        throw new ImageGenerationBackendError(
+          'Image generation rate limit or quota reached. Please wait a moment and try again.',
+          'QUOTA_EXCEEDED',
+          429,
+          true
+        );
+      }
+      if (isSafety) {
+        throw new ImageGenerationBackendError(
+          'This prompt could not be generated due to image safety filters. Try rephrasing your description.',
+          'SAFETY_BLOCKED',
+          422,
+          false
+        );
+      }
+      throw new ImageGenerationBackendError(
+        rawMsg || 'Unable to generate image from the AI backend right now. Please retry.',
+        'GENERATION_FAILED',
+        lastModelError?.status && lastModelError.status >= 400 && lastModelError.status < 600
+          ? lastModelError.status
+          : 502,
+        true
+      );
     }
 
     // Secondary Gemini Fallback: Ask a fast Gemini text model to author a custom SVG artwork when paid image models are not enabled on the current key

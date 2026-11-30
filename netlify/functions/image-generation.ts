@@ -1,5 +1,7 @@
 import {
   generateImageWithGemini,
+  getImageGenerationBackendStatus,
+  ImageGenerationBackendError,
   formatGeneratedImageMarkdown,
   extractReferenceImagesFromContent,
   parseAspectRatioFromPrompt,
@@ -21,19 +23,23 @@ const jsonResponse = (data: any, status = 200) =>
   });
 
 export default async (req: Request) => {
-  if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed. Use POST.', code: 'METHOD_NOT_ALLOWED' }, 405);
+  if (req.method === 'GET') {
+    return jsonResponse(getImageGenerationBackendStatus(), 200);
   }
 
-  const parsedBody = await parseJsonBodyLimited(req, 4 * 1024 * 1024);
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed. Use GET or POST.', code: 'METHOD_NOT_ALLOWED' }, 405);
+  }
+
+  const parsedBody = await parseJsonBodyLimited(req, 8 * 1024 * 1024);
   if (!parsedBody.ok) {
-    return jsonResponse({ error: parsedBody.error, code: parsedBody.code }, parsedBody.status);
+    return jsonResponse({ success: false, error: parsedBody.error, code: parsedBody.code }, parsedBody.status);
   }
 
   const body: any = parsedBody.value || {};
   const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   if (!rawPrompt) {
-    return jsonResponse({ error: 'An image prompt is required.', code: 'INVALID_PROMPT' }, 400);
+    return jsonResponse({ success: false, error: 'An image prompt is required.', code: 'INVALID_PROMPT' }, 400);
   }
 
   try {
@@ -48,7 +54,7 @@ export default async (req: Request) => {
             img.mimeType.startsWith('image/')
         )
       : [];
-    const referenceImages = [...explicitRefImages, ...inlineRefImages];
+    const referenceImages = [...explicitRefImages, ...inlineRefImages].slice(0, 6);
 
     const aspectRatio: SupportedAspectRatio =
       typeof body.aspectRatio === 'string' && body.aspectRatio.trim()
@@ -70,6 +76,7 @@ export default async (req: Request) => {
       useGoogleSearch: Boolean(body.useGoogleSearch),
       useImageSearch: Boolean(body.useImageSearch),
       referenceImages,
+      strictRealGeneration: Boolean(body.strictRealGeneration),
       taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
     });
 
@@ -87,10 +94,23 @@ export default async (req: Request) => {
       markdown: formatGeneratedImageMarkdown(result),
     });
   } catch (err: any) {
+    if (err instanceof ImageGenerationBackendError) {
+      return jsonResponse(
+        {
+          success: false,
+          code: err.code,
+          error: err.message,
+          retryable: err.retryable,
+        },
+        err.httpStatus
+      );
+    }
     return jsonResponse(
       {
         success: false,
+        code: 'GENERATION_FAILED',
         error: err?.message || 'Failed to generate image',
+        retryable: true,
       },
       500
     );

@@ -17,6 +17,8 @@ import {
 } from './server/modelIdentity';
 import {
   generateImageWithGemini,
+  getImageGenerationBackendStatus,
+  ImageGenerationBackendError,
   formatGeneratedImageMarkdown,
   extractReferenceImagesFromContent,
   parseAspectRatioFromPrompt,
@@ -1572,6 +1574,17 @@ function geminiApiPlugin(): Plugin {
 
         // Server-Side AI Image Generation & Editing Endpoint
         if (
+          req.method === 'GET' &&
+          (url === '/api/image-generation' ||
+            url === '/api/gemini/image' ||
+            url === '/.netlify/functions/image-generation')
+        ) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify(getImageGenerationBackendStatus()));
+          return;
+        }
+
+        if (
           req.method === 'POST' &&
           (url === '/api/image-generation' ||
             url === '/api/gemini/image' ||
@@ -1586,7 +1599,7 @@ function geminiApiPlugin(): Plugin {
               const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
               if (!rawPrompt) {
                 res.statusCode = 400;
-                res.end(JSON.stringify({ error: 'An image prompt is required.' }));
+                res.end(JSON.stringify({ success: false, code: 'INVALID_PROMPT', error: 'An image prompt is required.' }));
                 return;
               }
 
@@ -1601,7 +1614,7 @@ function geminiApiPlugin(): Plugin {
                       img.mimeType.startsWith('image/')
                   )
                 : [];
-              const referenceImages = [...explicitRefImages, ...inlineRefImages];
+              const referenceImages = [...explicitRefImages, ...inlineRefImages].slice(0, 6);
 
               const aspectRatio: SupportedAspectRatio =
                 typeof body.aspectRatio === 'string' && body.aspectRatio.trim()
@@ -1623,6 +1636,7 @@ function geminiApiPlugin(): Plugin {
                 useGoogleSearch: Boolean(body.useGoogleSearch),
                 useImageSearch: Boolean(body.useImageSearch),
                 referenceImages,
+                strictRealGeneration: Boolean(body.strictRealGeneration),
                 taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
               });
 
@@ -1642,8 +1656,27 @@ function geminiApiPlugin(): Plugin {
                 })
               );
             } catch (err: any) {
+              if (err instanceof ImageGenerationBackendError) {
+                res.statusCode = err.httpStatus;
+                res.end(
+                  JSON.stringify({
+                    success: false,
+                    code: err.code,
+                    error: err.message,
+                    retryable: err.retryable,
+                  })
+                );
+                return;
+              }
               res.statusCode = 500;
-              res.end(JSON.stringify({ error: err?.message || 'Failed to generate image' }));
+              res.end(
+                JSON.stringify({
+                  success: false,
+                  code: 'GENERATION_FAILED',
+                  error: err?.message || 'Failed to generate image',
+                  retryable: true,
+                })
+              );
             }
           });
           return;

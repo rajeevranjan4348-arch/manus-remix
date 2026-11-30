@@ -42,6 +42,7 @@ import {
   loadChatView,
   loadConnectorsStorePanel,
   loadHistoryPanel,
+  loadImageStudioPage,
   loadMyAIChat,
   loadSettingsModal,
   loadTagAnalyticsModal,
@@ -51,8 +52,9 @@ import {
 } from './lib/instantPreload';
 
 const ChatView = lazy(loadChatView);
-// Lazy-load Work Mode, E2B sandbox preview, editors, and heavy secondary panels (cached & pre-warmed)
+// Lazy-load Work Mode, Image Studio, E2B sandbox preview, editors, and heavy secondary panels (cached & pre-warmed)
 const WebsiteBuilderView = lazy(loadWebsiteBuilderView);
+const ImageStudioPage = lazy(loadImageStudioPage);
 const HistoryPanel = lazy(loadHistoryPanel);
 const SettingsModal = lazy(loadSettingsModal);
 const ConnectorsStorePanel = lazy(loadConnectorsStorePanel);
@@ -539,6 +541,7 @@ function AppContent() {
   ]);
 
   const isWebsiteActive = websiteTask !== null;
+  const isImageStudioRoute = location.pathname.startsWith('/images');
   const isHomePage = location.pathname === '/';
   const hasSentMessage = !isHomePage || isWebsiteActive || Boolean(agentTask.currentTask) || agentTask.messages.length > 0 || agentTask.isLoading;
 
@@ -575,7 +578,7 @@ function AppContent() {
             </span>
           </div>
         )}
-        {!isWebsiteActive && (
+        {!isWebsiteActive && !isImageStudioRoute && (
           <Topbar 
             onToggleSidebar={handleToggleSidebar}
             onOpenHistory={handleOpenHistory}
@@ -608,7 +611,7 @@ function AppContent() {
               <ErrorBoundary>
                 <Suspense fallback={<RouteLoadingFallback />}>
                   <Routes>
-                    <Route path="/" element={<Home onStartTask={handleStartTask} />} />
+                    <Route path="/" element={<Home onStartTask={handleStartTask} onResetWorkspace={handleReset} />} />
                     <Route 
                       path="/task/:taskId" 
                       element={
@@ -647,6 +650,14 @@ function AppContent() {
                       element={
                         <MyAIChat onBack={() => navigate('/')} />
                       } 
+                    />
+                    <Route
+                      path="/images"
+                      element={<ImageStudioPage />}
+                    />
+                    <Route
+                      path="/images/*"
+                      element={<ImageStudioPage />}
                     />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>

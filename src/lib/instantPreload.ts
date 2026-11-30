@@ -28,6 +28,10 @@ export const loadWebsiteBuilderView = createCachedLoader(() =>
   import('@/components/agent/WebsiteBuilderView').then((m) => ({ default: m.WebsiteBuilderView }))
 );
 
+export const loadImageStudioPage = createCachedLoader(() =>
+  import('@/components/image-studio/ImageStudioPage').then((m) => ({ default: m.ImageStudioPage }))
+);
+
 export const loadHistoryPanel = createCachedLoader(() =>
   import('@/components/history/HistoryPanel').then((m) => ({ default: m.HistoryPanel }))
 );
@@ -90,6 +94,10 @@ export function preloadChatView(): void {
 
 export function preloadHistoryPanel(): void {
   void loadHistoryPanel().catch(() => {});
+}
+
+export function preloadImageStudioPage(): void {
+  void loadImageStudioPage().catch(() => {});
 }
 
 export function preloadSettingsModal(): void {

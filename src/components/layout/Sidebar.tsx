@@ -24,7 +24,6 @@ import {
   FileType,
   Image as ImageIcon,
   SlidersHorizontal,
-  Monitor,
   Compass,
   Pin,
   PinOff,
@@ -75,7 +74,6 @@ import {
   removePinnedConversation,
   setConversationPinned,
 } from '@/lib/pinnedConversations';
-import { saveSharedFileToLibrary } from '@/lib/libraryStore';
 import { Project } from '@/types/project';
 import { getProjects, deleteProject, addTaskToProject } from '@/lib/projectStore';
 import {
@@ -98,6 +96,7 @@ import {
   preloadChatView,
   preloadConnectorsPanel,
   preloadHistoryPanel,
+  preloadImageStudioPage,
   preloadProjectModals,
   preloadSettingsModal,
   preloadTagAnalyticsModal,
@@ -108,11 +107,6 @@ const ProjectModal = React.lazy(loadProjectModal);
 const ProjectViewModal = React.lazy(loadProjectViewModal);
 const SettingsModal = React.lazy(loadSettingsModal);
 const TagAnalyticsModal = React.lazy(loadTagAnalyticsModal);
-const LiveScreenShareModal = React.lazy(() =>
-  import('@/components/screen/LiveScreenShareModal').then((m) => ({
-    default: m.LiveScreenShareModal,
-  }))
-);
 
 import type { ActiveWorkspacePanel } from '@/lib/panelNavigation';
 import {
@@ -217,7 +211,6 @@ export const Sidebar = React.memo(function Sidebar({
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isConnectorsOpen, setIsConnectorsOpen] = useState(false);
   const [isTagAnalyticsOpen, setIsTagAnalyticsOpen] = useState(false);
-  const [isRemoteOpen, setIsRemoteOpen] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState<{ id: string; title: string } | null>(null);
   const [taskToRename, setTaskToRename] = useState<{ id: string; title: string } | null>(null);
   const [newChatTitle, setNewChatTitle] = useState('');
@@ -637,12 +630,9 @@ export const Sidebar = React.memo(function Sidebar({
 
   const handleOpenImagesNavigation = () => {
     setActiveTab('images');
-    preloadHistoryPanel();
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('manus_open_history', { detail: { tab: 'photos' } }));
-    } else if (onOpenHistory) {
-      onOpenHistory();
-    }
+    preloadImageStudioPage();
+    triggerLightHaptic(8);
+    navigate('/images');
   };
 
   const handleOpenLibraryNavigation = () => {
@@ -653,11 +643,6 @@ export const Sidebar = React.memo(function Sidebar({
     } else if (onOpenHistory) {
       onOpenHistory();
     }
-  };
-
-  const handleOpenRemoteNavigation = () => {
-    setActiveTab('remote');
-    setIsRemoteOpen(true);
   };
 
   const handleOpenConnectorsNavigation = () => {
@@ -691,7 +676,8 @@ export const Sidebar = React.memo(function Sidebar({
   };
 
   const preloadNavItem = (itemId: string) => {
-    if (itemId === 'images' || itemId === 'library') preloadHistoryPanel();
+    if (itemId === 'images') preloadImageStudioPage();
+    else if (itemId === 'library') preloadHistoryPanel();
     else if (itemId === 'customize') preloadSettingsModal();
     else if (itemId === 'projects') preloadProjectModals();
     else if (itemId === 'explore') preloadConnectorsPanel();
@@ -727,13 +713,6 @@ export const Sidebar = React.memo(function Sidebar({
       closesOnMobile: false,
     },
     {
-      id: 'remote',
-      label: 'Remote',
-      icon: Monitor,
-      action: handleOpenRemoteNavigation,
-      closesOnMobile: true,
-    },
-    {
       id: 'explore',
       label: 'Explore',
       icon: Compass,
@@ -750,16 +729,13 @@ export const Sidebar = React.memo(function Sidebar({
       return activePanel === 'history' && activeTab === 'library';
     }
     if (itemId === 'images') {
-      return activePanel === 'history' && activeTab === 'images';
+      return location.pathname.startsWith('/images');
     }
     if (itemId === 'customize') {
       return isSettingsRouteActive && activeTab === 'customize';
     }
     if (itemId === 'projects') {
       return showAllProjects || Boolean(activeProjectId);
-    }
-    if (itemId === 'remote') {
-      return isRemoteOpen;
     }
     return false;
   };
@@ -1887,17 +1863,6 @@ export const Sidebar = React.memo(function Sidebar({
           <TagAnalyticsModal
             isOpen={isTagAnalyticsOpen}
             onClose={() => setIsTagAnalyticsOpen(false)}
-          />
-        )}
-        {isRemoteOpen && (
-          <LiveScreenShareModal
-            isOpen={isRemoteOpen}
-            onClose={() => setIsRemoteOpen(false)}
-            onCapture={(file) => {
-              void saveSharedFileToLibrary(file)
-                .then(() => toast.success('Screen capture saved to Library'))
-                .catch(() => toast.error('Could not save screen capture'));
-            }}
           />
         )}
       </React.Suspense>

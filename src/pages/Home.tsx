@@ -26,7 +26,8 @@ import {
   Minimize2,
   BookOpen,
   Image as ImageIcon,
-  Telescope
+  Telescope,
+  RefreshCw
 } from 'lucide-react';
 import { Plus, ArrowUp } from 'pulsoicon-react';
 import { cn } from '@/lib/utils';
@@ -79,9 +80,13 @@ import {
   preloadChatView,
 } from '@/lib/instantPreload';
 import {
+  clearScreenScrollPosition,
   createActionTapGuard,
+  evaluatePullToRefreshGesture,
   getScreenScrollPosition,
+  isWithinHorizontalScrollable,
   saveScreenScrollPosition,
+  triggerLightHaptic,
 } from '@/lib/touchOptimization';
 
 const ConnectorsStorePanel = React.lazy(loadConnectorsStorePanel);
@@ -160,11 +165,12 @@ const CHART_TYPES = [
 
 interface HomeProps {
   onStartTask: (prompt: string, options: any) => void;
+  onResetWorkspace?: () => void;
   personality?: PersonalityMode;
   onPersonalityChange?: (mode: PersonalityMode) => void;
 }
 
-export function Home({ onStartTask, personality, onPersonalityChange }: HomeProps) {
+export function Home({ onStartTask, onResetWorkspace, personality, onPersonalityChange }: HomeProps) {
   const prefersReducedMotion = useReducedMotion();
   const initialSettings = getSettings();
   const [prompt, setPrompt] = useState<string>(() => getDraftPrompt());
@@ -774,6 +780,177 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
     };
   }, []);
 
+  const [pullToRefresh, setPullToRefresh] = useState({
+    active: false,
+    pullDistancePx: 0,
+    readyToTrigger: false,
+    progress: 0,
+  });
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const pullRefreshingRef = useRef(false);
+  const pullTimerRef = useRef<number | null>(null);
+
+  const resetHomeWorkspace = React.useCallback(() => {
+    if (isListening) {
+      window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
+    }
+    clearDraftPrompt();
+    setPrompt('');
+    speechBasePromptRef.current = '';
+    setInterimSpeech('');
+    setIsListening(false);
+    setIsVideoSearchTriggerActive(false);
+    setIsExpanded(false);
+    setUploadedFile(null);
+    setFileData(null);
+    clearHomeAttachments(true);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    setActiveIntent(null);
+    setSelectedFormat(null);
+    setSelectedChart(null);
+    setIsThinkHarder(false);
+    setActiveComposerTool(null);
+    setIsDeepResearchMode(false);
+    setIsStudyMode(false);
+    setStudySource(null);
+    setActiveConnectorTags([]);
+    setShowMentionPicker(false);
+    setMentionQuery('');
+    setMentionIndex(0);
+    setToolStates(createInitialToolStates());
+    setShowIndiaClock(false);
+    setManualOverrideState(null);
+    setIsHappyExpression(false);
+    clearScreenScrollPosition('screen:home');
+    containerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    onResetWorkspace?.();
+    triggerLightHaptic(14);
+    toast.success('Workspace refreshed');
+  }, [clearHomeAttachments, isListening, onResetWorkspace]);
+
+  React.useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    let tracking = false;
+    let startX = 0;
+    let startY = 0;
+    let readyToTrigger = false;
+    let didTriggerThresholdHaptic = false;
+
+    const resetPullVisuals = () => {
+      tracking = false;
+      readyToTrigger = false;
+      didTriggerThresholdHaptic = false;
+      setPullToRefresh((prev) =>
+        prev.active || prev.pullDistancePx !== 0 || prev.readyToTrigger
+          ? { active: false, pullDistancePx: 0, readyToTrigger: false, progress: 0 }
+          : prev
+      );
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (pullRefreshingRef.current || e.touches.length !== 1 || el.scrollTop > 1) {
+        tracking = false;
+        return;
+      }
+      if (isWithinHorizontalScrollable(e.target)) {
+        tracking = false;
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [data-testid="message-context-menu"]'
+        )
+      ) {
+        tracking = false;
+        return;
+      }
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      readyToTrigger = false;
+      didTriggerThresholdHaptic = false;
+      tracking = true;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking || pullRefreshingRef.current || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const evaluation = evaluatePullToRefreshGesture({
+        scrollTop: el.scrollTop,
+        deltaX: touch.clientX - startX,
+        deltaY: touch.clientY - startY,
+        isRefreshing: pullRefreshingRef.current,
+      });
+
+      if (!evaluation.active) {
+        if (readyToTrigger || el.scrollTop > 1) {
+          resetPullVisuals();
+        }
+        return;
+      }
+
+      if (evaluation.readyToTrigger && !didTriggerThresholdHaptic) {
+        didTriggerThresholdHaptic = true;
+        triggerLightHaptic(8);
+      } else if (!evaluation.readyToTrigger) {
+        didTriggerThresholdHaptic = false;
+      }
+
+      readyToTrigger = evaluation.readyToTrigger;
+      setPullToRefresh(evaluation);
+    };
+
+    const onTouchEnd = () => {
+      if (!tracking) return;
+      const shouldTrigger = readyToTrigger && !pullRefreshingRef.current;
+      tracking = false;
+      readyToTrigger = false;
+      didTriggerThresholdHaptic = false;
+
+      if (!shouldTrigger) {
+        setPullToRefresh({ active: false, pullDistancePx: 0, readyToTrigger: false, progress: 0 });
+        return;
+      }
+
+      pullRefreshingRef.current = true;
+      setIsPullRefreshing(true);
+      setPullToRefresh({ active: true, pullDistancePx: 52, readyToTrigger: true, progress: 1 });
+      resetHomeWorkspace();
+
+      if (pullTimerRef.current) {
+        window.clearTimeout(pullTimerRef.current);
+      }
+      pullTimerRef.current = window.setTimeout(() => {
+        pullRefreshingRef.current = false;
+        setIsPullRefreshing(false);
+        setPullToRefresh({ active: false, pullDistancePx: 0, readyToTrigger: false, progress: 0 });
+      }, 360);
+    };
+
+    const onTouchCancel = () => {
+      resetPullVisuals();
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+      if (pullTimerRef.current) {
+        window.clearTimeout(pullTimerRef.current);
+      }
+    };
+  }, [resetHomeWorkspace]);
+
   const handleStart = (overridePrompt?: string | React.MouseEvent) => {
     if (!startTapGuardRef.current.canFire()) return;
     if (hasHomeUploading) {
@@ -894,13 +1071,61 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
     chatWorkMode,
   });
 
+  const showPullIndicator = pullToRefresh.active || isPullRefreshing;
+  const contentPullOffsetPx =
+    !prefersReducedMotion && showPullIndicator
+      ? isPullRefreshing
+        ? 44
+        : Math.round(pullToRefresh.pullDistancePx * 0.65)
+      : 0;
+
   return (
     <div
       ref={containerRef}
+      data-pull-refreshing={isPullRefreshing ? 'true' : 'false'}
       style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
-      className="w-full h-full overflow-y-auto overscroll-y-contain touch-pan-y flex flex-col items-center px-4 py-6 sm:px-6 md:py-10 bg-manus-cream dark:bg-background"
+      className="relative w-full h-full overflow-y-auto overscroll-y-contain touch-pan-y flex flex-col items-center px-4 py-6 sm:px-6 md:py-10 bg-manus-cream dark:bg-background"
     >
-      <div className="w-full max-w-4xl space-y-5 sm:space-y-7 my-auto">
+      {showPullIndicator && (
+        <div
+          data-testid="home-pull-to-refresh-indicator"
+          role="status"
+          aria-live="polite"
+          style={{
+            transform: `translate3d(-50%, ${Math.max(8, Math.min(28, Math.round(pullToRefresh.pullDistancePx * 0.35)))}px, 0)`,
+            opacity: isPullRefreshing ? 1 : Math.min(1, Math.max(0.25, pullToRefresh.progress)),
+          }}
+          className="pointer-events-none fixed left-1/2 top-14 z-30 inline-flex items-center gap-2 rounded-full border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF]/95 dark:bg-[#171717]/95 px-3.5 py-1.5 text-xs font-medium text-[#000000] dark:text-[#FFFFFF] shadow-md backdrop-blur-md will-change-transform"
+        >
+          <RefreshCw
+            className={cn('h-3.5 w-3.5 shrink-0', isPullRefreshing && 'animate-spin')}
+            style={
+              isPullRefreshing
+                ? undefined
+                : { transform: `rotate(${Math.round(pullToRefresh.progress * 180)}deg)` }
+            }
+          />
+          <span>
+            {isPullRefreshing
+              ? 'Resetting workspace...'
+              : pullToRefresh.readyToTrigger
+                ? 'Release to clear workspace'
+                : 'Pull to reset workspace'}
+          </span>
+        </div>
+      )}
+
+      <div
+        style={
+          contentPullOffsetPx > 0
+            ? { transform: `translate3d(0, ${contentPullOffsetPx}px, 0)` }
+            : undefined
+        }
+        className={cn(
+          'w-full max-w-4xl space-y-5 sm:space-y-7 my-auto will-change-transform',
+          !pullToRefresh.active && 'transition-transform duration-200 ease-out motion-reduce:transition-none'
+        )}
+      >
         <div className="flex flex-col items-center animate-on-load" aria-label="Deku AI robot assistant">
           <div
             className="relative shrink-0 cursor-pointer select-none manus-hero-float"

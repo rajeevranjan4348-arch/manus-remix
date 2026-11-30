@@ -112,20 +112,19 @@ describe('Premium ChatGPT-Style Sidebar Architecture & UX Specification', () => 
     expect(sidebarSrc).toContain('placeholder="Search chats..."');
   });
 
-  it('renders the 6 main navigation items in exact order with large outlined icons and real handlers', () => {
+  it('renders the 5 main navigation items in exact order without Remote, with large outlined icons and real handlers', () => {
     const imagesIdx = sidebarSrc.indexOf("label: 'Images'");
     const libraryIdx = sidebarSrc.indexOf("label: 'Library'");
     const customizeIdx = sidebarSrc.indexOf("label: 'Customize'");
     const projectsIdx = sidebarSrc.indexOf("label: 'Projects'");
-    const remoteIdx = sidebarSrc.indexOf("label: 'Remote'");
     const exploreIdx = sidebarSrc.indexOf("label: 'Explore'");
 
     expect(imagesIdx).toBeGreaterThan(-1);
     expect(libraryIdx).toBeGreaterThan(imagesIdx);
     expect(customizeIdx).toBeGreaterThan(libraryIdx);
     expect(projectsIdx).toBeGreaterThan(customizeIdx);
-    expect(remoteIdx).toBeGreaterThan(projectsIdx);
-    expect(exploreIdx).toBeGreaterThan(remoteIdx);
+    expect(exploreIdx).toBeGreaterThan(projectsIdx);
+    expect(sidebarSrc).not.toContain("label: 'Remote'");
 
     // Icon & typography sizing
     expect(sidebarSrc).toContain('size={28}');
@@ -133,10 +132,9 @@ describe('Premium ChatGPT-Style Sidebar Architecture & UX Specification', () => 
     expect(sidebarSrc).toContain('min-h-[54px]');
 
     // Real functional wiring
-    expect(sidebarSrc).toContain("detail: { tab: 'photos' }");
+    expect(sidebarSrc).toContain("navigate('/images')");
     expect(sidebarSrc).toContain("detail: { tab: 'all' }");
     expect(sidebarSrc).toContain("detail: { tab: 'personalization' }");
-    expect(sidebarSrc).toContain('LiveScreenShareModal');
     expect(sidebarSrc).toContain('handleOpenConnectorsNavigation');
   });
 
