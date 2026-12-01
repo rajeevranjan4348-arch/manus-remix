@@ -102,6 +102,24 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
       pages.sort((a: any, b: any) => (a?.index ?? 99) - (b?.index ?? 99));
 
       const verifiedPages: any[] = [];
+      const normalizePageKey = (value: string) =>
+        String(value || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const allowedPageTitles = new Set<string>(
+        [
+          entityProfile.canonicalName,
+          entityProfile.displayName,
+          entityProfile.portrayedBy || '',
+          query,
+          ...(entityProfile.searchQueries || []),
+          ...(entityProfile.requiredTokens || []),
+        ]
+          .map(normalizePageKey)
+          .filter(Boolean)
+      );
 
       for (const page of pages as any[]) {
         const thumbUrl = page?.thumbnail?.source;
@@ -111,6 +129,17 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
           page?.fullurl ||
             `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/\s+/g, '_'))}`
         );
+
+        const strippedPageTitle = normalizePageKey(
+          pageTitle.replace(/\s*\([^)]*\)\s*$/g, '')
+        );
+        if (
+          entityProfile.category === 'person' &&
+          strippedPageTitle &&
+          !allowedPageTitles.has(strippedPageTitle)
+        ) {
+          continue;
+        }
 
         const probeImg = {
           id: `srv_wiki_${page.pageid || pageTitle}`,
@@ -173,7 +202,7 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
             const captionText = String(item?.caption?.text || '').trim();
             const sourceMeta = buildWikimediaFileSource(fullUrl, rawFileTitle, articleUrl);
 
-            addVerified({
+            const mediaCandidate = {
               id: `srv_wiki_media_${canonicalImageKey(fullUrl)}`,
               url: fullUrl,
               thumbnailUrl: fullUrl,
@@ -183,7 +212,17 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
               sourceName: sourceMeta.sourceName,
               subject: subjectLabel,
               franchise: entityProfile.franchise,
-            });
+            };
+
+            const minMediaScore =
+              entityProfile.category === 'person' || entityProfile.category === 'character'
+                ? 78
+                : MIN_IMAGE_RELEVANCE_SCORE;
+            if (scoreImageRelevanceToEntity(mediaCandidate, entityProfile) < minMediaScore) {
+              continue;
+            }
+
+            addVerified(mediaCandidate);
             if (images.length >= 3) break;
           }
         }

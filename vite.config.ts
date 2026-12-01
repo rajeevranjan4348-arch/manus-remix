@@ -2100,7 +2100,10 @@ export default defineConfig({
   build: {
     target: 'esnext',
     cssCodeSplit: true,
+    sourcemap: false,
+    reportCompressedSize: false,
     rollupOptions: {
+      maxParallelFileOps: 4,
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
@@ -2118,9 +2121,6 @@ export default defineConfig({
           }
           if (id.includes('recharts') || id.includes('d3-')) {
             return 'vendor-charts';
-          }
-          if (id.includes('shiki') || id.includes('prism') || id.includes('katex')) {
-            return 'vendor-syntax';
           }
         },
       },

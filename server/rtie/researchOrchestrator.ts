@@ -35,6 +35,7 @@ export interface OrchestrateResearchOptions {
   bypassCache?: boolean;
   includeGoogleGroundingFetch?: boolean;
   videoSearchContext?: VideoSearchQueryContext;
+  conversationHistory?: Array<{ role: string; content: string }>;
   onProgress?: (event: ResearchProgressEvent) => void;
 }
 
@@ -63,10 +64,24 @@ export async function orchestrateRealtimeResearch(
     }
   };
 
+  const isExplicitSearchGrounding =
+    Boolean(options.includeGoogleGroundingFetch) ||
+    /\[MODE:GOOGLE_SEARCH_GROUNDING\]/i.test(rawQuery);
+  const cleanedRawQuery = String(rawQuery || '')
+    .replace(/\[MODE:GOOGLE_SEARCH_GROUNDING\]\s*/gi, '')
+    .trim();
+
   // Stage 1: Understanding the question
-  const route = routeQueryIntent(rawQuery, {
+  const route = routeQueryIntent(cleanedRawQuery || rawQuery, {
     videoSearchContext: options.videoSearchContext,
+    conversationHistory: options.conversationHistory,
   });
+  if (isExplicitSearchGrounding && !route.requiresLiveResearch) {
+    route.requiresLiveResearch = true;
+    if (route.searchQueries.length === 0 && (cleanedRawQuery || rawQuery).trim()) {
+      route.searchQueries = [(cleanedRawQuery || rawQuery).trim()];
+    }
+  }
   emitStage(
     'understanding_question',
     'Understanding the question',
@@ -142,7 +157,13 @@ export async function orchestrateRealtimeResearch(
   );
 
   // Stage 4: Verifying facts
-  const verification = verifyAndRankSources(rawResults, route.freshnessTtlMs, nowMs);
+  const queryVerificationContext = [rawQuery, ...(route.searchQueries || [])].join(' ');
+  const verification = verifyAndRankSources(
+    rawResults,
+    route.freshnessTtlMs,
+    nowMs,
+    queryVerificationContext
+  );
   emitStage(
     'verifying_facts',
     'Verifying facts',
@@ -219,8 +240,10 @@ export async function orchestrateRealtimeResearch(
 
   contextBlocks.push(
     `\n[RTIE STRICT CITATION & HONESTY RULES]\n` +
+      `- Start with a direct, accurate answer to the user's exact question in the very first sentence.\n` +
       `- Ground your response in the verified live sources above and Google Search grounding.\n` +
       `- Include clickable markdown links to the verified source URLs.\n` +
+      `- Never replace a direct answer with a generic Wikipedia article summary or "List of..." dump.\n` +
       `- Never fabricate URLs, citations, publication dates, or software versions.\n` +
       `- If live sources do not contain the exact answer, clearly state what was verified and what remains uncertain.`
   );
@@ -272,7 +295,14 @@ export async function orchestrateRealtimeResearch(
         .join('\n') +
       citationsMarkdown;
   } else if (verification.verifiedSources.length > 0) {
+    const nonListPrimary =
+      verification.verifiedSources.find((s) => !/^List\s+of\s+/i.test(s.title)) ||
+      verification.verifiedSources[0];
+    const leadParagraph = nonListPrimary?.snippet
+      ? `**${nonListPrimary.title}** — ${nonListPrimary.snippet}\n\n`
+      : '';
     directFallbackMarkdown =
+      leadParagraph +
       `### Verified Real-Time Research (${route.category.replace(/_/g, ' ')})\n\n` +
       verification.verifiedSources
         .slice(0, 5)

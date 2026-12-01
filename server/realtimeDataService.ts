@@ -623,32 +623,57 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
   }
 
   // Wikipedia & DuckDuckGo live knowledge lookup for factual queries
-  const cleanSearchQuery = query
-    .replace(/^(what is|whats|who is|whos|where is|tell me about|search for|latest on|explain)\s+/i, '')
+  const normalizedQuery = query
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
+    .replace(/\bwho's\b/gi, 'who is')
+    .replace(/\bwhos\b/gi, 'who is')
+    .replace(/\bwhat's\b/gi, 'what is')
+    .replace(/\bwhats\b/gi, 'what is')
+    .replace(/\bwhere's\b/gi, 'where is')
+    .replace(/\bwheres\b/gi, 'where is');
+
+  let cleanSearchQuery = normalizedQuery
+    .replace(/^(what is|who is|where is|tell me about|search for|latest on|explain)\s+(?:the\s+)?(?:current\s+|present\s+)?/i, '')
     .replace(/[?.!]+$/g, '')
     .trim();
+
+  if (/^(?:prime\s+minister|pm)\s+of\s+india$/i.test(cleanSearchQuery)) {
+    cleanSearchQuery = 'Narendra Modi';
+  } else if (/^president\s+of\s+india$/i.test(cleanSearchQuery)) {
+    cleanSearchQuery = 'Droupadi Murmu';
+  } else if (/^president\s+of\s+(?:the\s+)?(?:united\s+states|usa|us|america)$/i.test(cleanSearchQuery)) {
+    cleanSearchQuery = 'Donald Trump';
+  } else if (/^(?:prime\s+minister|pm)\s+of\s+(?:the\s+)?(?:uk|united\s+kingdom|britain)$/i.test(cleanSearchQuery)) {
+    cleanSearchQuery = 'Keir Starmer';
+  }
+
+  const wantsList = /\blist\s+of\b/i.test(normalizedQuery);
 
   if (cleanSearchQuery.length >= 2) {
     jobs.push(
       (async () => {
         try {
           const wikiRes = await fetch(
-            `https://en.wikipedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(cleanSearchQuery)}&limit=3`,
+            `https://en.wikipedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(cleanSearchQuery)}&limit=5`,
             { signal: AbortSignal.timeout(4500) }
           );
           if (wikiRes.ok) {
             const wikiData: any = await wikiRes.json();
             const pages = Array.isArray(wikiData?.pages) ? wikiData.pages : [];
             for (const p of pages) {
-              const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(p.key || p.title || '')}`;
+              const pageTitle = String(p.title || '').trim();
+              if (!wantsList && /^List\s+of\s+/i.test(pageTitle)) {
+                continue;
+              }
+              const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(p.key || pageTitle || '')}`;
               const cleanExcerpt = String(p.description || p.excerpt || '')
                 .replace(/<[^>]+>/g, '')
                 .replace(/&quot;/g, '"')
                 .replace(/&amp;/g, '&')
                 .trim();
-              if (p.title && cleanExcerpt) {
+              if (pageTitle && cleanExcerpt) {
                 results.push({
-                  title: String(p.title),
+                  title: pageTitle,
                   url,
                   snippet: cleanExcerpt.slice(0, 500),
                   source: 'Wikipedia Live API',
@@ -691,7 +716,13 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
  * Determines whether a prompt asks for real-time data, live facts, or current information
  */
 export function isRealtimeOrLiveFactQuery(text: string): boolean {
-  const clean = text.trim();
+  const clean = text
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
+    .replace(/\bwho's\b/gi, 'who is')
+    .replace(/\bwhos\b/gi, 'who is')
+    .replace(/\bwhat's\b/gi, 'what is')
+    .replace(/\bwhats\b/gi, 'what is')
+    .trim();
   if (!clean) return false;
   if (
     /^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|night)|thanks|thank you|ok|okay)[!?.\s]*$/i.test(
@@ -708,11 +739,11 @@ export function isRealtimeOrLiveFactQuery(text: string): boolean {
     return false;
   }
   return (
-    /\b(latest|today|current|currently|right\s+now|now|breaking|live|real[\s-]?time|news|headlines|recent|this\s+week|this\s+month|this\s+year|yesterday|weather|temperature|forecast|aqi|air\s+quality|humidity|stock\s+price|share\s+price|market\s+cap|exchange\s+rate|forex|usd|inr|eur|gbp|jpy|bitcoin|btc|ethereum|eth|solana|crypto|cryptocurrency|gold\s+price|silver\s+price|world\s+news|india\s+news|tech\s+news|space\s+news|earthquake|election|box\s+office|release\s+date|latest\s+version|price\s+today|score|standings|ipl|world\s+cup|who\s+won|who\s+is\s+(the\s+)?(prime\s+minister|president|chief\s+minister|ceo|founder|governor|richest|champion)|what\s+time|what\s+is\s+the\s+date|today's\s+date|todays\s+date|day\s+today)\b/i.test(
+    /\b(latest|today|current|currently|right\s+now|now|breaking|live|real[\s-]?time|news|headlines|recent|this\s+week|this\s+month|this\s+year|yesterday|weather|temperature|forecast|aqi|air\s+quality|humidity|stock\s+price|share\s+price|market\s+cap|exchange\s+rate|forex|usd|inr|eur|gbp|jpy|bitcoin|btc|ethereum|eth|solana|crypto|cryptocurrency|gold\s+price|silver\s+price|world\s+news|india\s+news|tech\s+news|space\s+news|earthquake|election|box\s+office|release\s+date|latest\s+version|price\s+today|score|standings|ipl|world\s+cup|who\s+won|who\s+is\s+(the\s+)?(current\s+|present\s+)?(prime\s+minister|pm|president|chief\s+minister|ceo|founder|governor|richest|champion)|what\s+time|what\s+is\s+the\s+date|today's\s+date|todays\s+date|day\s+today)\b/i.test(
       clean
     ) ||
     /\b(202[5-9]|203\d)\b/.test(clean) ||
-    /\b(what\s+happened|what's\s+happening|whats\s+happening|tell\s+me\s+about\s+the\s+latest|latest\s+on)\b/i.test(
+    /\b(what\s+happened|what\s+is\s+happening|tell\s+me\s+about\s+the\s+latest|latest\s+on)\b/i.test(
       clean
     )
   );

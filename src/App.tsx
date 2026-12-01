@@ -91,7 +91,7 @@ function TaskView({
   onReset: () => void 
 }) {
   const { taskId } = useParams();
-  const { loadTask, resetTask, stopTask, currentTask, messages, steps, reorderSteps, result, chartData, taskStatus, phase, exportToPDF, sendMessage, editMessage, appendVoiceExchange, isLoading, activities } = useAgentTaskResult;
+  const { loadTask, resetTask, stopTask, currentTask, messages, steps, reorderSteps, result, chartData, taskStatus, phase, exportToPDF, sendMessage, editMessage, reactToMessage, messageReactions, appendVoiceExchange, isLoading, activities } = useAgentTaskResult;
   const activeTaskId = taskId || useAgentTaskResult.taskId || '';
 
   useEffect(() => {
@@ -132,6 +132,8 @@ function TaskView({
               onExport={exportToPDF}
               onSubmit={sendMessage}
               onEditMessage={editMessage}
+              messageReactions={messageReactions}
+              onReactToMessage={reactToMessage}
               onVoiceExchangeComplete={appendVoiceExchange}
               onStop={stopTask}
               isLoading={isLoading}

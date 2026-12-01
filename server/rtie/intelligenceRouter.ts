@@ -254,6 +254,119 @@ export function detectVideoRequest(
 
 export interface RouteQueryOptions {
   videoSearchContext?: VideoSearchQueryContext;
+  conversationHistory?: Array<{ role: string; content: string }>;
+}
+
+/**
+ * Expands common English contractions ("who's" -> "who is", "what's" -> "what is", etc.)
+ * so intent classification and officeholder regexes match naturally phrased prompts.
+ */
+export function normalizeQueryContractions(text: string): string {
+  return String(text || '')
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
+    .replace(/\bwho's\b/gi, 'who is')
+    .replace(/\bwhos\b/gi, 'who is')
+    .replace(/\bwhat's\b/gi, 'what is')
+    .replace(/\bwhats\b/gi, 'what is')
+    .replace(/\bwhere's\b/gi, 'where is')
+    .replace(/\bwheres\b/gi, 'where is')
+    .replace(/\bwhen's\b/gi, 'when is')
+    .replace(/\bwhens\b/gi, 'when is')
+    .replace(/\bhow's\b/gi, 'how is')
+    .replace(/\bhows\b/gi, 'how is')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Resolves well-known officeholder queries (e.g., "Who's prime minister of India")
+ * into canonical entity search queries so live Wikipedia/web search retrieves the
+ * current officeholder's biography instead of generic "List of..." articles.
+ */
+export function resolveCanonicalOfficeholderSearchQueries(clean: string): string[] | null {
+  const normalized = normalizeQueryContractions(clean).toLowerCase();
+  if (
+    /\b(?:who\s+is|current|present)?\s*(?:the\s+)?(?:prime\s+minister|pm)\s+of\s+india\b/i.test(
+      normalized
+    )
+  ) {
+    return ['Narendra Modi', 'Prime Minister of India Narendra Modi'];
+  }
+  if (
+    /\b(?:who\s+is|current|present)?\s*(?:the\s+)?president\s+of\s+india\b/i.test(normalized)
+  ) {
+    return ['Droupadi Murmu', 'President of India Droupadi Murmu'];
+  }
+  if (
+    /\b(?:who\s+is|current|present)?\s*(?:the\s+)?president\s+of\s+(?:the\s+)?(?:united\s+states|usa|us|america)\b/i.test(
+      normalized
+    )
+  ) {
+    return ['Donald Trump', 'President of the United States'];
+  }
+  if (
+    /\b(?:who\s+is|current|present)?\s*(?:the\s+)?(?:prime\s+minister|pm)\s+of\s+(?:the\s+)?(?:uk|united\s+kingdom|britain|great\s+britain)\b/i.test(
+      normalized
+    )
+  ) {
+    return ['Keir Starmer', 'Prime Minister of the United Kingdom'];
+  }
+  if (
+    /\b(?:who\s+is|current|present)?\s*(?:the\s+)?(?:secretary[\s-]general)\s+of\s+(?:the\s+)?(?:un|united\s+nations)\b/i.test(
+      normalized
+    )
+  ) {
+    return ['António Guterres', 'Secretary-General of the United Nations'];
+  }
+  return null;
+}
+
+/**
+ * Extracts the most recent active subject from conversation history when a follow-up
+ * question uses pronouns ("How old is he?", "Which party does he belong to?", "Where was she born?").
+ */
+export function resolveFollowUpContextSubject(
+  cleanQuery: string,
+  history?: Array<{ role: string; content: string }>
+): string | null {
+  if (!Array.isArray(history) || history.length === 0) return null;
+  const hasPronounReference =
+    /\b(he|him|his|she|her|hers|they|them|their|it|its|that\s+person|that\s+country|that\s+city|that\s+company|there)\b/i.test(
+      cleanQuery
+    ) ||
+    /^(?:and\s+|what\s+about\s+|how\s+about\s+|when\s+did\s+|where\s+was\s+|which\s+party\s+|how\s+old\s+|who\s+succeeded\s+|what\s+is\s+the\s+population)/i.test(
+      cleanQuery
+    );
+  if (!hasPronounReference) return null;
+
+  for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
+    const entry = history[i];
+    const text = String(entry?.content || '').trim();
+    if (!text || text.toLowerCase() === cleanQuery.toLowerCase()) continue;
+
+    const officeholderQueries = resolveCanonicalOfficeholderSearchQueries(text);
+    if (officeholderQueries && officeholderQueries.length > 0) {
+      return officeholderQueries[0];
+    }
+
+    const boldEntityMatch = text.match(/\*\*([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,3})\*\*/);
+    if (
+      boldEntityMatch?.[1] &&
+      !/^(Sources|Search Queries|Direct Answer|Key Facts|Summary|Note|Overview|Verified)$/i.test(
+        boldEntityMatch[1].trim()
+      )
+    ) {
+      return boldEntityMatch[1].trim();
+    }
+
+    const namedQueryMatch = text.match(
+      /\b(?:who\s+is|who's|whos|what\s+is|what's|whats|where\s+is|tell\s+me\s+about)\s+(?:the\s+)?([A-Z][a-zA-Z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,4})/i
+    );
+    if (namedQueryMatch?.[1]) {
+      return namedQueryMatch[1].replace(/[?.!,]+$/, '').trim();
+    }
+  }
+  return null;
 }
 
 /**
@@ -263,12 +376,15 @@ export function routeQueryIntent(
   rawQuery: string,
   options?: RouteQueryOptions
 ): QueryRouteDecision {
-  const clean = String(rawQuery || '')
+  const rawClean = String(rawQuery || '')
     .replace(/\[IMAGE_DATA_URL:[^\]]+\]\s*/gi, '')
     .replace(/\[Attached Image:[^\]]*\]\s*/gi, '')
     .replace(/^\[MODE:[^\]]*\]\s*/i, '')
     .replace(/^\[Think Harder[^\]]*\]\s*/i, '')
     .trim();
+  const clean = rawClean;
+  const normalizedClean = normalizeQueryContractions(rawClean);
+  const followUpSubject = resolveFollowUpContextSubject(rawClean, options?.conversationHistory);
 
   if (!clean && !options?.videoSearchContext?.rawTopic?.trim()) {
     return {
@@ -500,22 +616,31 @@ export function routeQueryIntent(
   }
 
   // 7. Check B. current_information (Time, date, current officeholders, recent events, explicit URLs, 2025/2026+)
+  const officeholderQueries = resolveCanonicalOfficeholderSearchQueries(normalizedClean);
   if (
     targetUrls.length > 0 ||
-    /\b(latest|today|current|currently|right\s+now|now|recent|recently|this\s+week|this\s+month|this\s+year|yesterday|who\s+won|who\s+is\s+(the\s+)?(prime\s+minister|president|chief\s+minister|ceo|founder|governor|richest|champion)|what\s+time|what\s+is\s+the\s+date|today'?s\s+date|what\s+day\s+is\s+(it|today)|world\s+clock|score|standings|schedule|box\s+office|election)\b/i.test(
-      clean
+    Boolean(officeholderQueries) ||
+    /\b(latest|today|current|currently|right\s+now|now|recent|recently|this\s+week|this\s+month|this\s+year|yesterday|who\s+won|who\s+is\s+(the\s+)?(current\s+|present\s+)?(prime\s+minister|pm|president|chief\s+minister|ceo|founder|governor|chancellor|king|queen|monarch|secretary[\s-]general|richest|champion)|what\s+time|what\s+is\s+the\s+date|today'?s\s+date|what\s+day\s+is\s+(it|today)|world\s+clock|score|standings|schedule|box\s+office|election)\b/i.test(
+      normalizedClean
     ) ||
-    /\b(202[5-9]|203\d)\b/.test(clean)
+    /\b(202[5-9]|203\d)\b/.test(normalizedClean)
   ) {
     const videoRequest = detectVideoRequest(clean);
+    const resolvedQueries = videoRequest
+      ? [videoRequest.topic, clean]
+      : officeholderQueries
+        ? officeholderQueries
+        : followUpSubject
+          ? [`${followUpSubject} ${clean}`, followUpSubject]
+          : [clean];
     return {
       category: 'current_information',
       requiresLiveResearch: true,
-      confidence: 0.92,
+      confidence: 0.94,
       reason: videoRequest
         ? 'Current video request; searching YouTube for the latest matching uploads.'
         : 'Query depends on current facts, live temporal state, or post-cutoff information.',
-      searchQueries: videoRequest ? [videoRequest.topic, clean] : [clean],
+      searchQueries: resolvedQueries,
       extractedEntities: {
         targetUrls,
         videoRequest,
@@ -530,7 +655,7 @@ export function routeQueryIntent(
     requiresLiveResearch: false,
     confidence: 0.88,
     reason: 'General knowledge, coding task, or conversational prompt suitable for direct LLM execution.',
-    searchQueries: [],
+    searchQueries: followUpSubject ? [`${followUpSubject} ${clean}`] : [],
     extractedEntities: {},
     freshnessTtlMs: CATEGORY_TTL_MS.general_knowledge,
   };

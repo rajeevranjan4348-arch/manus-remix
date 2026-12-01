@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, memo } from 'react';
 import { 
   Check, 
   Heart,
+  SmilePlus,
   Volume2, 
   VolumeX, 
   RotateCcw, 
@@ -14,15 +15,23 @@ import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { speakCleanHumanVoice, stopCleanSpeech } from '@/lib/speechSynthesis';
 import {
+  EMOJI_REACTION_OPTIONS,
+  MESSAGE_EMOJI_REACTIONS_EVENT,
   MessageReactionType,
+  getMessageEmojiReactions,
   getMessageReaction,
+  sanitizeMessageEmojiReactions,
+  toggleMessageEmojiReaction,
   toggleMessageReaction,
 } from '@/lib/messageReactions';
 
 interface ConversationActionBarProps {
   content: string;
   messageId?: string;
+  emojiReactions?: string[];
+  onToggleEmojiReaction?: (emoji: string) => void;
   onRegenerate?: () => void;
+  onSaveAsPdf?: () => void;
   className?: string;
   hideCopyAndShare?: boolean;
 }
@@ -30,21 +39,41 @@ interface ConversationActionBarProps {
 export const ConversationActionBar = memo(function ConversationActionBar({
   content,
   messageId,
+  emojiReactions,
+  onToggleEmojiReaction,
   onRegenerate,
+  onSaveAsPdf,
   className,
   hideCopyAndShare = false,
 }: ConversationActionBarProps) {
   const resolvedId = messageId || `msg_${content.slice(0, 32).replace(/\s+/g, '_')}`;
+  const isControlledEmojiReactions = Array.isArray(emojiReactions);
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<MessageReactionType | null>(() =>
     getMessageReaction(resolvedId)
   );
+  const [localEmojiReactions, setLocalEmojiReactions] = useState<string[]>(() =>
+    isControlledEmojiReactions
+      ? sanitizeMessageEmojiReactions(emojiReactions)
+      : getMessageEmojiReactions(resolvedId)
+  );
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [poppingEmoji, setPoppingEmoji] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const emojiPopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeEmojiReactions = isControlledEmojiReactions
+    ? sanitizeMessageEmojiReactions(emojiReactions)
+    : localEmojiReactions;
 
   useEffect(() => {
     setFeedback(getMessageReaction(resolvedId));
+    if (!isControlledEmojiReactions) {
+      setLocalEmojiReactions(getMessageEmojiReactions(resolvedId));
+    }
 
     const handleReactionUpdate = (e: Event) => {
       const detail = (e as CustomEvent)?.detail;
@@ -53,11 +82,21 @@ export const ConversationActionBar = memo(function ConversationActionBar({
       }
     };
 
+    const handleEmojiUpdate = (e: Event) => {
+      if (isControlledEmojiReactions) return;
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail || detail.messageId === resolvedId) {
+        setLocalEmojiReactions(getMessageEmojiReactions(resolvedId));
+      }
+    };
+
     window.addEventListener('manus_message_reactions_updated', handleReactionUpdate);
+    window.addEventListener(MESSAGE_EMOJI_REACTIONS_EVENT, handleEmojiUpdate);
     return () => {
       window.removeEventListener('manus_message_reactions_updated', handleReactionUpdate);
+      window.removeEventListener(MESSAGE_EMOJI_REACTIONS_EVENT, handleEmojiUpdate);
     };
-  }, [resolvedId]);
+  }, [resolvedId, isControlledEmojiReactions]);
 
   // Close menu on click outside
   useEffect(() => {
@@ -70,6 +109,27 @@ export const ConversationActionBar = memo(function ConversationActionBar({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showMenu]);
+
+  // Close emoji picker on click outside or Escape
+  useEffect(() => {
+    if (!showEmojiPicker) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (emojiPickerRef.current && !emojiPickerRef.current.contains(e.target as Node)) {
+        setShowEmojiPicker(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowEmojiPicker(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showEmojiPicker]);
 
   // Clean up speech synthesis on unmount
   useEffect(() => {
@@ -103,6 +163,10 @@ export const ConversationActionBar = memo(function ConversationActionBar({
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
+      }
+      if (emojiPopTimerRef.current) {
+        clearTimeout(emojiPopTimerRef.current);
+        emojiPopTimerRef.current = null;
       }
     };
   }, []);
@@ -190,6 +254,27 @@ export const ConversationActionBar = memo(function ConversationActionBar({
     }
   };
 
+  const handleToggleEmoji = (emoji: string) => {
+    triggerHapticTap();
+    if (emojiPopTimerRef.current) {
+      clearTimeout(emojiPopTimerRef.current);
+      emojiPopTimerRef.current = null;
+    }
+    setPoppingEmoji(emoji);
+    emojiPopTimerRef.current = setTimeout(() => {
+      setPoppingEmoji((prev) => (prev === emoji ? null : prev));
+      emojiPopTimerRef.current = null;
+    }, 430);
+
+    if (onToggleEmojiReaction) {
+      onToggleEmojiReaction(emoji);
+    } else {
+      const { nextEmojis } = toggleMessageEmojiReaction(resolvedId, emoji);
+      setLocalEmojiReactions(nextEmojis);
+    }
+    setShowEmojiPicker(false);
+  };
+
   const handleToggleSpeech = () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       toast.error('Speech synthesis is not supported in this browser');
@@ -265,13 +350,43 @@ export const ConversationActionBar = memo(function ConversationActionBar({
   };
 
   return (
-    <div 
-      data-testid="conversation-action-bar"
-      className={cn(
-        "flex items-center gap-2.5 sm:gap-3 py-1.5 text-[#000000] dark:text-[#FFFFFF] select-none relative animate-in fade-in duration-200",
-        className
-      )}
+    <div
+      data-testid="conversation-action-bar-wrapper"
+      className={cn("flex flex-col gap-1.5 select-none relative animate-in fade-in duration-200", className)}
     >
+      {activeEmojiReactions.length > 0 && (
+        <div
+          data-testid="message-emoji-reactions"
+          role="group"
+          aria-label="Message emoji reactions"
+          className="flex flex-wrap items-center gap-1.5 pt-0.5"
+        >
+          {activeEmojiReactions.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              data-testid="emoji-reaction-chip"
+              data-emoji={emoji}
+              aria-pressed="true"
+              aria-label={`Remove ${emoji} reaction`}
+              title={`Remove ${emoji} reaction`}
+              onClick={() => handleToggleEmoji(emoji)}
+              style={{ transitionTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }}
+              className={cn(
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs leading-5 bg-[#F2F2F2]/90 dark:bg-white/[0.10] border border-[#E0E0E0] dark:border-white/[0.14] text-[#000000] dark:text-[#FFFFFF] hover:bg-[#EAEAEA] dark:hover:bg-white/[0.16] active:scale-90 transition-all duration-200 cursor-pointer",
+                poppingEmoji === emoji && "animate-reaction-spring-pop"
+              )}
+            >
+              <span aria-hidden="true" className="text-[13px] leading-none">{emoji}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div 
+        data-testid="conversation-action-bar"
+        className="flex items-center flex-wrap gap-2.5 sm:gap-3 py-1.5 text-[#000000] dark:text-[#FFFFFF] relative"
+      >
       {!hideCopyAndShare && (
         <>
           {/* 1. Copy button */}
@@ -402,6 +517,62 @@ export const ConversationActionBar = memo(function ConversationActionBar({
         />
       </button>
 
+      {/* 3b. Emoji Reaction Picker trigger */}
+      <div className="relative" ref={emojiPickerRef}>
+        <button
+          type="button"
+          onClick={() => setShowEmojiPicker((prev) => !prev)}
+          data-testid="action-bar-emoji-picker"
+          aria-expanded={showEmojiPicker}
+          aria-haspopup="menu"
+          title="React with emoji"
+          aria-label="React with emoji"
+          className={cn(
+            "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer",
+            showEmojiPicker || activeEmojiReactions.length > 0
+              ? "text-[#000000] dark:text-[#FFFFFF]"
+              : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]",
+            showEmojiPicker && "bg-[#F2F2F2] dark:bg-white/[0.10]"
+          )}
+        >
+          <SmilePlus size={18} strokeWidth={1.75} />
+        </button>
+
+        {showEmojiPicker && (
+          <div
+            data-testid="emoji-reaction-picker"
+            role="menu"
+            aria-label="Choose an emoji reaction"
+            className="absolute left-0 bottom-full mb-1.5 flex items-center gap-0.5 max-w-[calc(100vw-2rem)] overflow-x-auto rounded-full bg-[#FFFFFF]/95 dark:bg-[#1A1A1A]/95 backdrop-blur-xl border border-[#E0E0E0] dark:border-white/[0.12] shadow-[0_14px_38px_-10px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06] px-1.5 py-1 z-30 animate-in fade-in zoom-in-95 duration-100"
+          >
+            {EMOJI_REACTION_OPTIONS.map((option) => {
+              const isSelected = activeEmojiReactions.includes(option.emoji);
+              return (
+                <button
+                  key={option.emoji}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={isSelected}
+                  data-testid={`emoji-option-${option.label.toLowerCase().replace(/\s+/g, '-')}`}
+                  data-emoji={option.emoji}
+                  aria-label={option.label}
+                  title={isSelected ? `Remove ${option.label}` : option.label}
+                  onClick={() => handleToggleEmoji(option.emoji)}
+                  className={cn(
+                    "w-7 h-7 flex items-center justify-center rounded-full text-base leading-none transition-transform duration-150 hover:scale-125 active:scale-95 cursor-pointer",
+                    isSelected
+                      ? "bg-[#EFEFEF] dark:bg-white/[0.16] ring-1 ring-black/15 dark:ring-white/25"
+                      : "hover:bg-[#F4F4F4] dark:hover:bg-white/[0.08]"
+                  )}
+                >
+                  <span aria-hidden="true">{option.emoji}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* 4. Audio Speaker button (Read Aloud) */}
       <button
         type="button"
@@ -433,6 +604,19 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer"
         >
           <Share2 animated={false} size={18} strokeWidth={1.75} />
+        </button>
+      )}
+
+      {onSaveAsPdf && (
+        <button
+          type="button"
+          onClick={onSaveAsPdf}
+          data-testid="action-bar-save-pdf"
+          title="Save as PDF"
+          aria-label="Save as PDF"
+          className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer"
+        >
+          <FileText size={18} strokeWidth={1.75} />
         </button>
       )}
 
@@ -484,6 +668,20 @@ export const ConversationActionBar = memo(function ConversationActionBar({
               </button>
             )}
 
+            {onSaveAsPdf && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMenu(false);
+                  onSaveAsPdf();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
+              >
+                <FileText size={14} className="text-[#000000] dark:text-[#FFFFFF]" />
+                <span>Save as PDF</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleDownloadTxt}
@@ -494,6 +692,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             </button>
           </div>
         )}
+      </div>
       </div>
     </div>
   );

@@ -196,7 +196,7 @@ export function selectCoherentMosaicImages(
   if (valid.length <= 1) return valid;
 
   const primary = valid[0];
-  const primarySubjectKey = normalizeSubjectKey(primary.subject || '');
+  const primarySubjectKey = normalizeSubjectKey(primary.subject || primary.title || '');
   const primaryRatio =
     primary.width && primary.height && primary.height > 0
       ? primary.width / primary.height
@@ -208,10 +208,34 @@ export function selectCoherentMosaicImages(
     const candidate = valid[i];
 
     // Prevent mixing unrelated subjects side-by-side in single-entity mode
-    if (!isComparison && primarySubjectKey && candidate.subject) {
-      const candidateSubjectKey = normalizeSubjectKey(candidate.subject);
-      if (candidateSubjectKey && candidateSubjectKey !== primarySubjectKey) {
+    if (!isComparison) {
+      if (typeof candidate.relevanceScore === 'number' && candidate.relevanceScore < 72) {
         continue;
+      }
+      if (primarySubjectKey && candidate.subject) {
+        const candidateSubjectKey = normalizeSubjectKey(candidate.subject);
+        if (candidateSubjectKey && candidateSubjectKey !== primarySubjectKey) {
+          continue;
+        }
+      }
+      // Reject secondary image if its title prepends a different person's given name before the primary subject
+      const candidateTitleKey = normalizeSubjectKey(candidate.title || '');
+      if (
+        primarySubjectKey &&
+        primarySubjectKey.split(/\s+/).length >= 2 &&
+        candidateTitleKey &&
+        candidateTitleKey !== primarySubjectKey &&
+        candidateTitleKey.includes(primarySubjectKey)
+      ) {
+        const prefix = candidateTitleKey.slice(0, candidateTitleKey.indexOf(primarySubjectKey)).trim();
+        if (
+          prefix &&
+          !/^(?:prime|minister|pm|president|dr|shri|sir|mr|mrs|ms|official|portrait|photo|photograph|picture|image|file|the|indian|of|\s)+$/i.test(
+            prefix
+          )
+        ) {
+          continue;
+        }
       }
     }
 
@@ -267,6 +291,9 @@ export function EditorialImageMosaic({
 
   const handleImageLoad = useCallback((id: string) => {
     setLoadedIds((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('manus_visual_image_loaded', { detail: { id } }));
+    }
   }, []);
 
   useEffect(() => {
@@ -305,13 +332,17 @@ export function EditorialImageMosaic({
 
   const renderTileSourceBadge = (img: EditorialMosaicItem) => {
     const verified = getVerifiedTileSource(img);
-    if (!verified) return null;
+    const tileLabel =
+      isComparison && img.subject
+        ? `${img.subject}${verified ? ` · ${verified.sourceName}` : ''}`
+        : verified?.sourceName || null;
+    if (!tileLabel) return null;
     return (
       <span
         data-testid="editorial-tile-source"
-        className="absolute bottom-2 left-2 max-w-[75%] truncate px-1.5 py-0.5 rounded bg-black/65 text-white/95 font-mono text-[10px] leading-tight pointer-events-none"
+        className="absolute bottom-2 left-2 max-w-[82%] truncate px-1.5 py-0.5 rounded bg-black/65 text-white/95 font-mono text-[10px] leading-tight pointer-events-none"
       >
-        {verified.sourceName}
+        {tileLabel}
       </span>
     );
   };

@@ -46,6 +46,7 @@ import {
   cleanChatTitle,
   StoredMessage,
 } from '@/lib/chatDatabase';
+import { deriveChatTitleFromMessages } from '@/lib/chatTitle';
 import {
   cacheVisitedTaskSession,
   getCachedTaskSession,
@@ -63,6 +64,14 @@ import {
 import { SUPPORT_ISSUE_RESPONSE_GUIDANCE } from '@/lib/aiSupportGuidance';
 import { agentActivityTracker, useTaskActivities } from '@/lib/agentActivityTracker';
 import { taskMetricsStore } from '@/lib/taskMetrics';
+import {
+  extractMessageEmojiReactions,
+  sanitizeEmojiReaction,
+  sanitizeTaskMessageReactionsMap,
+  setMessageEmojiReactions,
+  toggleEmojiInList,
+  type MessageEmojiReactionMap,
+} from '@/lib/messageReactions';
 
 export type AgentTaskPhase = 'idle' | 'sending' | 'thinking' | 'tool-calling' | 'text-generation' | 'streaming' | 'completed' | 'error';
 
@@ -251,6 +260,9 @@ export function useAgentTask() {
   const [chartData, setChartData] = useState<ChartData | null>(null);
   const [sandbox, setSandbox] = useState<Sandbox | null>(null);
   const [persistentMessages, setPersistentMessages] = useState<any[]>([]);
+  const [messageReactions, setMessageReactions] = useState<MessageEmojiReactionMap>({});
+  const messageReactionsRef = useRef<MessageEmojiReactionMap>({});
+  messageReactionsRef.current = messageReactions;
   const [liveStreamText, setLiveStreamText] = useState<string>('');
   const liveStreamTextRef = useRef<string>('');
   const messagesRef = useRef<any[]>([]);
@@ -309,9 +321,12 @@ export function useAgentTask() {
     const activeId = currentTaskIdRef.current || taskId;
     if (!activeId) return null;
     const taskMeta = currentTaskRef.current;
+    const firstUserMessages = persistentMessagesRef.current.filter(
+      (m) => m && m.role !== 'system' && m.role === 'user'
+    );
     const promptText =
+      firstUserMessages[0]?.content ||
       taskMeta?.prompt ||
-      [...persistentMessagesRef.current].reverse().find((m) => m?.role === 'user')?.content ||
       '';
     const currentStreamText = liveStreamTextRef.current || '';
     const completedToolCalls = stepsRef.current
@@ -327,7 +342,10 @@ export function useAgentTask() {
       taskId: activeId,
       conversationId: activeId,
       userId: auth?.currentUser?.uid || user?.id || 'usr_manus_default',
-      title: cleanChatTitle(promptText || 'Active Task'),
+      title: deriveChatTitleFromMessages(
+        firstUserMessages.length > 0 ? firstUserMessages : [{ role: 'user', content: promptText || 'Active Task' }],
+        { fallback: 'Active Task', maxLength: 46 }
+      ),
       prompt: promptText,
       mode: taskMeta?.options?.mode === 'work' || taskMeta?.options?.format === 'website' ? 'work' : 'chat',
       outputFormat: taskMeta?.options?.format,
@@ -340,6 +358,10 @@ export function useAgentTask() {
       assistantMessageId: activeAssistantMsgIdRef.current || undefined,
       userMessageId: activeUserMsgIdRef.current || undefined,
       messageCount: persistentMessagesRef.current.length,
+      messageReactions:
+        Object.keys(messageReactionsRef.current).length > 0
+          ? { ...messageReactionsRef.current }
+          : undefined,
       createdAt: taskCreatedAtRef.current || undefined,
     };
   }, [taskId, user]);
@@ -2162,10 +2184,16 @@ export function useAgentTask() {
         }
         const userId = auth?.currentUser?.uid || activeUser?.id || 'usr_manus_default';
 
+        const initialChatTitle = deriveChatTitleFromMessages(
+          [{ role: 'user', content: userMessageContent }],
+          { fallback: cleanChatTitle(prompt), maxLength: 46 }
+        );
+
         try {
           await (blink.db as any).tasks.create({
             id: newTaskId,
             userId,
+            title: initialChatTitle,
             prompt: prompt,
             outputFormat: options.format,
             mode: options.mode || (options.format === 'website' ? 'work' : 'chat'),
@@ -2183,7 +2211,7 @@ export function useAgentTask() {
         await createConversation({
           id: newTaskId,
           userId,
-          title: cleanChatTitle(prompt),
+          title: initialChatTitle,
           mode: options.mode || (options.format === 'website' ? 'work' : 'chat'),
           outputFormat: options.format,
           chartType: options.chartType,
@@ -2466,6 +2494,17 @@ export function useAgentTask() {
       if (initialMsgs.length > 0 || persistentMessagesRef.current.length === 0) {
         persistentMessagesRef.current = initialMsgs;
         setPersistentMessages(initialMsgs);
+        const hydratedReactions: MessageEmojiReactionMap = {};
+        for (const m of initialMsgs) {
+          if (!m?.id) continue;
+          const extracted = extractMessageEmojiReactions(m);
+          if (extracted.length > 0) {
+            hydratedReactions[m.id] = extracted;
+            setMessageEmojiReactions(m.id, extracted);
+          }
+        }
+        messageReactionsRef.current = hydratedReactions;
+        setMessageReactions(hydratedReactions);
       }
 
       let task = await (blink.db as any).tasks.get(id);
@@ -2528,6 +2567,19 @@ export function useAgentTask() {
               initialMsgs = parsedResult.messages;
               persistentMessagesRef.current = parsedResult.messages;
               setPersistentMessages(parsedResult.messages);
+              const hydratedFromResult: MessageEmojiReactionMap = {};
+              for (const m of parsedResult.messages) {
+                if (!m?.id) continue;
+                const extracted = extractMessageEmojiReactions(m);
+                if (extracted.length > 0) {
+                  hydratedFromResult[m.id] = extracted;
+                  setMessageEmojiReactions(m.id, extracted);
+                }
+              }
+              if (Object.keys(hydratedFromResult).length > 0) {
+                messageReactionsRef.current = hydratedFromResult;
+                setMessageReactions(hydratedFromResult);
+              }
             }
           } catch { 
             setResult(null); 
@@ -2566,6 +2618,19 @@ export function useAgentTask() {
             initialMsgs = offlineSnapshot.messages;
             persistentMessagesRef.current = offlineSnapshot.messages;
             setPersistentMessages(offlineSnapshot.messages);
+            const hydratedOffline: MessageEmojiReactionMap = {};
+            for (const m of offlineSnapshot.messages) {
+              if (!m?.id) continue;
+              const extracted = extractMessageEmojiReactions(m);
+              if (extracted.length > 0) {
+                hydratedOffline[m.id] = extracted;
+                setMessageEmojiReactions(m.id, extracted);
+              }
+            }
+            if (Object.keys(hydratedOffline).length > 0) {
+              messageReactionsRef.current = hydratedOffline;
+              setMessageReactions(hydratedOffline);
+            }
           }
         }
       } else if (task || initialMsgs.length > 0) {
@@ -2621,6 +2686,18 @@ export function useAgentTask() {
 
           if (recovered.steps.length > 0) {
             setSteps(recovered.steps);
+          }
+
+          if (recovered.messageReactions) {
+            const safeRecoveredReactions = sanitizeTaskMessageReactionsMap(recovered.messageReactions);
+            if (Object.keys(safeRecoveredReactions).length > 0) {
+              const mergedReactions = { ...messageReactionsRef.current, ...safeRecoveredReactions };
+              messageReactionsRef.current = mergedReactions;
+              setMessageReactions(mergedReactions);
+              for (const [mId, emojis] of Object.entries(safeRecoveredReactions)) {
+                setMessageEmojiReactions(mId, emojis);
+              }
+            }
           }
 
           if (recovered.partialContent) {
@@ -2712,6 +2789,8 @@ export function useAgentTask() {
     setChartData(null);
     setPersistentMessages([]);
     persistentMessagesRef.current = [];
+    setMessageReactions({});
+    messageReactionsRef.current = {};
     if (clearMessages) {
       clearMessages();
     } else if (setMessages) {
@@ -2810,10 +2889,23 @@ export function useAgentTask() {
       if (!msg) continue;
       if (msg.id && seenIds.has(msg.id)) continue;
       if (msg.id) seenIds.add(msg.id);
-      deduped.push(msg);
+      const taskReactions = msg.id ? messageReactions[msg.id] : undefined;
+      const mergedReactions = taskReactions ?? extractMessageEmojiReactions(msg);
+      if (mergedReactions.length > 0) {
+        deduped.push({
+          ...msg,
+          reactions: mergedReactions,
+          metadata: {
+            ...(msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : {}),
+            reactions: mergedReactions,
+          },
+        });
+      } else {
+        deduped.push(msg);
+      }
     }
     return deduped;
-  }, [persistentMessages, messages, isLoading, taskStatus, liveStreamText]);
+  }, [persistentMessages, messageReactions, messages, isLoading, taskStatus, liveStreamText]);
 
   // Continuous periodic auto-save registration: tracks live messages, streaming updates, steps, and status
   useEffect(() => {
@@ -2838,6 +2930,81 @@ export function useAgentTask() {
 
   const reorderSteps = useCallback((newSteps: Step[]) => {
     setSteps(newSteps);
+  }, []);
+
+  const reactToMessage = useCallback(async (messageId: string, emoji: string) => {
+    const cleanEmoji = sanitizeEmojiReaction(emoji);
+    if (!messageId || !cleanEmoji) return;
+
+    const currentList = persistentMessagesRef.current;
+    const targetMsg = currentList.find((m) => m && m.id === messageId);
+    const existingEmojis =
+      messageReactionsRef.current[messageId] ??
+      (targetMsg ? extractMessageEmojiReactions(targetMsg) : []);
+
+    const { nextEmojis } = toggleEmojiInList(existingEmojis, cleanEmoji);
+
+    const nextMap: MessageEmojiReactionMap = { ...messageReactionsRef.current };
+    if (nextEmojis.length === 0) {
+      delete nextMap[messageId];
+    } else {
+      nextMap[messageId] = nextEmojis;
+    }
+    messageReactionsRef.current = nextMap;
+    setMessageReactions(nextMap);
+    setMessageEmojiReactions(messageId, nextEmojis);
+
+    let updatedMetadata: Record<string, any> = { reactions: nextEmojis };
+    let nextPersistentMessages = currentList;
+    if (targetMsg) {
+      const existingMeta =
+        targetMsg.metadata && typeof targetMsg.metadata === 'object'
+          ? { ...targetMsg.metadata }
+          : {};
+      if (nextEmojis.length > 0) {
+        existingMeta.reactions = nextEmojis;
+      } else {
+        delete existingMeta.reactions;
+      }
+      updatedMetadata = existingMeta;
+
+      nextPersistentMessages = currentList.map((m) =>
+        m?.id === messageId
+          ? {
+              ...m,
+              reactions: nextEmojis,
+              metadata: updatedMetadata,
+            }
+          : m
+      );
+      persistentMessagesRef.current = nextPersistentMessages;
+      setPersistentMessages(nextPersistentMessages);
+
+      setResult((prevResult: any) => {
+        if (!prevResult || typeof prevResult !== 'object') return prevResult;
+        if (!Array.isArray(prevResult.messages)) return prevResult;
+        return {
+          ...prevResult,
+          messages: prevResult.messages.map((m: any) =>
+            m?.id === messageId
+              ? { ...m, reactions: nextEmojis, metadata: updatedMetadata }
+              : m
+          ),
+        };
+      });
+    }
+
+    if (autoSaveControllerRef.current?.active) {
+      autoSaveControllerRef.current.triggerMilestoneSave();
+    }
+
+    try {
+      await updateMessage(messageId, {
+        metadata: updatedMetadata,
+      });
+    } catch (err) {
+      console.warn('[useAgentTask] Failed to persist emoji reaction:', err);
+    }
   }, []);
 
   const appendVoiceExchange = useCallback(
@@ -2934,6 +3101,8 @@ export function useAgentTask() {
     startTask,
     sendMessage,
     editMessage,
+    reactToMessage,
+    messageReactions,
     appendVoiceExchange,
     resetTask,
     stopTask,

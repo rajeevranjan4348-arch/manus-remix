@@ -29,11 +29,15 @@
     "allowUnreachableCode": true,
     "allowUnusedLabels": true,
     "baseUrl": ".",
+    "types": ["node"],
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.tsbuildinfo",
     "paths": {
       "@/*": ["./src/*"],
       "pulsoicon-react": ["./src/lib/pulsoiconSafe.ts"]
     }
   },
   "include": ["src"],
+  "exclude": ["src/test", "tests", "node_modules", "dist"],
   "references": [{ "path": "./tsconfig.node.json" }]
-} 
+}

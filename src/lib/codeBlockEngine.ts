@@ -703,7 +703,7 @@ export async function highlightCodeWithShiki(
   }
 
   try {
-    const { codeToHtml } = await import('shiki');
+    const { codeToHtml } = await import('shiki/bundle/web');
     const html = await codeToHtml(code, {
       lang: shikiLang,
       themes: {

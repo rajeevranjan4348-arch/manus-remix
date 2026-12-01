@@ -282,6 +282,15 @@
           "type": "string",
           "description": "Delivery / execution state",
           "enum": ["pending", "success", "failed", "streaming"]
+        },
+        "error": {
+          "type": "string",
+          "description": "Optional error message if delivery failed",
+          "maxLength": 2000
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Optional bounded metadata map including emoji reactions array (max 12 items, each max 16 chars)"
         }
       },
       "required": ["id", "conversationId", "userId", "role", "content", "timestamp", "status"]

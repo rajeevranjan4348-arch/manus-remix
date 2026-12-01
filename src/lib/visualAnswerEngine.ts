@@ -358,8 +358,24 @@ const VERIFIED_ENTITY_DEFINITIONS: StaticEntityDefinition[] = [
       'pm of india',
       'indian prime minister',
     ],
-    searchQueries: ['Narendra Modi', 'Prime Minister of India'],
-    requiredTokens: ['narendra modi', 'pm modi', 'modi'],
+    searchQueries: ['Narendra Modi'],
+    requiredTokens: ['narendra modi', 'narendra damodardas modi'],
+    disallowedTokens: [
+      'jashodaben',
+      'hiraben',
+      'lalit modi',
+      'nirav modi',
+      'asit modi',
+      'asit kumarr modi',
+      'stadium',
+      'premiership',
+      'cabinet',
+      'caricature',
+      'cartoon',
+      'sketch',
+      'drawing',
+      'illustration',
+    ],
   },
 ];
 
@@ -1122,16 +1138,23 @@ export function scoreImageRelevanceToEntity(
 
   // Reject Wikipedia disambiguation, list, filmography, awards, template, or category pages
   if (
-    /\b(disambiguation|list of|filmography|awards and nominations|category:|template:|portal:|episodes of)\b/i.test(
+    /\b(disambiguation|list of|filmography|awards and nominations|category:|template:|portal:|episodes of|bibliography of|discography of|electoral history of)\b/i.test(
       rawTitle
     )
   ) {
     return 0;
   }
 
-  // Reject unrelated movie posters, ads, cities/provinces, or album covers when searching a person/character
+  // Reject unrelated movie posters, ads, cities/provinces, relatives, stadiums, or non-photo illustrations when searching a person/character
   if (profile.category === 'person' || profile.category === 'character') {
     if (IRRELEVANT_POSTER_OR_AD_PATTERNS.some((pattern) => pattern.test(rawCombined))) {
+      return 0;
+    }
+    if (
+      /\b(wife of|spouse of|husband of|widow of|mother of|father of|son of|daughter of|brother of|sister of|family of|premiership of|presidency of|governorship of|cabinet of|ministry of|assassination of|death of|funeral of|statue of|memorial|stadium|airport|bridge|expressway|museum|caricature|cartoon|pencil drawing|sketch of)\b/i.test(
+        rawCombined
+      )
+    ) {
       return 0;
     }
   }
@@ -1143,11 +1166,93 @@ export function scoreImageRelevanceToEntity(
   const normalizedTitle = normalizeSubjectKey(rawTitle);
   const normalizedCaption = normalizeSubjectKey(rawCaption);
   const normalizedFilename = normalizeSubjectKey(decodedFileKey);
+  const normalizedCanonical = normalizeSubjectKey(profile.canonicalName);
+
+  // Strict Person Identity Prefix Guard:
+  // Reject titles where another person's given name precedes the canonical name (e.g. "Jashodaben Narendra Modi" for "Narendra Modi")
+  if (
+    profile.category === 'person' &&
+    normalizedCanonical.split(/\s+/).length >= 2 &&
+    normalizedTitle.includes(normalizedCanonical) &&
+    normalizedTitle !== normalizedCanonical
+  ) {
+    const idx = normalizedTitle.indexOf(normalizedCanonical);
+    if (idx > 0) {
+      const prefixWords = normalizedTitle
+        .slice(0, idx)
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const ALLOWED_PERSON_TITLE_PREFIX_WORDS = new Set([
+        'prime',
+        'minister',
+        'pm',
+        'president',
+        'vice',
+        'chief',
+        'governor',
+        'senator',
+        'chancellor',
+        'secretary',
+        'general',
+        'king',
+        'queen',
+        'prince',
+        'princess',
+        'emperor',
+        'dr',
+        'doctor',
+        'prof',
+        'professor',
+        'shri',
+        'smt',
+        'sir',
+        'dame',
+        'lord',
+        'lady',
+        'mr',
+        'mrs',
+        'ms',
+        'miss',
+        'saint',
+        'st',
+        'actor',
+        'actress',
+        'director',
+        'captain',
+        'coach',
+        'official',
+        'portrait',
+        'photo',
+        'photograph',
+        'picture',
+        'image',
+        'file',
+        'of',
+        'the',
+        'indian',
+        'american',
+        'british',
+        'honourable',
+        'honorable',
+        'he',
+        'his',
+        'excellency',
+      ]);
+      // If a single capitalized given-name token immediately precedes the canonical full name and isn't an honorific/photo prefix, reject it
+      const hasAlienGivenNamePrefix =
+        prefixWords.length <= 2 &&
+        prefixWords.some((w) => !ALLOWED_PERSON_TITLE_PREFIX_WORDS.has(w) && !/^\d+$/.test(w));
+      if (hasAlienGivenNamePrefix) {
+        return 0;
+      }
+    }
+  }
 
   const primaryMetadata = `${normalizedTitle} | ${normalizedFilename}`;
   const combinedMetadata = `${normalizedTitle} | ${normalizedCaption} | ${normalizedFilename}`;
 
-  // 1. Disallowed tokens (co-stars, unrelated celebrities, conflicting characters)
+  // 1. Disallowed tokens (co-stars, relatives, unrelated celebrities, conflicting characters)
   if (profile.disallowedTokens && profile.disallowedTokens.length > 0) {
     const hasDisallowed = profile.disallowedTokens.some(
       (badToken) => badToken.length >= 4 && containsWholePhrase(combinedMetadata, badToken)
@@ -1175,11 +1280,15 @@ export function scoreImageRelevanceToEntity(
   let hasPrimaryIdentityMatch = false;
 
   // 2. Exact phrase match in title or filename (strongest signal)
+  if (normalizedTitle === normalizedCanonical || normalizedFilename === normalizedCanonical) {
+    score = 94;
+    hasPrimaryIdentityMatch = true;
+  }
   for (const phrase of validRequiredPhrases) {
     if (containsWholePhrase(primaryMetadata, phrase)) {
-      score = Math.max(score, 78);
+      score = Math.max(score, 80);
       hasPrimaryIdentityMatch = true;
-    } else if (containsWholePhrase(normalizedCaption, phrase)) {
+    } else if (profile.category !== 'person' && containsWholePhrase(normalizedCaption, phrase)) {
       score = Math.max(score, 62);
       hasPrimaryIdentityMatch = true;
     }
@@ -1205,7 +1314,7 @@ export function scoreImageRelevanceToEntity(
         if (matchedPrimary.length === words.length) {
           score = Math.max(score, 74);
           hasPrimaryIdentityMatch = true;
-        } else if (matchedAll.length === words.length) {
+        } else if (profile.category !== 'person' && matchedAll.length === words.length) {
           score = Math.max(score, 64);
           hasPrimaryIdentityMatch = true;
         } else if (words.length >= 3 && matchedPrimary.length >= 2) {
@@ -1676,6 +1785,18 @@ async function fetchVerifiedWikipediaAndCommonsImages(
       pages.sort((a: any, b: any) => (a?.index ?? 99) - (b?.index ?? 99));
 
       const verifiedPages: any[] = [];
+      const allowedPageTitles = new Set<string>(
+        [
+          entityProfile.canonicalName,
+          entityProfile.displayName,
+          entityProfile.portrayedBy || '',
+          query,
+          ...(entityProfile.searchQueries || []),
+          ...(entityProfile.requiredTokens || []),
+        ]
+          .map((t) => normalizeSubjectKey(t))
+          .filter(Boolean)
+      );
 
       for (const page of pages as any[]) {
         const thumbUrl = page?.thumbnail?.source;
@@ -1686,7 +1807,19 @@ async function fetchVerifiedWikipediaAndCommonsImages(
             `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/\s+/g, '_'))}`
         );
 
-        // Verify the Wikipedia article itself matches the requested entity (not a random film/city/disambiguation)
+        // Strip parenthetical qualifiers like "(politician)" or "(character)" when checking Wikipedia article title identity
+        const strippedPageTitle = normalizeSubjectKey(
+          pageTitle.replace(/\s*\([^)]*\)\s*$/g, '')
+        );
+        if (
+          entityProfile.category === 'person' &&
+          strippedPageTitle &&
+          !allowedPageTitles.has(strippedPageTitle)
+        ) {
+          continue;
+        }
+
+        // Verify the Wikipedia article itself matches the requested entity (not a random film/city/disambiguation/relative)
         const candidatePageImg: VisualAnswerImage = {
           id: `wiki_pi_${page.pageid || pageTitle}`,
           url: thumbUrl || 'https://upload.wikimedia.org/valid.jpg',
@@ -1747,7 +1880,7 @@ async function fetchVerifiedWikipediaAndCommonsImages(
             const captionText = String(item?.caption?.text || '').trim();
             const sourceMeta = buildWikimediaFileSourceUrl(fullUrl, rawFileTitle, articleUrl);
 
-            addVerifiedCandidate({
+            const mediaCandidate: VisualAnswerImage = {
               id: `wiki_media_${canonicalImageKey(fullUrl)}`,
               url: fullUrl,
               thumbnailUrl: fullUrl,
@@ -1757,7 +1890,19 @@ async function fetchVerifiedWikipediaAndCommonsImages(
               sourceName: sourceMeta.sourceName,
               subject: subjectLabel,
               franchise: entityProfile.franchise,
-            });
+            };
+
+            // For person/character entities, require media-list items to score >= 78 on their own filename/title
+            // so we never pull images of other people, maps, or buildings from the article body.
+            const minMediaScore =
+              entityProfile.category === 'person' || entityProfile.category === 'character'
+                ? 78
+                : MIN_IMAGE_RELEVANCE_SCORE;
+            if (scoreImageRelevanceToEntity(mediaCandidate, entityProfile) < minMediaScore) {
+              continue;
+            }
+
+            addVerifiedCandidate(mediaCandidate);
             if (results.length >= 3) break;
           }
         }

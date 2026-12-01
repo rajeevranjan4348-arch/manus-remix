@@ -206,7 +206,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
   return (
     <header
-      className="min-h-16 bg-manus-cream/90 dark:bg-background/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40 shrink-0"
+      className="deku-glass-topbar min-h-16 bg-manus-cream/75 dark:bg-background/75 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40 shrink-0"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       {/* Left section: Sidebar toggle */}
@@ -214,7 +214,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
         {onToggleSidebar && (
           <button
             onClick={onToggleSidebar}
-            className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 -ml-1.5 rounded-xl text-muted-foreground hover:text-foreground hover:bg-manus-soft dark:hover:bg-accent lg:hidden flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 ease-out cursor-pointer hover:scale-[1.03] active:scale-95"
+            className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 -ml-1.5 rounded-xl text-muted-foreground hover:text-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08] lg:hidden flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 ease-out cursor-pointer hover:scale-[1.03] active:scale-95"
             title="Open sidebar"
             aria-label="Open sidebar"
           >
@@ -231,7 +231,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             onClick={() => setIsOpen(!isOpen)}
             aria-expanded={isOpen}
             aria-haspopup="menu"
-            className="flex items-center gap-2 bg-[#FFFFFF] dark:bg-[#141414] backdrop-blur-md border border-[#E4E4E4] dark:border-white/[0.11] hover:border-[#000000]/40 dark:hover:border-white/30 px-3.5 py-1.5 rounded-full shadow-xs hover:shadow-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:-translate-y-[0.5px] active:scale-[0.98] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer text-[#000000] dark:text-[#FFFFFF] group whitespace-nowrap"
+            className="deku-glass-pill flex items-center gap-2 bg-[#FFFFFF]/80 dark:bg-[#141414]/80 backdrop-blur-md border border-[#E4E4E4]/80 dark:border-white/[0.12] hover:border-[#000000]/40 dark:hover:border-white/30 px-3.5 py-1.5 rounded-full shadow-xs hover:shadow-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:-translate-y-[0.5px] active:scale-[0.98] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer text-[#000000] dark:text-[#FFFFFF] group whitespace-nowrap"
             title="Select AI Model"
           >
             <ActiveModelIcon size={14} strokeWidth={2.3} className="shrink-0 text-foreground/80 transition-transform duration-150 group-hover:scale-105" />
@@ -241,7 +241,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
           {/* Subtle Typing Indicator Chip */}
           {isGenerating && (
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] rounded-full text-xs font-medium animate-in fade-in zoom-in-95 duration-200 shadow-xs backdrop-blur-sm shrink-0">
+            <div className="deku-glass-pill inline-flex items-center gap-2 px-3 py-1 bg-[#F2F2F2]/80 dark:bg-[#171717]/80 border border-[#E0E0E0]/80 dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] rounded-full text-xs font-medium animate-in fade-in zoom-in-95 duration-200 shadow-xs backdrop-blur-md shrink-0">
               <span className="flex items-center gap-1 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce [animation-delay:-0.3s]" />
                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce [animation-delay:-0.15s]" />
@@ -262,7 +262,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="bg-white/95 dark:bg-[#151517]/95 backdrop-blur-xl border border-[#E5E5E5] dark:border-white/[0.11] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] p-2 origin-top will-change-transform"
+                  className="deku-glass-popover bg-white/85 dark:bg-[#151517]/85 backdrop-blur-2xl border border-[#E5E5E5]/80 dark:border-white/[0.14] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] p-2 origin-top will-change-transform"
                 >
                   <div className="px-3 py-2 border-b border-border/60 mb-1.5">
                     <p className="text-[11.5px] font-semibold text-muted-foreground tracking-tight">Select model</p>
@@ -344,6 +344,23 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       <div className="flex items-center gap-2 z-20 shrink-0">
         {isChatPage && (
           <>
+          {onExport && (
+            <button
+              type="button"
+              data-testid="topbar-save-as-pdf-button"
+              onClick={() => {
+                setShowOverflowMenu(false);
+                onExport('pdf');
+              }}
+              className="deku-glass-pill manus-touch-target h-11 sm:h-9 px-3 rounded-full flex items-center justify-center gap-1.5 bg-white/80 dark:bg-[#171719]/80 backdrop-blur-md text-foreground border border-[#E4E4E4]/80 dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95 text-xs font-semibold"
+              title="Save as PDF"
+              aria-label="Save as PDF"
+            >
+              <FileText size={15} strokeWidth={2.1} className="shrink-0" />
+              <span className="hidden sm:inline">Save as PDF</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -356,7 +373,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                 window.location.href = '/';
               }
             }}
-            className="manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white/95 dark:bg-[#171719]/95 backdrop-blur-sm text-foreground border border-[#E4E4E4] dark:border-white/[0.11] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-md hover:bg-manus-soft dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
+            className="deku-glass-pill manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white/80 dark:bg-[#171719]/80 backdrop-blur-md text-foreground border border-[#E4E4E4]/80 dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
             title="New chat"
             aria-label="New chat"
           >
@@ -375,7 +392,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                 preloadSettingsModal();
               }}
               onClick={() => setShowOverflowMenu(prev => !prev)}
-              className="manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white/95 dark:bg-[#171719]/95 backdrop-blur-sm text-foreground border border-[#E4E4E4] dark:border-white/[0.11] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-md hover:bg-manus-soft dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
+              className="deku-glass-pill manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white/80 dark:bg-[#171719]/80 backdrop-blur-md text-foreground border border-[#E4E4E4]/80 dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
               title="Chat options"
               aria-label="Chat options"
               aria-expanded={showOverflowMenu}
@@ -390,7 +407,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="absolute right-0 top-12 min-w-52 rounded-2xl border border-[#E5E5E5] dark:border-white/[0.11] bg-white/95 dark:bg-[#151517]/95 backdrop-blur-xl p-1.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] z-50 origin-top-right will-change-transform"
+                  className="deku-glass-popover absolute right-0 top-12 min-w-52 rounded-2xl border border-[#E5E5E5]/80 dark:border-white/[0.14] bg-white/85 dark:bg-[#151517]/85 backdrop-blur-2xl p-1.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] z-50 origin-top-right will-change-transform"
                 >
                   <button
                     type="button"

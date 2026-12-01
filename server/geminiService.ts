@@ -250,6 +250,14 @@ export function stripInjectedContextBlocks(text: string): string {
     .trim();
 }
 
+export function hasDirectCuratedResilientAnswer(
+  prompt: string,
+  messages: ChatMessage[] = []
+): boolean {
+  const answer = generateResilientResponse(prompt, messages);
+  return !answer.startsWith("I couldn't retrieve live results for ");
+}
+
 export function generateResilientResponse(
   prompt: string,
   messages: ChatMessage[] = [],
@@ -261,15 +269,36 @@ export function generateResilientResponse(
     .replace(/^\[MODE:[^\]]*\]\s*/i, '')
     .replace(/^\[Think Harder[^\]]*\]\s*/i, '')
     .trim();
-  const clean = raw.toLowerCase();
+  const clean = raw
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
+    .replace(/\bwho's\b/gi, 'who is')
+    .replace(/\bwhos\b/gi, 'who is')
+    .replace(/\bwhat's\b/gi, 'what is')
+    .replace(/\bwhats\b/gi, 'what is')
+    .replace(/\bwhere's\b/gi, 'where is')
+    .replace(/\bwheres\b/gi, 'where is')
+    .replace(/\bwhen's\b/gi, 'when is')
+    .replace(/\bwhens\b/gi, 'when is')
+    .replace(/\bhow's\b/gi, 'how is')
+    .replace(/\bhows\b/gi, 'how is')
+    .replace(/\s+/g, ' ')
+    .trim();
   const verified = resolveVerifiedModelConfig(activeModel);
   const temporal = getLiveTemporalContext();
+
+  // Inspect recent conversation history to resolve pronoun follow-up questions
+  const recentHistoryText = messages
+    .slice(-6)
+    .map((m) => String(m?.content || ''))
+    .join(' \n ')
+    .toLowerCase();
 
   if (/^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|day|night))(?:\s+(?:deku|deku\s+ai|there|ai|assistant))?[!?.,\s]*$/i.test(clean)) {
     return "Hello! How can I help you today?";
   }
 
-  if (/^(how are you|how's it going|how are things|what's up|whats up)[!?.\s]*$/i.test(clean)) {
+  if (/^(how are you|how is it going|how are things|what is up)[!?.\s]*$/i.test(clean)) {
     return "I'm doing well and ready to help! What would you like to work on or ask about?";
   }
 
@@ -277,7 +306,7 @@ export function generateResilientResponse(
     return buildUnverifiedIdentityResponse();
   }
 
-  if (/\b(what\s+time\s+is\s+it|current\s+time|time\s+right\s+now|time\s+in\s+india|ist\s+time|utc\s+time|what\s+is\s+the\s+date|what's\s+the\s+date|todays?\s+date|what\s+day\s+is\s+(it|today))\b/i.test(clean)) {
+  if (/\b(what\s+time\s+is\s+it|current\s+time|time\s+right\s+now|time\s+in\s+india|ist\s+time|utc\s+time|what\s+is\s+the\s+date|todays?\s+date|what\s+day\s+is\s+(it|today))\b/i.test(clean)) {
     return (
       `### Live Real-Time Date & Clock\n\n` +
       `- **India Standard Time (IST):** ${temporal.istFormatted} (\`${temporal.istTime24} IST\`)\n` +
@@ -315,15 +344,82 @@ export function generateResilientResponse(
     );
   }
 
-  if (/who (is|are) (the )?prime minister of india/i.test(clean) || /pm of india/i.test(clean)) {
+  if (
+    /\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+india|(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+india|narendra\s+modi)\b/i.test(
+      clean
+    )
+  ) {
     return (
-      `The Prime Minister of India is **Narendra Modi**, serving as the head of government of the Republic of India.\n\n` +
+      `**Narendra Modi** is the current Prime Minister of India, serving as the head of government of the Republic of India since May 2014.\n\n` +
       `### Quick Information\n` +
       `- **Full Name:** Narendra Damodardas Modi\n` +
-      `- **Office:** 14th Prime Minister of India (since May 2014)\n` +
+      `- **Office:** 14th Prime Minister of India (since May 26, 2014)\n` +
       `- **Political Party:** Bharatiya Janata Party (BJP)\n` +
-      `- **Nationality:** Indian`
+      `- **Born:** September 17, 1950 (Vadnagar, Gujarat, India)\n` +
+      `- **Lok Sabha Constituency:** Varanasi, Uttar Pradesh`
     );
+  }
+
+  // Conversational follow-up resolution when the preceding turn discussed Narendra Modi / Prime Minister of India
+  if (
+    /\b(narendra\s+modi|prime\s+minister\s+of\s+india)\b/i.test(recentHistoryText) &&
+    /\b(he|him|his|modi)\b/i.test(clean)
+  ) {
+    if (/\b(party|political\s+party|alliance|belong)\b/i.test(clean)) {
+      return `**Narendra Modi** belongs to the **Bharatiya Janata Party (BJP)**, which leads the National Democratic Alliance (NDA) in India.`;
+    }
+    if (/\b(born|birth|birthday|age|how\s+old|where\s+was\s+he)\b/i.test(clean)) {
+      return `**Narendra Modi** was born on **September 17, 1950**, in **Vadnagar, Gujarat, India**.`;
+    }
+    if (/\b(when\s+did\s+he|since\s+when|take\s+office|become\s+prime\s+minister|become\s+pm|term)\b/i.test(clean)) {
+      return `**Narendra Modi** first took office as the 14th Prime Minister of India on **May 26, 2014**, and was sworn in for a third consecutive term in **June 2024**.`;
+    }
+  }
+
+  if (/\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?president\s+of\s+india|droupadi\s+murmu)\b/i.test(clean)) {
+    return (
+      `**Droupadi Murmu** is the current President of India, serving as the 15th President since July 25, 2022.\n\n` +
+      `- **Office:** 15th President of India\n` +
+      `- **Assumed Office:** July 25, 2022\n` +
+      `- **Preceded By:** Ram Nath Kovind`
+    );
+  }
+
+  if (
+    /\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?president\s+of\s+(?:the\s+)?(?:united\s+states|usa|us|america))\b/i.test(
+      clean
+    )
+  ) {
+    return `**Donald Trump** is the President of the United States (47th President, inaugurated on January 20, 2025).`;
+  }
+
+  if (
+    /\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+(?:the\s+)?(?:uk|united\s+kingdom|britain))\b/i.test(
+      clean
+    )
+  ) {
+    return `**Keir Starmer** is the Prime Minister of the United Kingdom, serving since July 2024 as Leader of the Labour Party.`;
+  }
+
+  // Common capitals, science, and general knowledge direct answers
+  if (/\bcapital\s+of\s+france\b/i.test(clean)) {
+    return `**Paris** is the capital and largest city of France.`;
+  }
+  if (/\bcapital\s+of\s+india\b/i.test(clean)) {
+    return `**New Delhi** is the capital of India.`;
+  }
+  if (/\bcapital\s+of\s+japan\b/i.test(clean)) {
+    return `**Tokyo** is the capital of Japan.`;
+  }
+  if (/\bphotosynthesis\b/i.test(clean)) {
+    return (
+      `**Photosynthesis** is the biological process by which green plants, algae, and certain bacteria convert light energy into chemical energy (glucose) using carbon dioxide and water, releasing oxygen as a byproduct.\n\n` +
+      `- **Chemical Equation:** \`6CO₂ + 6H₂O + Light Energy → C₆H₁₂O₆ + 6O₂\`\n` +
+      `- **Key Stages:** Light-dependent reactions (in the thylakoid membranes) and the Calvin cycle (in the stroma of chloroplasts).`
+    );
+  }
+  if (/\bspeed\s+of\s+light\b/i.test(clean)) {
+    return `The speed of light in a vacuum (*c*) is exactly **299,792,458 meters per second** (approximately **3.00 × 10⁸ m/s** or **186,282 miles per second**).`;
   }
 
   if (/who are you|what can you do|what is (deku|manus)/i.test(clean)) {
@@ -332,7 +428,7 @@ export function generateResilientResponse(
 
   // Evaluate direct arithmetic & math expressions (e.g. "what is 2 + 2?", "15 * 24", "100 / 4")
   const mathMatch = clean.match(
-    /(?:what\s+is|calculate|compute|solve|evaluate|whats|what's)?\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷^%])\s*(-?\d+(?:\.\d+)?)\s*\??$/i
+    /(?:what\s+is|calculate|compute|solve|evaluate)?\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷^%])\s*(-?\d+(?:\.\d+)?)\s*\??$/i
   );
   if (mathMatch) {
     const a = Number.parseFloat(mathMatch[1]);
@@ -499,6 +595,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
 
   const preRoute = routeQueryIntent(latestUserText, {
     videoSearchContext: options.videoSearchContext,
+    conversationHistory: priorMessages,
   });
   analyzeHandle.complete(
     `Intent: ${preRoute.category}${preRoute.requiresLiveResearch ? ' (live web search required)' : ' (direct reasoning)'}`
@@ -507,16 +604,13 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
   // 2. Real-time web research orchestration (only emits search activities when RTIE actually executes them)
   let activeResearchHandle: ActivityHandle | null = null;
   const mapResearchStageTitle = (stage: ResearchProgressEvent): { title: string; toolName: string; category: 'search' | 'browser' | 'verification' | 'analysis' } => {
-    if (stage.stage === 'searching_web') {
+    if (stage.stage === 'searching_sources') {
       return { title: stage.label || 'Searching the web for relevant information', toolName: 'web_search', category: 'search' };
     }
-    if (stage.stage === 'fetching_live_data') {
-      return { title: stage.label || 'Fetching live API data feeds', toolName: 'live_data_api', category: 'search' };
-    }
-    if (stage.stage === 'extracting_content') {
+    if (stage.stage === 'reading_information') {
       return { title: stage.label || 'Opening and inspecting source pages', toolName: 'page_extractor', category: 'browser' };
     }
-    if (stage.stage === 'verifying_sources') {
+    if (stage.stage === 'verifying_facts') {
       return { title: stage.label || 'Verifying source reliability and freshness', toolName: 'source_verifier', category: 'verification' };
     }
     return { title: stage.label || 'Checking real-time research context', toolName: 'rtie_research', category: 'analysis' };
@@ -527,14 +621,17 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     options.signal,
     'RTIE live research budget exceeded'
   );
+  const isExplicitSearchGrounding = /\[MODE:GOOGLE_SEARCH_GROUNDING\]/i.test(rawLatestUserContent);
   let rtieResult: Awaited<ReturnType<typeof orchestrateRealtimeResearch>>;
   try {
     rtieResult = await orchestrateRealtimeResearch(latestUserText, {
       signal: researchScope.controller.signal,
+      includeGoogleGroundingFetch: isExplicitSearchGrounding,
       videoSearchContext: options.videoSearchContext,
+      conversationHistory: priorMessages,
       onProgress: (stageEvent) => {
         options.onResearchProgress?.(stageEvent);
-        if (stageEvent.stage === 'completed') {
+        if (stageEvent.stage === 'preparing_answer') {
           if (activeResearchHandle) {
             activeResearchHandle.complete(stageEvent.detail || 'Live research context collected');
             activeResearchHandle = null;
@@ -604,7 +701,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
   // Strict source isolation: when Study Mode is active on a selected document, NEVER mix external web search.
   const useGoogleSearch = studyIsolationMeta
     ? false
-    : (isExplicitDeepResearch || rtieResult.route.requiresLiveResearch || isRealtimeOrLiveFactQuery(latestUserText));
+    : (isExplicitSearchGrounding || isExplicitDeepResearch || rtieResult.route.requiresLiveResearch || isRealtimeOrLiveFactQuery(latestUserText));
   const realtimeSnapshot = {
     temporal: getLiveTemporalContext(),
     hasLiveDomainData: !studyIsolationMeta && (rtieResult.sources.length > 0 || Boolean(rtieResult.directFallbackMarkdown)),
@@ -1157,8 +1254,14 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     emitActivity
   );
   console.log('[AI Model Router] Using resilient response synthesizer for user query');
+  const curatedDirectAnswer = hasDirectCuratedResilientAnswer(latestUserText, options.messages)
+    ? generateResilientResponse(latestUserText, options.messages, preferredModel) +
+      (rtieResult?.citationsMarkdown || '')
+    : null;
   const fallbackText =
-    realtimeSnapshot.directFallbackMarkdown ||
+    (rtieResult?.route?.category === 'prices_statistics'
+      ? realtimeSnapshot.directFallbackMarkdown
+      : curatedDirectAnswer || realtimeSnapshot.directFallbackMarkdown) ||
     generateResilientResponse(latestUserText, options.messages, preferredModel);
   const words = fallbackText.split(/(\s+)/);
   for (let i = 0; i < words.length; i += 3) {

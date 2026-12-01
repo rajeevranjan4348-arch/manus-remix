@@ -146,13 +146,37 @@ export default async (req: Request) => {
     _modelId = configuredModelId,
     realtimeSnapshot?: ResearchOrchestrationResult | null
   ): string {
-    if (realtimeSnapshot?.directFallbackMarkdown) {
+    if (
+      realtimeSnapshot?.route?.category === 'prices_statistics' &&
+      realtimeSnapshot?.directFallbackMarkdown
+    ) {
       return realtimeSnapshot.directFallbackMarkdown;
     }
     const strippedPrompt = promptText
       .replace(/\n*\[(?:SILENT USER MEMORY CONTEXT|USER SAVED MEMORIES|USER SAVED PREFERENCES & FACTUAL MEMORY|WORKSPACE KNOWLEDGE BASE PASSAGES|VERIFIED RESEARCH CACHE|CONNECTED WORKSPACE CONTEXT)[^\]]*\][\s\S]*$/i, '')
       .trim();
-    const clean = strippedPrompt.toLowerCase();
+    const clean = strippedPrompt
+      .toLowerCase()
+      .replace(/[\u2018\u2019\u02BC`]/g, "'")
+      .replace(/\bwho's\b/gi, 'who is')
+      .replace(/\bwhos\b/gi, 'who is')
+      .replace(/\bwhat's\b/gi, 'what is')
+      .replace(/\bwhats\b/gi, 'what is')
+      .replace(/\bwhere's\b/gi, 'where is')
+      .replace(/\bwheres\b/gi, 'where is')
+      .replace(/\bwhen's\b/gi, 'when is')
+      .replace(/\bwhens\b/gi, 'when is')
+      .replace(/\bhow's\b/gi, 'how is')
+      .replace(/\bhows\b/gi, 'how is')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const citationsSuffix = realtimeSnapshot?.citationsMarkdown || '';
+    const recentHistoryText = (Array.isArray(messages) ? messages : [])
+      .slice(-6)
+      .map((m: any) => String(m?.content || ''))
+      .join(' \n ')
+      .toLowerCase();
+
     if (/^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|day|night))(?:\s+(?:deku|deku\s+ai|there|ai|assistant))?[!?.,\s]*$/i.test(clean)) {
       return 'Hello! How can I help you today?';
     }
@@ -174,10 +198,10 @@ export default async (req: Request) => {
       );
     }
     if (/techno\s*gamerz|ujjwal\s*chaurasia/i.test(clean)) {
-      return '**Techno Gamerz** (real name **Ujjwal Chaurasia**) is one of India\'s most popular gaming YouTubers and content creators. Based in New Delhi, he is widely known for his Hindi gaming commentary and series on *GTA V*, *Minecraft*, *Red Dead Redemption 2*, and *Resident Evil*.';
+      return '**Techno Gamerz** (real name **Ujjwal Chaurasia**) is one of India\'s most popular gaming YouTubers and content creators. Based in New Delhi, he is widely known for his Hindi gaming commentary and series on *GTA V*, *Minecraft*, *Red Dead Redemption 2*, and *Resident Evil*.' + citationsSuffix;
     }
     if (/\bnvidia\b/i.test(clean)) {
-      return '**NVIDIA Corporation** is a global technology company headquartered in Santa Clara, California, and the world\'s leading designer of **GPUs (graphics processing units)**, AI accelerators (Hopper, Blackwell), the **CUDA** software ecosystem, and GeForce RTX gaming hardware. Founded in 1993 by CEO **Jensen Huang**, Chris Malachowsky, and Curtis Priem, NVIDIA powers modern generative AI data centers, autonomous vehicles, and high-performance computing.';
+      return '**NVIDIA Corporation** is a global technology company headquartered in Santa Clara, California, and the world\'s leading designer of **GPUs (graphics processing units)**, AI accelerators (Hopper, Blackwell), the **CUDA** software ecosystem, and GeForce RTX gaming hardware. Founded in 1993 by CEO **Jensen Huang**, Chris Malachowsky, and Curtis Priem, NVIDIA powers modern generative AI data centers, autonomous vehicles, and high-performance computing.' + citationsSuffix;
     }
     if (/jethalal|dilip\s*joshi|champaklal\s*gada|tmkoc|taarak\s*mehta/i.test(clean)) {
       return (
@@ -187,18 +211,85 @@ export default async (req: Request) => {
         `- **Actor:** Dilip Joshi\n` +
         `- **Show:** *Taarak Mehta Ka Ooltah Chashmah* (TMKOC)\n` +
         `- **Occupation (In-Show):** Proprietor of Gada Electronics, Mumbai\n` +
-        `- **Nationality:** Indian`
+        `- **Nationality:** Indian` +
+        citationsSuffix
       );
     }
-    if (/who (is|are) (the )?prime minister of india/i.test(clean) || /pm of india/i.test(clean)) {
+    if (
+      /\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+india|(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+india|narendra\s+modi)\b/i.test(
+        clean
+      )
+    ) {
       return (
-        `The Prime Minister of India is **Narendra Modi**, serving as the head of government of the Republic of India.\n\n` +
+        `**Narendra Modi** is the current Prime Minister of India, serving as the head of government of the Republic of India since May 2014.\n\n` +
         `### Quick Information\n` +
         `- **Full Name:** Narendra Damodardas Modi\n` +
-        `- **Office:** 14th Prime Minister of India (since May 2014)\n` +
+        `- **Office:** 14th Prime Minister of India (since May 26, 2014)\n` +
         `- **Political Party:** Bharatiya Janata Party (BJP)\n` +
-        `- **Nationality:** Indian`
+        `- **Born:** September 17, 1950 (Vadnagar, Gujarat, India)\n` +
+        `- **Lok Sabha Constituency:** Varanasi, Uttar Pradesh` +
+        citationsSuffix
       );
+    }
+    if (
+      /\b(narendra\s+modi|prime\s+minister\s+of\s+india)\b/i.test(recentHistoryText) &&
+      /\b(he|him|his|modi)\b/i.test(clean)
+    ) {
+      if (/\b(party|political\s+party|alliance|belong)\b/i.test(clean)) {
+        return `**Narendra Modi** belongs to the **Bharatiya Janata Party (BJP)**, which leads the National Democratic Alliance (NDA) in India.` + citationsSuffix;
+      }
+      if (/\b(born|birth|birthday|age|how\s+old|where\s+was\s+he)\b/i.test(clean)) {
+        return `**Narendra Modi** was born on **September 17, 1950**, in **Vadnagar, Gujarat, India**.` + citationsSuffix;
+      }
+      if (/\b(when\s+did\s+he|since\s+when|take\s+office|become\s+prime\s+minister|become\s+pm|term)\b/i.test(clean)) {
+        return `**Narendra Modi** first took office as the 14th Prime Minister of India on **May 26, 2014**, and was sworn in for a third consecutive term in **June 2024**.` + citationsSuffix;
+      }
+    }
+    if (/\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?president\s+of\s+india|droupadi\s+murmu)\b/i.test(clean)) {
+      return (
+        `**Droupadi Murmu** is the current President of India, serving as the 15th President since July 25, 2022.\n\n` +
+        `- **Office:** 15th President of India\n` +
+        `- **Assumed Office:** July 25, 2022\n` +
+        `- **Preceded By:** Ram Nath Kovind` +
+        citationsSuffix
+      );
+    }
+    if (/\bcapital\s+of\s+france\b/i.test(clean)) {
+      return `**Paris** is the capital and largest city of France.`;
+    }
+    if (/\bcapital\s+of\s+india\b/i.test(clean)) {
+      return `**New Delhi** is the capital of India.`;
+    }
+    const mathMatch = clean.match(
+      /(?:what\s+is|calculate|compute|solve|evaluate)?\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷^%])\s*(-?\d+(?:\.\d+)?)\s*\??$/i
+    );
+    if (mathMatch) {
+      const a = Number.parseFloat(mathMatch[1]);
+      const op = mathMatch[2];
+      const b = Number.parseFloat(mathMatch[3]);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        let resultVal: number | null = null;
+        let symbol = op;
+        if (op === '+') resultVal = a + b;
+        else if (op === '-') resultVal = a - b;
+        else if (op === '*' || op === 'x' || op === '×') {
+          resultVal = a * b;
+          symbol = '×';
+        } else if ((op === '/' || op === '÷') && b !== 0) {
+          resultVal = Number((a / b).toFixed(6));
+          symbol = '÷';
+        } else if (op === '^') {
+          resultVal = Math.pow(a, b);
+        } else if (op === '%' && b !== 0) {
+          resultVal = a % b;
+        }
+        if (resultVal !== null && Number.isFinite(resultVal)) {
+          return `**${a} ${symbol} ${b} = ${resultVal}**`;
+        }
+      }
+    }
+    if (realtimeSnapshot?.directFallbackMarkdown) {
+      return realtimeSnapshot.directFallbackMarkdown;
     }
     if (/who are you|what can you do|what is (deku|manus)/i.test(clean)) {
       return `I am **${DEKU_PRODUCT_NAME}**, an independent AI workspace assistant. I can answer questions, research topics, write and debug code, analyze data, and help with everyday tasks.`;
@@ -379,10 +470,12 @@ export default async (req: Request) => {
       req.signal,
       'RTIE research budget exceeded'
     );
+    const isExplicitSearchGrounding = /\[MODE:GOOGLE_SEARCH_GROUNDING\]/i.test(rawLatestUserText);
     const videoSearchContext = sanitizeVideoSearchQueryContext(body.videoSearchContext);
     try {
       realtimeSnapshot = await orchestrateRealtimeResearch(latestUserText, {
         signal: researchScope.controller.signal,
+        includeGoogleGroundingFetch: isExplicitSearchGrounding,
         videoSearchContext,
         onProgress: (ev) => {
           collectedStages.push(ev);
@@ -390,9 +483,9 @@ export default async (req: Request) => {
             taskId,
             title: ev.label || 'Executing live web research',
             description: ev.detail || 'Collecting verified real-time sources',
-            toolName: ev.stage === 'extracting_content' ? 'page_extractor' : 'web_search',
-            status: ev.stage === 'completed' ? 'COMPLETED' : 'RUNNING',
-            category: ev.stage === 'verifying_sources' ? 'verification' : 'search',
+            toolName: ev.stage === 'reading_information' ? 'page_extractor' : 'web_search',
+            status: ev.stage === 'preparing_answer' ? 'COMPLETED' : 'RUNNING',
+            category: ev.stage === 'verifying_facts' ? 'verification' : 'search',
           });
           const latest = agentActivityHub.getEvents(taskId).slice(-1)[0];
           if (latest) pushBufferedActivity(latest);
@@ -440,6 +533,7 @@ export default async (req: Request) => {
     const useGoogleSearch = studyIsolationMeta
       ? false
       : Boolean(
+          isExplicitSearchGrounding ||
           isExplicitDeepResearch ||
           realtimeSnapshot?.route.requiresLiveResearch ||
           isRealtimeOrLiveFactQuery(latestUserText)

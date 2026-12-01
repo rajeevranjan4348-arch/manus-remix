@@ -816,11 +816,17 @@ export async function executeServerConnectorTool(
       );
       return {
         success: result.ok,
-        data: result.requiresApproval ? { challenge: result.challenge } : result.result,
-        error: result.requiresApproval ? 'APPROVAL_REQUIRED' : result.error,
+        data: result.requiresApproval
+          ? { challenge: result.challenge }
+          : (result.structuredContent ?? result.content ?? result.textSummary),
+        error: result.requiresApproval
+          ? 'APPROVAL_REQUIRED'
+          : !result.ok || result.isError
+            ? result.textSummary || 'MCP_TOOL_ERROR'
+            : undefined,
         message: result.ok
           ? `Executed MCP tool '${toolName}' on server '${serverId}'.`
-          : result.error || `MCP tool '${toolName}' failed.`,
+          : result.textSummary || `MCP tool '${toolName}' failed.`,
       };
     } catch (err: any) {
       return {

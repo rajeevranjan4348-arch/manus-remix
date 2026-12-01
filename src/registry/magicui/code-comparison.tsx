@@ -139,7 +139,7 @@ export function CodeComparison({
 
     async function highlight() {
       try {
-        const { codeToHtml } = await import("shiki");
+        const { codeToHtml } = await import("shiki/bundle/web");
 
         const transformers = [
           transformerNotationHighlight({ matchAlgorithm: "v3" }),

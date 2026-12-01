@@ -605,22 +605,62 @@ export async function saveMessageToFirestore(
 
   const path = `conversations/${msg.conversationId}/messages/${msg.id}`;
   const rawContent = msg.content || '';
-  const signature = `${msg.status || 'success'}|${rawContent.length}|${rawContent.slice(0, 64)}|${rawContent.slice(-64)}`;
+  const sanitizedMetadata = (() => {
+    if (!msg.metadata || typeof msg.metadata !== 'object' || Array.isArray(msg.metadata)) {
+      return undefined;
+    }
+    const clean: Record<string, any> = {};
+    let keyCount = 0;
+    for (const [k, v] of Object.entries(msg.metadata)) {
+      if (keyCount >= 20 || !k || k.length > 64) break;
+      if (k === 'reactions' && Array.isArray(v)) {
+        const cleanReactions: string[] = [];
+        for (const emoji of v) {
+          if (typeof emoji === 'string') {
+            const trimmed = emoji.trim();
+            if (trimmed && trimmed.length <= 16 && !cleanReactions.includes(trimmed)) {
+              cleanReactions.push(trimmed);
+              if (cleanReactions.length >= 12) break;
+            }
+          }
+        }
+        clean.reactions = cleanReactions;
+        keyCount++;
+      } else if (typeof v === 'string' && v.length <= 512) {
+        clean[k] = v;
+        keyCount++;
+      } else if (typeof v === 'number' && Number.isFinite(v)) {
+        clean[k] = v;
+        keyCount++;
+      } else if (typeof v === 'boolean') {
+        clean[k] = v;
+        keyCount++;
+      }
+    }
+    return Object.keys(clean).length > 0 ? clean : undefined;
+  })();
+  const reactionsSig = Array.isArray(sanitizedMetadata?.reactions)
+    ? sanitizedMetadata.reactions.join(',')
+    : '';
+  const signature = `${msg.status || 'success'}|${rawContent.length}|${rawContent.slice(0, 64)}|${rawContent.slice(-64)}|${reactionsSig}`;
   if (!options?.skipOfflineQueue && writeSignatureCache.get(path) === signature) {
     recordFirestoreWriteCoalesced();
     return;
   }
 
   try {
-    const payload = {
+    const payload: Record<string, any> = {
       id: msg.id,
       conversationId: msg.conversationId,
       userId: currentUser.uid,
       role: msg.role,
       content: rawContent,
       timestamp: msg.timestamp || new Date().toISOString(),
-      status: msg.status || 'success'
+      status: msg.status || 'success',
     };
+    if (sanitizedMetadata) {
+      payload.metadata = sanitizedMetadata;
+    }
     await setDoc(doc(db, 'conversations', msg.conversationId, 'messages', msg.id), payload);
     writeSignatureCache.set(path, signature);
     messagesReadCache.delete(msg.conversationId);

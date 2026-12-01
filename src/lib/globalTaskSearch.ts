@@ -6,7 +6,7 @@
  * (today, yesterday, 7 days, 30 days, or YYYY-MM-DD), and tags (#tag or tag:name).
  */
 
-import { listConversations, getAllMessages } from '@/lib/chatDatabase';
+import { listConversations, getAllMessages, StoredMessage } from '@/lib/chatDatabase';
 import { blink } from '@/lib/blink';
 import {
   classifyTaskTags,
@@ -16,6 +16,7 @@ import {
 } from '@/lib/taskTaggingService';
 import { getStoredSessionSummaries } from '@/lib/sessionSummaryService';
 import { getStoredTaskNotes } from '@/lib/taskNotesService';
+import { resolveConversationDisplayTitle } from '@/lib/chatTitle';
 
 export type GlobalDateFilter = 'all' | 'today' | 'yesterday' | 'week' | 'month';
 
@@ -315,11 +316,18 @@ export function filterGlobalTasks(
  */
 export async function loadGlobalSearchableTasks(): Promise<SearchableTaskRecord[]> {
   const messagesMap: Record<string, string> = {};
+  const rawMessagesByConv: Record<string, StoredMessage[]> = {};
   try {
     const allMsgs = await getAllMessages();
     for (const msg of allMsgs) {
       if (!msg.conversationId) continue;
-      messagesMap[msg.conversationId] = `${messagesMap[msg.conversationId] || ''} ${msg.content || ''}`;
+      if (!rawMessagesByConv[msg.conversationId]) {
+        rawMessagesByConv[msg.conversationId] = [];
+      }
+      rawMessagesByConv[msg.conversationId].push(msg);
+      if (msg.role !== 'system') {
+        messagesMap[msg.conversationId] = `${messagesMap[msg.conversationId] || ''} ${msg.content || ''}`;
+      }
     }
   } catch {
     // Non-fatal fallback
@@ -361,7 +369,14 @@ export async function loadGlobalSearchableTasks(): Promise<SearchableTaskRecord[
   }) => {
     if (!raw?.id) return;
     const existing = merged.get(raw.id);
-    const title = (raw.title || raw.prompt || existing?.title || 'Untitled Task').trim();
+    const title = resolveConversationDisplayTitle(
+      {
+        title: raw.title || existing?.title,
+        prompt: raw.prompt || existing?.prompt,
+        messages: rawMessagesByConv[raw.id],
+      },
+      { fallback: 'Untitled Task', maxLength: 84 }
+    );
     const prompt = (raw.prompt || raw.title || existing?.prompt || '').trim();
     const createdAt = raw.created_at || existing?.created_at || new Date().toISOString();
     const content = [existing?.content, raw.content, messagesMap[raw.id]]
@@ -389,7 +404,7 @@ export async function loadGlobalSearchableTasks(): Promise<SearchableTaskRecord[
     const noteRecord = storedNotes[raw.id];
     merged.set(raw.id, {
       id: raw.id,
-      title: title.length > 84 ? `${title.slice(0, 81)}...` : title,
+      title,
       prompt,
       created_at: createdAt,
       status: raw.status || existing?.status,

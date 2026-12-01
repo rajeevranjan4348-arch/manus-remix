@@ -45,6 +45,7 @@ import {
   deleteConversationFromCloudSql,
   saveMessageToCloudSql
 } from './cloudSqlClient';
+import { sanitizeChatTitle } from './chatTitle';
 
 const DB_NAME = 'manus_permanent_chat_db';
 const DB_VERSION = 1;
@@ -54,21 +55,9 @@ const STORE_SYNC_QUEUE = 'sync_queue';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
-// Clean chat title generator from first user prompt
+// Clean chat title generator from first user prompt (strips system prompts & Markdown)
 export function cleanChatTitle(prompt: string): string {
-  if (!prompt || !prompt.trim()) return 'New Conversation';
-  let clean = prompt
-    .replace(/^\[Attached File:[^\]]*\]\s*/i, '')
-    .replace(/^\[Think Harder[^\]]*\]\s*/i, '')
-    .replace(/^\[MODE:[^\]]*\]\s*/i, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/^#+\s*/, '')
-    .trim();
-  const firstLine = clean.split('\n')[0].trim();
-  if (firstLine.length > 46) {
-    return firstLine.substring(0, 43) + '...';
-  }
-  return firstLine || 'New Conversation';
+  return sanitizeChatTitle(prompt, { fallback: 'New Conversation', maxLength: 46 });
 }
 
 function getIndexedDB(): IDBFactory | null {
@@ -255,10 +244,15 @@ export async function createConversation(data: {
     existingConv &&
     (existingConv.status === 'completed' || existingConv.status === 'error' || existingConv.result !== undefined);
 
+  const resolvedTitle = sanitizeChatTitle(
+    data.title || existingConv?.title || 'New Conversation',
+    { fallback: 'New Conversation', maxLength: 46 }
+  );
+
   const conversation: StoredConversation = {
     id,
     userId,
-    title: data.title || existingConv?.title || 'New Conversation',
+    title: resolvedTitle,
     createdAt: existingConv?.createdAt || now,
     updatedAt: now,
     mode: data.mode || existingConv?.mode || 'chat',
@@ -326,9 +320,15 @@ export async function updateConversation(id: string, updates: Partial<StoredConv
   let existing = await getConversation(id);
   if (!existing) return null;
 
+  const sanitizedTitle =
+    typeof updates.title === 'string' && updates.title.trim()
+      ? sanitizeChatTitle(updates.title, { fallback: existing.title || 'New Conversation', maxLength: 60 })
+      : existing.title;
+
   const updated: StoredConversation = {
     ...existing,
     ...updates,
+    title: sanitizedTitle,
     updatedAt: updates.updatedAt || now,
   };
 

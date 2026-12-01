@@ -50,6 +50,7 @@ export interface ActiveTaskAutoSaveSnapshot {
   assistantMessageId?: string;
   userMessageId?: string;
   messageCount?: number;
+  messageReactions?: Record<string, string[]>;
   createdAt?: string;
   extraState?: Record<string, unknown>;
 }
@@ -93,6 +94,7 @@ export interface RecoveredTaskState {
   chartType?: string;
   mode?: 'chat' | 'work';
   assistantMessageId?: string;
+  messageReactions?: Record<string, string[]>;
   savedAt: string;
 }
 
@@ -111,6 +113,12 @@ export function computeActiveTaskFingerprint(
   const contentHead = content.slice(0, 64);
   const contentTail = content.length > 64 ? content.slice(-64) : '';
   const toolCount = snapshot.completedToolCalls?.length || 0;
+  const reactionsSig = snapshot.messageReactions
+    ? Object.keys(snapshot.messageReactions)
+        .sort()
+        .map((id) => `${id}:${(snapshot.messageReactions?.[id] || []).join(',')}`)
+        .join(';')
+    : '';
   return [
     snapshot.taskId,
     status,
@@ -122,6 +130,7 @@ export function computeActiveTaskFingerprint(
     contentTail,
     String(toolCount),
     String(snapshot.messageCount || 0),
+    reactionsSig,
   ].join('|');
 }
 
@@ -457,6 +466,9 @@ export class ActiveTaskAutoSaveController {
         assistantMessageId: snapshot.assistantMessageId || '',
         userMessageId: snapshot.userMessageId || '',
         messageCount: snapshot.messageCount || 0,
+        ...(snapshot.messageReactions && Object.keys(snapshot.messageReactions).length > 0
+          ? { messageReactions: snapshot.messageReactions }
+          : {}),
         autoSaveReason: reason,
         autoSaveSequence: this.saveSequence + 1,
         savedAt,
@@ -550,6 +562,10 @@ export function extractRecoveredTaskState(
     assistantMessageId:
       typeof snap.assistantMessageId === 'string' && snap.assistantMessageId
         ? snap.assistantMessageId
+        : undefined,
+    messageReactions:
+      snap.messageReactions && typeof snap.messageReactions === 'object' && !Array.isArray(snap.messageReactions)
+        ? (snap.messageReactions as Record<string, string[]>)
         : undefined,
     savedAt: String(snap.savedAt || checkpoint.timestamp || new Date().toISOString()),
   };

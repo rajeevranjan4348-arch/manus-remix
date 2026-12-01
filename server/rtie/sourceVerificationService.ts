@@ -211,19 +211,90 @@ export function detectCrossSourceConflicts(sources: VerifiedSourceRecord[]): Con
   return conflicts;
 }
 
+const QUERY_STOPWORDS = new Set([
+  'who',
+  'whos',
+  'what',
+  'whats',
+  'where',
+  'wheres',
+  'when',
+  'whens',
+  'why',
+  'how',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'the',
+  'a',
+  'an',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'from',
+  'with',
+  'by',
+  'about',
+  'current',
+  'present',
+  'latest',
+  'tell',
+  'me',
+  'please',
+  'can',
+  'you',
+  'give',
+  'show',
+]);
+
+export function extractQueryKeywords(queryContext?: string): string[] {
+  if (!queryContext) return [];
+  return String(queryContext)
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !QUERY_STOPWORDS.has(token));
+}
+
+export function computeSourceTopicalRelevance(
+  title: string,
+  snippet: string,
+  url: string,
+  queryKeywords: string[]
+): number {
+  if (queryKeywords.length === 0) return 1;
+  const haystack = `${title} ${snippet} ${url}`.toLowerCase();
+  let matched = 0;
+  for (const kw of queryKeywords) {
+    if (haystack.includes(kw)) {
+      matched += 1;
+    }
+  }
+  return matched / queryKeywords.length;
+}
+
 /**
  * Verifies, deduplicates, scores, and cross-checks raw search results
  */
 export function verifyAndRankSources(
   rawResults: RawSearchResult[],
   ttlMs = 20 * 60 * 1000,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  queryContext?: string
 ): SourceVerificationReport {
   const seenUrls = new Set<string>();
   const seenHashes = new Set<string>();
   const verified: VerifiedSourceRecord[] = [];
   const unsupportedClaimsFlagged: string[] = [];
   let duplicatesRemoved = 0;
+  const queryKeywords = extractQueryKeywords(queryContext);
 
   for (const raw of rawResults) {
     const urlCheck = validateSafeExternalUrl(raw.url);
@@ -241,10 +312,30 @@ export function verifyAndRankSources(
       continue;
     }
 
+    const { score: baseScore, tier, domain } = scoreDomainCredibility(dedupUrl);
+
+    // Validate topical relevance when queryContext is supplied (skip unrelated search noise)
+    const isStructuredApiDomain =
+      domain.includes('open-meteo.com') ||
+      domain.includes('frankfurter.dev') ||
+      domain.includes('exchangerate-api.com') ||
+      domain.includes('coingecko.com');
+
+    if (queryKeywords.length >= 2 && !isStructuredApiDomain) {
+      const relevanceRatio = computeSourceTopicalRelevance(
+        cleanTitle,
+        cleanSnippet,
+        dedupUrl,
+        queryKeywords
+      );
+      if (relevanceRatio === 0) {
+        continue;
+      }
+    }
+
     seenUrls.add(dedupUrl);
     seenHashes.add(contentHash);
 
-    const { score: baseScore, tier, domain } = scoreDomainCredibility(dedupUrl);
     const publishedAt = raw.publishedAt || extractPublicationDate(`${raw.snippet || ''} ${raw.content || ''}`);
     const publicationDateVerified = Boolean(publishedAt && !Number.isNaN(Date.parse(publishedAt)));
 
@@ -255,6 +346,15 @@ export function verifyAndRankSources(
       if (ageDays >= -1 && ageDays <= 30) {
         finalScore = Math.min(0.99, finalScore + 0.03);
       }
+    }
+
+    // Penalize generic "List of ..." index pages when the user didn't ask for a list
+    if (
+      /^List\s+of\s+/i.test(cleanTitle) &&
+      queryContext &&
+      !/\blist\s+of\b/i.test(queryContext)
+    ) {
+      finalScore = Math.max(0.35, finalScore - 0.18);
     }
 
     if (/\b(rumor|unconfirmed|allegedly|speculation|leaked)\b/i.test(cleanSnippet) && tier !== 'official') {

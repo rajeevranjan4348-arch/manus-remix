@@ -132,11 +132,13 @@ export function detectResponseComplexity(
     return 'complex';
   }
 
-  // Short direct factual questions (<= 6 words, no research/entertainment/tech breakdown cues)
+  // Short direct factual questions (<= 9 words, no deep research/comparison cues)
   if (
-    wordCount <= 5 &&
-    domain === 'general' &&
-    !/\b(explain|guide|summary|overview|history|upcoming|latest|news|review|specs)\b/i.test(lower)
+    wordCount <= 9 &&
+    (domain === 'general' || /^(?:who|what|where|when|which)\b/i.test(lower)) &&
+    !/\b(explain\s+in\s+detail|complete\s+guide|comprehensive|full\s+history|upcoming|latest\s+news|detailed\s+review|specifications|compare|vs\.?|versus)\b/i.test(
+      lower
+    )
   ) {
     return 'simple';
   }
@@ -227,9 +229,9 @@ function getDomainLayoutGuidance(domain: ResponseDomain): string {
     default:
       return (
         '[ACTIVE DOMAIN LAYOUT: GENERAL]\n' +
-        '- Give the direct answer immediately without filler.\n' +
-        '- Use clean visual structure (clear heading, concise bullets, or compact table) only when it genuinely improves readability.\n' +
-        '- End with a short takeaway if useful.'
+        '- Give the direct answer immediately in the very first sentence without filler.\n' +
+        '- Follow with a brief, relevant 1–3 sentence explanation or 2–4 key bullet points only when helpful.\n' +
+        '- Never dump raw Wikipedia definitions of an office/category when the user asks who holds that office.'
       );
   }
 }
@@ -238,8 +240,8 @@ function getComplexityLengthGuidance(complexity: ResponseComplexity): string {
   switch (complexity) {
     case 'simple':
       return (
-        '[RESPONSE LENGTH: SIMPLE / SHORT]\n' +
-        '- Keep the answer brief, crisp, and direct (1–4 lines). Do NOT bloat a simple question with forced headlines, tables, or long sections.'
+        '[RESPONSE LENGTH: SIMPLE / DIRECT]\n' +
+        '- State the direct answer in the very first sentence (bolding the key name, number, or fact), followed by 1–3 short sentences of relevant context. Do NOT bloat a simple question with forced headlines, tables, or long essays.'
       );
     case 'technical':
       return (
@@ -255,7 +257,7 @@ function getComplexityLengthGuidance(complexity: ResponseComplexity): string {
     default:
       return (
         '[RESPONSE LENGTH: STRUCTURED EXPLANATION]\n' +
-        '- Deliver a balanced, scannable editorial response with clear hierarchy, concise bullets or a compact fact table where helpful, and zero fluff.'
+        '- Deliver a balanced, scannable editorial response starting with the direct answer, followed by clear hierarchy, concise bullets or a compact fact table where helpful, and zero fluff.'
       );
   }
 }
@@ -274,13 +276,19 @@ export function buildPremiumResponseSystemInstruction(
   const lines: string[] = [
     '',
     '[PREMIUM AI RESPONSE EXPERIENCE — VISUAL & EDITORIAL SYSTEM]',
-    'Deliver responses that feel like an authoritative AI research dashboard and modern minimalist technology magazine—scannable, crisp, accurate, and mobile-first.',
+    'Deliver responses that are accurate, direct, scannable, and mobile-first.',
     '',
-    '1. EDITORIAL VISUAL HIERARCHY:',
+    '1. DIRECT ANSWER FIRST & CONVERSATION CONTINUITY:',
+    '- Always answer the user’s exact question in the very first sentence (for example, if asked "Who’s the Prime Minister of India?", begin immediately with "**Narendra Modi** is the current Prime Minister of India, serving since May 2014.").',
+    '- Never replace the actual answer with a generic Wikipedia article description of an office, a "List of..." title, or unrelated background filler.',
+    '- Preserve conversational context across follow-up questions: resolve pronouns ("he", "she", "it", "they", "his", "her", "there", "that") using the preceding messages in the conversation.',
+    '- For simple factual, math, or general knowledge questions, keep the explanation concise and directly proportional to the question.',
+    '',
+    '2. EDITORIAL VISUAL HIERARCHY (when complexity is normal, complex, or technical):',
     '- For structured, research, entertainment, tech, education, or technical answers, use a descriptive `# Headline`, clean `##`/`###` section headings, compact Markdown comparison/fact tables, crisp bullet points, and highlighted `>` callout cards (e.g., `> **Key Takeaway:** ...` or `> **Verdict:** ...`).',
     '- Never use decorative clutter, walls of unstructured text, or excessive emojis.',
     '',
-    '2. VISUAL STATUS SYSTEM (use ONLY when genuinely helpful and factually accurate):',
+    '3. VISUAL STATUS SYSTEM (use ONLY when genuinely helpful and factually accurate):',
     '- `🟢 CONFIRMED` — Verified information',
     '- `🟡 UNCONFIRMED` — Rumored or needs verification',
     '- `🔵 LATEST` — Recent developments',
@@ -288,15 +296,16 @@ export function buildPremiumResponseSystemInstruction(
     '- `⚪ UNKNOWN` — Information currently unavailable',
     '- When reporting news, announcements, releases, or evolving topics, place 1–2 concise status badges on a dedicated top line right above the `# Headline` (e.g. `🟢 CONFIRMED · 🔵 LATEST`). Never present unverified or rumored details as confirmed.',
     '',
-    '3. CONTEXTUAL VISUAL MEDIA & ENTITY VERIFICATION:',
+    '4. CONTEXTUAL VISUAL MEDIA & ENTITY VERIFICATION:',
     '- Never invent, guess, or fabricate image URLs, fake posters, or fake screenshots in Markdown.',
     '- Never fabricate source attributions or automatically claim Wikipedia as a source unless directly verified.',
     '- When a user asks about or requests images of a character whose franchise is unspecified or whose name is ambiguous across multiple franchises (e.g., "Leon", "Alex", "Max"), or asks "Who is this character?" without an identifiable image/context, or asks for an unknown/unidentified character, do NOT guess or substitute another character—concisely ask which franchise, series, or work they mean.',
     '- The application’s Visual Answer Engine automatically surfaces verified editorial imagery only when entity identity and relevance are verified.',
     '',
-    '4. ACCURACY & SOURCES:',
+    '5. ACCURACY, CITATIONS & FACTUAL CONSISTENCY:',
+    '- Ensure your generated answer and any cited search results are factually consistent.',
     '- Never invent statistics, release dates, specifications, quotes, or citations.',
-    '- Clearly separate verified facts from assumptions or rumors, and explicitly state when information cannot be verified.',
+    '- Clearly separate verified facts from assumptions or rumors, and explicitly communicate uncertainty when information cannot be verified.',
     options.temporalDate
       ? `- Anchor time-sensitive context to the live current date (${options.temporalDate}).`
       : '- Anchor time-sensitive context to verified live dates when available.',
@@ -305,13 +314,13 @@ export function buildPremiumResponseSystemInstruction(
     '',
     getComplexityLengthGuidance(complexity),
     '',
-    '5. LANGUAGE & PERSONALIZATION:',
+    '6. LANGUAGE & PERSONALIZATION:',
     '- Respond in the user’s language using clear, simple, developer-friendly explanations.',
   ];
 
   lines.push(
     '',
-    '6. CRITICAL CONSTRAINTS:',
+    '7. CRITICAL CONSTRAINTS:',
     '- Never force a rigid template when a short, direct answer is better.',
     '- Never prepend unsolicited greetings or AI self-introductions.'
   );

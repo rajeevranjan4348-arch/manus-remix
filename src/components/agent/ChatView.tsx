@@ -70,6 +70,7 @@ import {
   validateComposerMessage,
 } from '@/lib/messageValidation';
 import { ConversationActionBar } from './ConversationActionBar';
+import { extractMessageEmojiReactions } from '@/lib/messageReactions';
 import { MessageContextMenu, SelectTextModal, ContextMenuAnchor, useMessageLongPressController } from './MessageContextMenu';
 import { HighlightToNotesPopover } from './HighlightToNotesPopover';
 import { MessageEditController } from './MessageEditController';
@@ -103,7 +104,8 @@ import {
   WORKSPACE_REDUCED_MOTION_VARIANTS,
 } from '@/lib/panelMotion';
 import { getChatViewDraft, saveChatViewDraft, clearChatViewDraft } from '@/lib/draftStorage';
-import { ChatExportFormat } from '@/lib/chatExport';
+import { ChatExportFormat, exportChatSession } from '@/lib/chatExport';
+import { WRITING_ASSISTANT_GUIDANCE } from '@/lib/writingAssistant';
 import {
   BoundedLRUCache,
   deduplicateInFlightRequest,
@@ -309,6 +311,8 @@ interface ChatViewProps {
   isLoading: boolean;
   taskId?: string | null;
   activities?: AgentActivityEvent[];
+  messageReactions?: Record<string, string[]>;
+  onReactToMessage?: (messageId: string, emoji: string) => void | Promise<void>;
   onVoiceExchangeComplete?: (userText: string, aiText: string) => void;
   onSaveHighlightToNotes?: (highlightedText: string) => void | Promise<void>;
 }
@@ -491,6 +495,7 @@ export function cleanUserMessage(raw: any): string {
   text = text.replace(/\[PDF_DATA_URL:[^\]]*\]\s*/gi, '');
   text = text.replace(/\[STUDY_SOURCE_CONTENT_START\][\s\S]*?\[STUDY_SOURCE_CONTENT_END\]\s*/gi, '');
   text = text.replace(/\[MODE:DEEP_RESEARCH\]\s*/gi, '');
+  text = text.replace(/\[MODE:GOOGLE_SEARCH_GROUNDING\]\s*/gi, '');
   text = text.replace(/\[GAME STUDIO(?: DEBUG & ITERATE)?\]\s*/gi, '');
 
   // Strip embedded image data URLs and image attachment metadata from visible text
@@ -503,6 +508,13 @@ export function cleanUserMessage(raw: any): string {
   // Strip [Think Harder ...] tags regardless of formatting
   text = text.replace(/^\[Think Harder[^\]]*\]\s*/gi, '');
   text = text.replace(/\[Think Harder[^\]]*\]\s*/gi, '');
+
+  const writingReqMatch = text.match(/Writing request:\s*\n?([\s\S]+)$/i);
+  if (writingReqMatch?.[1]?.trim()) {
+    text = writingReqMatch[1].trim();
+  } else if (text.startsWith(WRITING_ASSISTANT_GUIDANCE)) {
+    text = text.slice(WRITING_ASSISTANT_GUIDANCE.length).trim();
+  }
 
   const userMatch = text.match(/(?:User Prompt|User):\s*([\s\S]+)$/i);
   if (userMatch) {
@@ -633,6 +645,8 @@ export function ChatView({
   isLoading,
   taskId,
   activities = [],
+  messageReactions,
+  onReactToMessage,
   onVoiceExchangeComplete,
   onSaveHighlightToNotes,
 }: ChatViewProps) {
@@ -660,6 +674,7 @@ export function ChatView({
   const [activeComposerTool, setActiveComposerTool] = useState<'create_image' | null>(null);
   const [imageAspectRatio, setImageAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3'>('1:1');
   const [isDeepResearchMode, setIsDeepResearchMode] = useState(false);
+  const [isSearchGroundingEnabled, setIsSearchGroundingEnabled] = useState(false);
   const [isStudyMode, setIsStudyMode] = useState(false);
   const [studySource, setStudySource] = useState<StudySelectedSource | null>(null);
   const [isStudySourcePickerOpen, setIsStudySourcePickerOpen] = useState(false);
@@ -1294,6 +1309,9 @@ export function ChatView({
         message = `[MODE:DEEP_RESEARCH]\n${message}`;
       }
 
+      if (isSearchGroundingEnabled && !isStudyMode && activeComposerTool !== 'create_image') {
+        message = `[MODE:GOOGLE_SEARCH_GROUNDING]\n${message}`;
+      }
       if (isThinkHarder) {
         message = `[Think Harder / Deep Reasoning Mode]\n${message}`;
       }
@@ -1363,6 +1381,30 @@ export function ChatView({
     return false;
   }, [isLoading, status, steps, displayMessages]);
 
+  const handleSaveAsPdf = React.useCallback(() => {
+    if (onExport) {
+      onExport('pdf');
+      return;
+    }
+    if (displayMessages.length === 0 && !prompt?.trim()) {
+      toast.info('No conversation messages to save as PDF yet');
+      return;
+    }
+    const exported = exportChatSession(
+      {
+        taskId: taskId || undefined,
+        prompt: prompt || '',
+        format: 'chat',
+        status,
+        messages: displayMessages,
+        steps,
+        result,
+      },
+      'pdf'
+    );
+    toast.success(`Saved conversation as PDF (${exported.filename})`);
+  }, [onExport, displayMessages, prompt, taskId, status, steps, result]);
+
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'smooth') => {
     resumeAutoScroll();
     if (virtuosoRef.current && displayMessages.length > 0) {
@@ -1385,12 +1427,55 @@ export function ChatView({
     }
   }, [displayMessages.length, resumeAutoScroll]);
 
+  const handleTypewriterTick = React.useCallback(() => {
+    if (
+      shouldAutoScrollRef.current &&
+      !userScrolledUpRef.current &&
+      !isUserTouchingScrollerRef.current &&
+      containerRef.current &&
+      !hasActiveTextSelection(containerRef.current)
+    ) {
+      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+      lastScrollTopRef.current = containerRef.current.scrollTop;
+      setShowScrollToBottom(false);
+    }
+  }, []);
+
   const handleTypewriterComplete = React.useCallback((msgKey: string) => {
     setCompletedTypewriters(prev => prev[msgKey] ? prev : { ...prev, [msgKey]: true });
-    if (isStreamingResponse && shouldAutoScrollRef.current && !userScrolledUpRef.current && containerRef.current) {
+    if (
+      shouldAutoScrollRef.current &&
+      !userScrolledUpRef.current &&
+      !isUserTouchingScrollerRef.current &&
+      containerRef.current &&
+      !hasActiveTextSelection(containerRef.current)
+    ) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
+      lastScrollTopRef.current = containerRef.current.scrollTop;
+      setShowScrollToBottom(false);
     }
-  }, [isStreamingResponse]);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleVisualImageLoaded = () => {
+      if (
+        shouldAutoScrollRef.current &&
+        !userScrolledUpRef.current &&
+        !isUserTouchingScrollerRef.current &&
+        containerRef.current &&
+        !hasActiveTextSelection(containerRef.current)
+      ) {
+        containerRef.current.scrollTop = containerRef.current.scrollHeight;
+        lastScrollTopRef.current = containerRef.current.scrollTop;
+        setShowScrollToBottom(false);
+      }
+    };
+    window.addEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
+    return () => {
+      window.removeEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
+    };
+  }, []);
 
   const lastScrollEventTimeRef = React.useRef<number>(0);
   const isUserTouchingScrollerRef = React.useRef<boolean>(false);
@@ -1425,7 +1510,7 @@ export function ChatView({
     userScrolledUpRef.current = nextState.userScrolledUp;
     shouldAutoScrollRef.current = nextState.shouldAutoScroll;
     const nextPaused = !nextState.shouldAutoScroll;
-    const nextShowButton = !nextState.isAtBottom;
+    const nextShowButton = !nextState.isAtBottom && nextState.distanceFromBottom > 120;
     setIsAutoScrollPaused(prev => (prev === nextPaused ? prev : nextPaused));
     setShowScrollToBottom(prev => (prev === nextShowButton ? prev : nextShowButton));
   }, []);
@@ -1911,6 +1996,19 @@ export function ChatView({
             {!isGroupedWithPrev && (
               <div className="flex items-center justify-between gap-3">
                 <ManusLogo showBadge={true} />
+                {isLatestAssistant && cleanedContent && (
+                  <button
+                    type="button"
+                    data-testid="save-as-pdf-button"
+                    onClick={handleSaveAsPdf}
+                    title="Save current conversation thread as PDF"
+                    aria-label="Save as PDF"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#171717] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] text-[11.5px] font-medium text-[#333333] dark:text-[#E5E5E5] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer active:scale-95 shadow-2xs"
+                  >
+                    <FileText size={13} strokeWidth={2} className="shrink-0" />
+                    <span>Save as PDF</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -1928,7 +2026,7 @@ export function ChatView({
                       title={writingDetection.title}
                       animateTypewriter={shouldAnimate}
                       onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
-                      onTypewriterTick={() => {}}
+                      onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
                     />
                     {writingDetection.outroText && (
                       <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90">
@@ -1948,7 +2046,7 @@ export function ChatView({
                       animateTypewriter={shouldAnimate}
                       isStreaming={isStreamingResponse && isLatestAssistant}
                       onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
-                      onTypewriterTick={() => {}}
+                      onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
                     />
                   </div>
                 )}
@@ -2119,6 +2217,15 @@ export function ChatView({
                 <ConversationActionBar 
                   content={cleanedContent}
                   messageId={msgKey}
+                  emojiReactions={messageReactions?.[msgKey] ?? extractMessageEmojiReactions(msg)}
+                  onToggleEmojiReaction={
+                    onReactToMessage
+                      ? (emoji: string) => {
+                          void onReactToMessage(msgKey, emoji);
+                        }
+                      : undefined
+                  }
+                  onSaveAsPdf={handleSaveAsPdf}
                   onRegenerate={() => {
                     const lastUser = displayMessages.slice(0, index).reverse().find((m: any) => m.role === 'user');
                     const promptToReRun = lastUser?.content ? cleanUserMessage(lastUser.content) : prompt;
@@ -2148,6 +2255,9 @@ export function ChatView({
     displayMessages,
     prompt,
     handleTypewriterComplete,
+    handleSaveAsPdf,
+    messageReactions,
+    onReactToMessage,
     messages,
     weatherMap,
     steps,
@@ -2313,7 +2423,7 @@ export function ChatView({
       : false;
 
     return (
-      <div className="px-4 sm:px-20 space-y-3 pb-44 pt-2">
+      <div className="px-4 sm:px-20 space-y-3 pb-52 sm:pb-56 pt-2">
         {shouldShowThinkingIndicator && (
           <div
             data-testid="chat-thinking-indicator"
@@ -2556,7 +2666,7 @@ export function ChatView({
                 animate="visible"
                 exit="exit"
                 onClick={() => scrollToBottom('smooth')}
-                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground text-background shadow-[0_10px_28px_-6px_rgba(0,0,0,0.35)] hover:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer ring-1 ring-black/10 dark:ring-white/15 backdrop-blur-md"
+                className="deku-glass-floating pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground/90 text-background shadow-[0_10px_28px_-6px_rgba(0,0,0,0.35)] hover:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer ring-1 ring-black/10 dark:ring-white/20 backdrop-blur-xl"
                 title="Scroll to latest message"
                 aria-label="Scroll to latest message"
               >
@@ -2569,7 +2679,7 @@ export function ChatView({
             )}
           </AnimatePresence>
         </div>
-        {(isThinkHarder || activeComposerTool === 'create_image' || isDeepResearchMode || isStudyMode) && (
+        {(isThinkHarder || activeComposerTool === 'create_image' || isDeepResearchMode || isStudyMode || isSearchGroundingEnabled) && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
             {activeComposerTool === 'create_image' && (
               <div className="manus-tag-pop inline-flex items-center gap-2 px-3 py-1 bg-sky-600 text-white rounded-full text-xs font-semibold shadow-md">
@@ -2631,6 +2741,24 @@ export function ChatView({
                 </button>
               </div>
             )}
+            {isSearchGroundingEnabled && (
+              <div
+                data-testid="google-search-grounding-chip"
+                className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 text-white rounded-full text-xs font-semibold shadow-md"
+              >
+                <Globe size={13} />
+                <span>Google Search</span>
+                <button
+                  type="button"
+                  onClick={() => setIsSearchGroundingEnabled(false)}
+                  className="p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
+                  title="Disable Google Search Grounding"
+                  aria-label="Disable Google Search Grounding"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            )}
             {isStudyMode && (
               <div className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300 border border-sky-400/40 rounded-full text-xs font-semibold shadow-sm">
                 <BookOpen size={13} />
@@ -2659,7 +2787,7 @@ export function ChatView({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={cn(
-            "pointer-events-auto manus-input-container w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] sm:rounded-[2rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
+            "pointer-events-auto manus-input-container deku-glass-composer w-full max-w-3xl bg-[#FFFFFF]/80 dark:bg-[#111111]/80 rounded-[1.75rem] sm:rounded-[2rem] border border-[#E4E4E4]/80 dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
             isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
             isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
           )}
@@ -2923,6 +3051,38 @@ export function ChatView({
                   <Plus animated={false} size={18} strokeWidth={2.4} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                 </button>
               </AttachmentMenu>
+
+              <button
+                type="button"
+                data-testid="google-search-grounding-toggle"
+                aria-pressed={isSearchGroundingEnabled}
+                aria-label="Toggle Google Search Grounding"
+                title={
+                  isSearchGroundingEnabled
+                    ? 'Google Search Grounding enabled — fetching live web results'
+                    : 'Enable Google Search Grounding for real-time web results'
+                }
+                onClick={() => {
+                  setIsSearchGroundingEnabled((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setIsStudyMode(false);
+                      toast.info('Google Search Grounding enabled');
+                    } else {
+                      toast.info('Google Search Grounding disabled');
+                    }
+                    return next;
+                  });
+                }}
+                className={cn(
+                  'manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full border transition-colors flex items-center justify-center shadow-2xs cursor-pointer active:scale-95 shrink-0',
+                  isSearchGroundingEnabled
+                    ? 'border-emerald-500/60 bg-emerald-600 text-white hover:bg-emerald-500'
+                    : 'border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-[#000000] dark:text-[#FFFFFF]'
+                )}
+              >
+                <Globe size={16} strokeWidth={2.2} className="shrink-0" />
+              </button>
 
               {/* Selected Connector Tags */}
               {activeConnectorTags.length > 0 && (

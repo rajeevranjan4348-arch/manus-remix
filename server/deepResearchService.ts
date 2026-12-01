@@ -11,6 +11,7 @@ import {
   throwIfAborted,
 } from './capabilityCore';
 import { executeMultiProviderResearch } from './rtie/realtimeSearchService';
+import { routeQueryIntent } from './rtie/intelligenceRouter';
 import { verifyAndRankSources } from './rtie/sourceVerificationService';
 import { formatClickableCitationsMarkdown } from './rtie/citationService';
 import { getLiveTemporalContext } from './realtimeDataService';
@@ -148,11 +149,17 @@ export async function executeDeepResearchCapability(
     let conflictsDetected: string[] = [];
 
     try {
-      const multiSearch = await executeMultiProviderResearch(query, {
+      const routeDecision = routeQueryIntent(query);
+      const multiSearch = await executeMultiProviderResearch(routeDecision, query, {
         signal: request.signal,
-        maxResultsPerProvider: 6,
+        extractTopWebPages: true,
       });
-      const verified = verifyAndRankSources(multiSearch.rawItems || [], query);
+      const verified = verifyAndRankSources(
+        multiSearch.rawResults || [],
+        20 * 60 * 1000,
+        Date.now(),
+        query
+      );
       rtieVerifiedSources = (verified.verifiedSources || [])
         .filter((s: any) => s?.url && isSafeExternalUrl(s.url))
         .slice(0, maxSources)

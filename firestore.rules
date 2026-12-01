@@ -123,6 +123,16 @@ service cloud.firestore {
         ));
     }
 
+    function isValidMessageMetadata(meta) {
+      return meta is map &&
+        meta.keys().size() <= 20 &&
+        (!('reactions' in meta) || (
+          meta.reactions is list &&
+          meta.reactions.size() <= 12 &&
+          (meta.reactions.size() == 0 || (meta.reactions[0] is string && meta.reactions[0].size() <= 16))
+        ));
+    }
+
     // Helper for validation of Message
     function isValidMessage(data) {
       return data.keys().hasAll(['id', 'conversationId', 'userId', 'role', 'content', 'timestamp', 'status']) &&
@@ -133,7 +143,9 @@ service cloud.firestore {
         data.role in ['user', 'assistant', 'system'] &&
         data.content is string && data.content.size() <= 500000 &&
         data.timestamp is string && data.timestamp.size() <= 64 &&
-        data.status in ['pending', 'success', 'failed', 'streaming'];
+        data.status in ['pending', 'success', 'failed', 'streaming'] &&
+        (!('error' in data) || (data.error is string && data.error.size() <= 2000)) &&
+        (!('metadata' in data) || isValidMessageMetadata(data.metadata));
     }
 
     function isValidCheckpoint(data, ownerId, checkpointId) {
@@ -841,8 +853,23 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(messageId) && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
         allow list: if isSignedIn() && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
-        allow create: if isSignedIn() && isValidId(messageId) && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid && get(/databases/$(database)/documents/conversations/$(conversationId)).data.status != 'completed' && incoming().id == messageId && incoming().conversationId == conversationId && incoming().userId == request.auth.uid && isValidMessage(incoming());
-        allow update: if isSignedIn() && isValidId(messageId) && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid && get(/databases/$(database)/documents/conversations/$(conversationId)).data.status != 'completed' && existing().id == messageId && existing().conversationId == conversationId && incoming().id == existing().id && incoming().conversationId == existing().conversationId && existing().userId == request.auth.uid && incoming().userId == existing().userId && incoming().timestamp == existing().timestamp && isValidMessage(incoming());
+        allow create: if isSignedIn() && isValidId(messageId) && incoming().id == messageId && incoming().conversationId == conversationId && incoming().userId == request.auth.uid && isValidMessage(incoming()) && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid && get(/databases/$(database)/documents/conversations/$(conversationId)).data.status != 'completed';
+        allow update: if isSignedIn() && isValidId(messageId) && isValidMessage(incoming()) &&
+          existing().id == messageId && existing().conversationId == conversationId &&
+          existing().userId == request.auth.uid &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().timestamp == existing().timestamp &&
+          get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid && (
+            // Action: Active conversation message update
+            (get(/databases/$(database)/documents/conversations/$(conversationId)).data.status != 'completed' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['content', 'status', 'error', 'metadata'])) ||
+            // Action: Emoji reaction / metadata-only update on completed assistant message
+            (existing().role == 'assistant' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['metadata']))
+          );
         allow delete: if isSignedIn() && isValidId(messageId) && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
       }
     }

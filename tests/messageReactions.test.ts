@@ -1,10 +1,24 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
+  EMOJI_REACTION_OPTIONS,
+  MAX_EMOJI_REACTIONS_PER_MESSAGE,
+  extractMessageEmojiReactions,
+  getMessageEmojiReactions,
   getStoredMessageReactions,
   getMessageReaction,
+  sanitizeEmojiReaction,
+  sanitizeMessageEmojiReactions,
+  setMessageEmojiReactions,
   setMessageReaction,
+  toggleEmojiInList,
+  toggleMessageEmojiReaction,
   toggleMessageReaction,
 } from '../src/lib/messageReactions';
+import {
+  computeActiveTaskFingerprint,
+  extractRecoveredTaskState,
+} from '../src/lib/taskAutoSave';
+import { taskCheckpoint } from '../src/lib/taskCheckpoint';
 import fs from 'fs';
 import path from 'path';
 
@@ -127,3 +141,127 @@ describe('AI Message Hover Reactions (Thumbs Up/Down)', () => {
     expect(myAiChatSource.match(/<ConversationActionBar\b/g) || []).toHaveLength(1);
   });
 });
+
+describe('AI Message Emoji Reactions & Active Task State Persistence', () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => store.set(key, val),
+      removeItem: (key: string) => store.delete(key),
+      clear: () => store.clear(),
+    };
+    vi.stubGlobal('localStorage', mockStorage);
+    vi.stubGlobal('window', {
+      localStorage: mockStorage,
+      dispatchEvent: vi.fn(),
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('sanitizes emoji inputs, rejects unsafe strings, deduplicates, and enforces bounded list length', () => {
+    expect(sanitizeEmojiReaction('🔥')).toBe('🔥');
+    expect(sanitizeEmojiReaction('  🎉  ')).toBe('🎉');
+    expect(sanitizeEmojiReaction('')).toBeNull();
+    expect(sanitizeEmojiReaction('<script>')).toBeNull();
+    expect(sanitizeEmojiReaction('a'.repeat(20))).toBeNull();
+
+    const oversized = ['👍', '❤️', '🔥', '💡', '🎉', '😂', '😮', '🤔', '👏', '🚀', '✨', '💯', '🙌', '🔥'];
+    const cleaned = sanitizeMessageEmojiReactions(oversized);
+    expect(cleaned).toHaveLength(MAX_EMOJI_REACTIONS_PER_MESSAGE);
+    expect(new Set(cleaned).size).toBe(MAX_EMOJI_REACTIONS_PER_MESSAGE);
+    expect(EMOJI_REACTION_OPTIONS.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('toggles multiple emoji reactions independently per AI message and persists locally', () => {
+    const first = toggleMessageEmojiReaction('ai-msg-1', '🔥');
+    expect(first.added).toBe(true);
+    expect(first.nextEmojis).toEqual(['🔥']);
+
+    const second = toggleMessageEmojiReaction('ai-msg-1', '💡');
+    expect(second.added).toBe(true);
+    expect(second.nextEmojis).toEqual(['🔥', '💡']);
+    expect(getMessageEmojiReactions('ai-msg-1')).toEqual(['🔥', '💡']);
+
+    // Removing an existing emoji preserves the other reactions
+    const removed = toggleMessageEmojiReaction('ai-msg-1', '🔥');
+    expect(removed.added).toBe(false);
+    expect(removed.nextEmojis).toEqual(['💡']);
+    expect(getMessageEmojiReactions('ai-msg-1')).toEqual(['💡']);
+
+    // Extracting from message metadata or top-level reactions field
+    expect(extractMessageEmojiReactions({ metadata: { reactions: ['🎉', '❤️'] } })).toEqual(['🎉', '❤️']);
+    expect(extractMessageEmojiReactions({ reactions: ['👍'] })).toEqual(['👍']);
+
+    // Direct list toggle helper
+    const listToggle = toggleEmojiInList(['👍'], '👍');
+    expect(listToggle).toEqual({ nextEmojis: [], added: false });
+
+    // Clearing via setMessageEmojiReactions removes the entry
+    setMessageEmojiReactions('ai-msg-1', []);
+    expect(getMessageEmojiReactions('ai-msg-1')).toEqual([]);
+  });
+
+  it('tracks messageReactions in active task auto-save fingerprints and recovers them from checkpoints', () => {
+    const baseSnapshot = {
+      taskId: 'task-emoji-1',
+      steps: [{ id: '1', label: 'Respond', status: 'completed' as const }],
+      accumulatedResult: 'Hello from Deku AI',
+      messageCount: 2,
+    };
+
+    const fpBefore = computeActiveTaskFingerprint(baseSnapshot);
+    const fpAfter = computeActiveTaskFingerprint({
+      ...baseSnapshot,
+      messageReactions: { 'ai-msg-1': ['🔥', '💡'] },
+    });
+    expect(fpAfter).not.toBe(fpBefore);
+
+    const savedCheckpoint = taskCheckpoint.saveCheckpoint({
+      taskId: 'task-emoji-1',
+      conversationId: 'task-emoji-1',
+      stepIndex: 0,
+      totalSteps: 1,
+      stepLabel: 'Respond',
+      status: 'in_progress',
+      completedToolCalls: [],
+      accumulatedResult: 'Hello from Deku AI',
+      stateSnapshot: {
+        title: 'Emoji Reaction Test',
+        prompt: 'Test prompt',
+        steps: baseSnapshot.steps,
+        messageReactions: { 'ai-msg-1': ['🔥', '💡'] },
+      },
+    });
+
+    const recovered = extractRecoveredTaskState(savedCheckpoint);
+    expect(recovered?.messageReactions).toEqual({ 'ai-msg-1': ['🔥', '💡'] });
+  });
+
+  it('wires emoji reactions from useAgentTask -> App -> ChatView -> ConversationActionBar and Firestore persistence', () => {
+    const hookSource = fs.readFileSync(path.resolve(__dirname, '../src/hooks/useAgentTask.ts'), 'utf-8');
+    const appSource = fs.readFileSync(path.resolve(__dirname, '../src/App.tsx'), 'utf-8');
+    const chatViewSource = fs.readFileSync(path.resolve(__dirname, '../src/components/agent/ChatView.tsx'), 'utf-8');
+    const actionBarSource = fs.readFileSync(path.resolve(__dirname, '../src/components/agent/ConversationActionBar.tsx'), 'utf-8');
+    const firestoreSource = fs.readFileSync(path.resolve(__dirname, '../src/lib/firestoreService.ts'), 'utf-8');
+
+    expect(hookSource).toContain('reactToMessage');
+    expect(hookSource).toContain('messageReactions');
+    expect(hookSource).toContain('updateMessage(messageId');
+
+    expect(appSource).toContain('messageReactions={messageReactions}');
+    expect(appSource).toContain('onReactToMessage={reactToMessage}');
+
+    expect(chatViewSource).toContain('emojiReactions={messageReactions?.[msgKey] ?? extractMessageEmojiReactions(msg)}');
+    expect(chatViewSource).toContain('onToggleEmojiReaction={');
+
+    expect(actionBarSource).toContain('data-testid="action-bar-emoji-picker"');
+    expect(actionBarSource).toContain('data-testid="emoji-reaction-picker"');
+    expect(actionBarSource).toContain('data-testid="message-emoji-reactions"');
+    expect(actionBarSource).toContain('data-testid="emoji-reaction-chip"');
+
+    expect(firestoreSource).toContain('payload.metadata = sanitizedMetadata');
+    expect(firestoreSource).toContain('clean.reactions = cleanReactions');
+  });
+});
+

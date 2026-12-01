@@ -1233,7 +1233,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             className={cn(
-              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
+              "manus-input-container deku-glass-composer w-full bg-[#FFFFFF]/80 dark:bg-[#111111]/80 rounded-[1.75rem] border border-[#E4E4E4]/80 dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
               isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
               isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
             )}
@@ -1668,7 +1668,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
             {/* Chat / Work mode switch centered in the middle with spring-gliding active pill */}
             <div className="flex justify-center w-full px-2">
               <div 
-                className="relative inline-flex items-center p-1 rounded-full border border-[#E4E4E4] dark:border-white/[0.11] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-md select-none max-w-full"
+                className="deku-glass-pill relative inline-flex items-center p-1 rounded-full border border-[#E4E4E4]/80 dark:border-white/[0.12] bg-[#FFFFFF]/75 dark:bg-[#141414]/75 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl select-none max-w-full"
                 role="radiogroup"
                 aria-label="Agent personality mode"
               >
@@ -1755,7 +1755,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                         setPrompt('');
                       }
                     }}
-                    className="manus-chip-stagger group shrink-0 inline-flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-[#E4E4E4] dark:border-white/[0.10] bg-[#FFFFFF] dark:bg-[#141414] text-muted-foreground hover:text-foreground hover:border-black/25 dark:hover:border-white/25 hover:bg-manus-soft dark:hover:bg-[#1D1D1F] hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:shadow-sm active:scale-95 select-none"
+                    className="deku-glass-pill manus-chip-stagger group shrink-0 inline-flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-[#E4E4E4]/80 dark:border-white/[0.12] bg-[#FFFFFF]/75 dark:bg-[#141414]/75 text-muted-foreground hover:text-foreground hover:border-black/25 dark:hover:border-white/25 hover:bg-white dark:hover:bg-[#1D1D1F] hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-sm active:scale-95 select-none"
                   >
                     <chip.icon size={15} strokeWidth={2.2} className="shrink-0 w-4 h-4 text-primary/80 transition-transform duration-150 ease-out group-hover:scale-105" />
                     <span className="shrink-0 leading-none">{chip.label}</span>
@@ -1786,7 +1786,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                             textareaRef.current?.setSelectionRange(cursor, cursor);
                           });
                         }}
-                        className="shrink-0 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-[transform,background-color,border-color,color] duration-150 hover:border-foreground/30 hover:bg-manus-soft hover:text-foreground hover:-translate-y-0.5 active:scale-95 dark:bg-card dark:hover:bg-accent cursor-pointer"
+                        className="deku-glass-pill shrink-0 rounded-full border border-border bg-white/75 px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-[transform,background-color,border-color,color] duration-150 hover:border-foreground/30 hover:bg-white hover:text-foreground hover:-translate-y-0.5 active:scale-95 dark:bg-card/75 dark:hover:bg-accent cursor-pointer"
                       >
                         {starter.label}
                       </button>
@@ -1819,10 +1819,10 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       onClick={() => setSelectedFormat(format.id)}
                       aria-pressed={selectedFormat === format.id}
                       className={cn(
-                        "manus-card-stagger manus-hover-lift flex min-w-0 items-start gap-2.5 sm:gap-3.5 p-3 sm:p-4 rounded-2xl border text-left group cursor-pointer",
+                        "deku-glass-card manus-card-stagger manus-hover-lift flex min-w-0 items-start gap-2.5 sm:gap-3.5 p-3 sm:p-4 rounded-2xl border text-left group cursor-pointer",
                         selectedFormat === format.id 
-                          ? "bg-white dark:bg-card border-primary shadow-md ring-1 ring-primary/15 -translate-y-0.5" 
-                          : "bg-white dark:bg-card border-border hover:border-foreground/35 shadow-xs"
+                          ? "bg-white/90 dark:bg-card/90 border-primary shadow-md ring-1 ring-primary/15 -translate-y-0.5" 
+                          : "bg-white/75 dark:bg-card/75 border-border hover:border-foreground/35 shadow-xs"
                       )}
                     >
                       <div className={cn(
@@ -1852,7 +1852,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       onClick={() => setSelectedChart(chart.id)}
                       aria-pressed={selectedChart === chart.id}
                       className={cn(
-                        "manus-card-stagger manus-hover-lift flex min-w-0 flex-col items-center justify-center gap-2 p-2.5 sm:p-4 rounded-2xl border bg-white dark:bg-card group cursor-pointer",
+                        "deku-glass-card manus-card-stagger manus-hover-lift flex min-w-0 flex-col items-center justify-center gap-2 p-2.5 sm:p-4 rounded-2xl border bg-white/75 dark:bg-card/75 group cursor-pointer",
                         selectedChart === chart.id 
                           ? "border-primary shadow-md ring-1 ring-primary/15 -translate-y-0.5" 
                           : "border-border hover:border-foreground/35 shadow-xs"

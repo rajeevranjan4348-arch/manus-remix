@@ -655,3 +655,17 @@ html[data-page-hidden="true"] .manus-input-container[data-generating="true"]::af
   opacity: 0 !important;
 }
 
+/* Subtle spring opening motion for the sidebar drawer using configured CSS motion variables */
+[data-testid="chatgpt-style-sidebar"][data-mobile-expanded="true"],
+.workspace-drawer-spring-left {
+  transition-duration: var(--manus-sheet-enter-duration, 260ms);
+  transition-timing-function: var(--manus-spring-panel, var(--manus-motion-ease, cubic-bezier(0.22, 1.14, 0.36, 1)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="chatgpt-style-sidebar"][data-mobile-expanded="true"],
+  .workspace-drawer-spring-left {
+    transition: none !important;
+  }
+}
+

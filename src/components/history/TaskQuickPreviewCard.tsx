@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { getTagStyle, resolveTaskTags, TaskTag } from '@/lib/taskTaggingService';
 import { getStoredSessionSummaries, generateSessionSummary } from '@/lib/sessionSummaryService';
 import { getMessages } from '@/lib/chatDatabase';
+import { resolveConversationDisplayTitle } from '@/lib/chatTitle';
 import { toast } from 'sonner';
 
 export interface TaskQuickPreviewCardProps {
@@ -61,7 +62,10 @@ export function TaskQuickPreviewCard({
 
   if (!task) return <>{children}</>;
 
-  const promptText = task.prompt || task.title || 'Untitled Task';
+  const promptText = resolveConversationDisplayTitle(
+    { title: task.title, prompt: task.prompt, messages: task.messages },
+    { fallback: 'Untitled Task', maxLength: 80 }
+  );
   const status = task.status || 'completed';
   const activeSummary = storedSummary || task.summary;
   const taskTags = resolvedTags.length > 0 ? resolvedTags : resolveTaskTags(task);

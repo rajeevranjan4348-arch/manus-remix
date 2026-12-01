@@ -290,18 +290,17 @@ const DEFAULT_LIBRARY_ITEMS: LibraryFileItem[] = [
   }
 ];
 
+import { resolveConversationDisplayTitle } from '@/lib/chatTitle';
+
 function formatTitle(task: TaskHistoryItem): string {
-  if (task.title && task.title.trim()) {
-    return task.title.trim();
-  }
-  let text = task.prompt || 'Untitled session';
-  text = text.replace(/^\[(?:Attached|Think Harder|MODE)[^\]]*\]\s*/gi, '');
-  text = text.replace(/^#+\s*/, '');
-  const firstLine = text.split('\n')[0].trim();
-  if (firstLine.length > 55) {
-    return firstLine.substring(0, 52) + '...';
-  }
-  return firstLine || 'Untitled session';
+  return resolveConversationDisplayTitle(
+    {
+      title: task.title,
+      prompt: task.prompt,
+      messages: (task as any).messages,
+    },
+    { fallback: 'Untitled session', maxLength: 55 }
+  );
 }
 
 function getRelativeTime(dateString: string): string {

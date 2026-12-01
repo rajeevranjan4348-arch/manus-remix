@@ -27,6 +27,7 @@ import { useNavigate } from 'react-router-dom';
 import { blink } from '@/lib/blink';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { resolveConversationDisplayTitle } from '@/lib/chatTitle';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -279,10 +280,16 @@ export function ProjectViewModal({ isOpen, onClose, project, onEdit, onNewTaskIn
 
                       <div className="min-w-0 flex-1">
                         <h4 className="font-semibold text-xs text-foreground truncate">
-                          {task.title || task.prompt.split('\n')[0]}
+                          {resolveConversationDisplayTitle(
+                            { title: task.title, prompt: task.prompt, messages: task.messages },
+                            { fallback: 'Untitled Task', maxLength: 60 }
+                          )}
                         </h4>
                         <p className="text-[10px] text-muted-foreground truncate mt-0.5">
-                          {task.prompt}
+                          {resolveConversationDisplayTitle(
+                            { prompt: task.prompt, title: task.title, messages: task.messages },
+                            { fallback: '' }
+                          )}
                         </p>
                       </div>
                     </div>

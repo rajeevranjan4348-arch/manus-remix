@@ -31,7 +31,7 @@ const SheetOverlay = React.forwardRef<
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName
 
 const sheetVariants = cva(
-  "fixed z-50 gap-4 bg-background p-4 sm:p-6 shadow-2xl max-w-[100vw] will-change-transform data-[state=closed]:pointer-events-none",
+  "deku-glass-panel fixed z-50 gap-4 bg-background/85 backdrop-blur-2xl p-4 sm:p-6 shadow-2xl max-w-[100vw] will-change-transform data-[state=closed]:pointer-events-none",
   {
     variants: {
       side: {
