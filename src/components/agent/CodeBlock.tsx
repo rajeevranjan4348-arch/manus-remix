@@ -178,7 +178,7 @@ export const CodeBlock = memo(function CodeBlock({
       {/* Full-Width Rounded Code Container Automatically Following Application Theme */}
       <div className="manus-codeblock-card w-full max-w-full min-w-0 rounded-[22px] sm:rounded-[24px] border overflow-hidden transition-colors duration-150">
         {/* Top Bar: Language Label (+ Live Generation Indicator) on Left, Copy Action on Right */}
-        <div className="manus-codeblock-header flex items-center justify-between gap-3 px-4 sm:px-5 pt-3.5 pb-2 select-none">
+        <div className="manus-codeblock-header flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 border-b border-black/[0.05] dark:border-white/[0.06] select-none">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               data-testid="code-block-language"
@@ -211,7 +211,7 @@ export const CodeBlock = memo(function CodeBlock({
             onClick={handleCopyCode}
             aria-label={copied ? 'Copied code' : 'Copy code'}
             title={copied ? 'Copied' : 'Copy code'}
-            className="manus-codeblock-copy inline-flex items-center gap-1.5 px-2 py-1 -mr-1 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="manus-codeblock-copy inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 -mr-1.5 rounded-lg text-xs font-medium active:scale-95 transition-all cursor-pointer"
           >
             {copied ? (
               <>
@@ -234,7 +234,7 @@ export const CodeBlock = memo(function CodeBlock({
           ref={scrollViewportRef}
           data-testid="code-block-scroll-viewport"
           className={cn(
-            'manus-codeblock-scroll w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto max-h-[540px] px-4 sm:px-5 pb-4 sm:pb-5 pt-1.5 custom-scrollbar',
+            'manus-codeblock-scroll w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto max-h-[540px] px-4 sm:px-5 py-3.5 sm:py-4 custom-scrollbar',
             isGenerating && 'manus-markdown-typing'
           )}
         >
@@ -264,7 +264,7 @@ export const CodeBlock = memo(function CodeBlock({
 
         {/* Large File Expansion Bar (keeps DOM fast on low-end Android while Copy always copies 100%) */}
         {isTruncatedForDom && (
-          <div className="px-4 sm:px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between text-xs">
+          <div className="px-4 sm:px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between text-xs tabular-nums">
             <span className="text-muted-foreground">
               Showing {INITIAL_MAX_RENDER_LINES} of {totalLineCount} lines (Copy includes full file)
             </span>

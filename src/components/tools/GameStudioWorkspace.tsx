@@ -1,12 +1,36 @@
-import React, { useMemo, useState } from 'react';
-import { Bug, Code2, Gamepad2, Play, Sparkles, Terminal, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Bug,
+  Code2,
+  Gamepad2,
+  Loader2,
+  Play,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react';
 import { getFirebaseAuthorizationHeader } from '@/lib/firebaseAuthorization';
+import {
+  cancelActiveCapability,
+  executeCapability,
+  type CapabilityProgressUpdate,
+} from '@/lib/capabilityRuntime';
 
 interface GameStudioWorkspaceProps {
   open: boolean;
   onClose: () => void;
   latestAssistantHtml?: string | null;
   onSendGamePrompt: (prompt: string) => void;
+}
+
+interface GameFileTab {
+  path: string;
+  language: 'html' | 'css' | 'javascript';
+  content: string;
 }
 
 const DEFAULT_STARTER_GAME = `<!DOCTYPE html>
@@ -82,19 +106,51 @@ const GAME_TEMPLATES = [
   {
     id: 'arcade_runner',
     label: 'Cyber Runner',
-    prompt: 'Create a complete single-file playable HTML5 Canvas endless runner game with neon visuals, jump physics, score counter, and restart button inside an ```html code block.',
+    prompt: 'Create a neon cyberpunk endless runner game with double-jump physics, obstacles, speed ramp, particle trail, score HUD, and restart button.',
   },
   {
     id: 'space_shooter',
     label: 'Star Defender',
-    prompt: 'Create a complete single-file playable HTML5 Canvas retro space shooter with touch & keyboard controls, enemy waves, particle explosions, and high score inside an ```html code block.',
+    prompt: 'Create a retro arcade space shooter with touch and keyboard controls, enemy waves, shield power-ups, particle explosions, and high score.',
   },
   {
     id: 'puzzle_2048',
     label: 'Neon Puzzle',
-    prompt: 'Create a complete single-file playable HTML5 tile-merging puzzle game with smooth colors, keyboard/swipe controls, and score tracking inside an ```html code block.',
+    prompt: 'Create a polished neon tile-merging puzzle game with smooth color tiers, keyboard and swipe controls, score counter, and restart.',
   },
 ];
+
+function splitHtmlToFiles(html: string): GameFileTab[] {
+  const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+  const scriptMatch = html.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
+  const shell = html
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/i, '<link rel="stylesheet" href="styles.css" />')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/i, '<script src="game.js"></script>')
+    .trim();
+  return [
+    { path: 'index.html', language: 'html', content: shell || html },
+    { path: 'styles.css', language: 'css', content: (styleMatch?.[1] || '').trim() },
+    { path: 'game.js', language: 'javascript', content: (scriptMatch?.[1] || '').trim() },
+  ];
+}
+
+function mergeFilesToHtml(files: GameFileTab[]): string {
+  const html = files.find((f) => f.path === 'index.html')?.content || '';
+  const css = files.find((f) => f.path === 'styles.css')?.content || '';
+  const js = files.find((f) => f.path === 'game.js')?.content || '';
+  let out = html;
+  if (css) {
+    out = /<link[^>]*href=["']styles\.css["'][^>]*>/i.test(out)
+      ? out.replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, `<style>\n${css}\n</style>`)
+      : out.replace(/<\/head>/i, `<style>\n${css}\n</style>\n</head>`);
+  }
+  if (js) {
+    out = /<script[^>]*src=["']game\.js["'][^>]*><\/script>/i.test(out)
+      ? out.replace(/<script[^>]*src=["']game\.js["'][^>]*><\/script>/i, `<script>\n${js}\n</script>`)
+      : out.replace(/<\/body>/i, `<script>\n${js}\n</script>\n</body>`);
+  }
+  return out;
+}
 
 export default function GameStudioWorkspace({
   open,
@@ -103,10 +159,24 @@ export default function GameStudioWorkspace({
   onSendGamePrompt,
 }: GameStudioWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<'preview' | 'code'>('preview');
+  const [activeFileTab, setActiveFileTab] = useState<'all' | 'index.html' | 'styles.css' | 'game.js'>('all');
   const [customCode, setCustomCode] = useState<string>('');
+  const [projectFiles, setProjectFiles] = useState<GameFileTab[]>(() => splitHtmlToFiles(DEFAULT_STARTER_GAME));
+  const [gameMeta, setGameMeta] = useState<{ title: string; concept: string; controls: string } | null>(null);
   const [ideaPrompt, setIdeaPrompt] = useState('');
   const [sandboxOutput, setSandboxOutput] = useState<string | null>(null);
   const [runningSandbox, setRunningSandbox] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [progressStatus, setProgressStatus] = useState<CapabilityProgressUpdate | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [lastActionPayload, setLastActionPayload] = useState<{ action: 'generate' | 'iterate' | 'debug'; prompt: string } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      cancelActiveCapability('game_studio');
+      setIsGenerating(false);
+    }
+  }, [open]);
 
   const effectiveHtml = useMemo(() => {
     if (customCode.trim()) return customCode;
@@ -114,46 +184,160 @@ export default function GameStudioWorkspace({
     return DEFAULT_STARTER_GAME;
   }, [customCode, latestAssistantHtml]);
 
-  const handleGenerateGame = () => {
+  useEffect(() => {
+    setProjectFiles(splitHtmlToFiles(effectiveHtml));
+  }, [effectiveHtml]);
+
+  const runGameStudioBackend = async (action: 'generate' | 'iterate' | 'debug', promptText: string) => {
+    if (isGenerating) return;
+    setIsGenerating(true);
+    setErrorMessage(null);
+    setSandboxOutput(null);
+    setLastActionPayload({ action, prompt: promptText });
+    setProgressStatus({
+      capabilityId: 'game_studio',
+      stage: 'starting',
+      label:
+        action === 'generate'
+          ? 'Building playable HTML5 game...'
+          : action === 'debug'
+            ? 'Debugging game code...'
+            : 'Iterating game mechanics...',
+      detail: 'Connected to Deku AI Game Studio backend',
+      progress: 15,
+      timestamp: new Date().toISOString(),
+    });
+
+    try {
+      const result = await executeCapability<any>({
+        capabilityId: 'game_studio',
+        stream: true,
+        payload: {
+          action,
+          prompt: promptText,
+          currentHtml: action === 'generate' ? undefined : effectiveHtml,
+          engine: 'html5-canvas',
+        },
+        onProgress: (ev) => setProgressStatus(ev),
+      });
+
+      if (result?.previewHtml) {
+        setCustomCode(result.previewHtml);
+        if (Array.isArray(result.files) && result.files.length > 0) {
+          setProjectFiles(result.files);
+        }
+        setGameMeta({
+          title: result.title || 'Generated Game',
+          concept: result.conceptSummary || '',
+          controls: result.controlsGuide || '',
+        });
+        setActiveTab('preview');
+        if (result.diagnostics) {
+          setSandboxOutput(
+            result.diagnostics.valid
+              ? `Verified ${result.title || 'game'} (${result.diagnostics.scriptLength} chars JS • ${result.model || 'Gemini'})`
+              : `Syntax notice: ${(result.diagnostics.errors || []).join(' ')}`
+          );
+        }
+      } else {
+        setErrorMessage('Game Studio did not return runnable HTML. Please retry.');
+      }
+    } catch (err: any) {
+      if (err?.code !== 'CANCELLED') {
+        setErrorMessage(err?.message || 'Game Studio request failed. Please retry.');
+      }
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleGenerateInStudio = () => {
     const idea = ideaPrompt.trim();
     if (!idea) return;
-    onSendGamePrompt(
-      `[GAME STUDIO] Build a complete, playable single-file HTML5/Canvas/JS game for: "${idea}". Output the full runnable HTML file inside a single \`\`\`html code block with responsive mouse/touch/keyboard controls, HUD score, and restart button.`
-    );
     setIdeaPrompt('');
+    void runGameStudioBackend('generate', idea);
+  };
+
+  const handleSendToChat = () => {
+    const idea = ideaPrompt.trim();
+    if (idea) {
+      onSendGamePrompt(
+        `[GAME STUDIO] Build a complete, playable single-file HTML5/Canvas/JS game for: "${idea}". Output the full runnable HTML file inside a single \`\`\`html code block with responsive mouse/touch/keyboard controls, HUD score, and restart button.`
+      );
+      setIdeaPrompt('');
+      return;
+    }
+    onSendGamePrompt(
+      `[GAME STUDIO] Continue iterating on "${gameMeta?.title || 'my current game'}". Here is the current code:\n\n\`\`\`html\n${effectiveHtml.slice(0, 14_000)}\n\`\`\``
+    );
   };
 
   const handleDebugIterate = () => {
-    onSendGamePrompt(
-      `[GAME STUDIO DEBUG & ITERATE] Review the current game code below, fix any physics/input bugs, polish gameplay feel, and return the improved complete runnable \`\`\`html code block:\n\n\`\`\`html\n${effectiveHtml.slice(0, 14_000)}\n\`\`\``
+    void runGameStudioBackend(
+      'debug',
+      ideaPrompt.trim() || 'Fix any collision, physics, or input bugs and enhance gameplay polish.'
     );
+  };
+
+  const handleFileContentChange = (nextVal: string) => {
+    if (activeFileTab === 'all') {
+      setCustomCode(nextVal);
+      return;
+    }
+    const updatedFiles = projectFiles.map((f) =>
+      f.path === activeFileTab ? { ...f, content: nextVal } : f
+    );
+    setProjectFiles(updatedFiles);
+    const merged = mergeFilesToHtml(updatedFiles);
+    if (merged.trim()) {
+      setCustomCode(merged);
+    }
   };
 
   const handleSandboxCheck = async () => {
     setRunningSandbox(true);
     setSandboxOutput(null);
     try {
-      const scriptMatch = effectiveHtml.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
-      const jsSnippet = scriptMatch?.[1]?.trim() || '';
-      if (!jsSnippet) {
-        setSandboxOutput('No <script> block detected in the current HTML.');
-        return;
-      }
-      const authHeader = await getFirebaseAuthorizationHeader();
-      const res = await fetch('/api/sandbox/execute', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authHeader ? { Authorization: authHeader } : {}),
+      const verifyResult = await executeCapability<any>({
+        capabilityId: 'game_studio',
+        payload: {
+          action: 'verify',
+          currentHtml: effectiveHtml,
         },
-        body: JSON.stringify({
-          language: 'javascript',
-          code: `try { new Function(${JSON.stringify(jsSnippet)}); console.log('Game script syntax verified OK (' + ${jsSnippet.length} + ' chars)'); } catch (e) { console.error('Syntax error:', e.message); }`,
-        }),
       });
-      const data = await res.json().catch(() => null);
-      const output = data?.stdout || data?.output || data?.stderr || data?.error || 'Sandbox verification completed.';
-      setSandboxOutput(String(output).trim());
+      if (verifyResult?.diagnostics) {
+        const d = verifyResult.diagnostics;
+        if (!d.valid) {
+          setSandboxOutput(`Syntax check failed: ${d.errors.join(' ')}`);
+          return;
+        }
+        // Also run isolated sandbox JS verification when available
+        const scriptMatch = effectiveHtml.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
+        const jsSnippet = scriptMatch?.[1]?.trim() || '';
+        if (jsSnippet) {
+          const authHeader = await getFirebaseAuthorizationHeader();
+          const res = await fetch('/api/sandbox/execute', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(authHeader ? { Authorization: authHeader } : {}),
+            },
+            body: JSON.stringify({
+              language: 'javascript',
+              code: `try { new Function(${JSON.stringify(jsSnippet)}); console.log('Game script syntax verified OK (' + ${jsSnippet.length} + ' chars)'); } catch (e) { console.error('Syntax error:', e.message); }`,
+            }),
+          });
+          const data = await res.json().catch(() => null);
+          const output = data?.stdout || data?.output || data?.stderr || data?.error;
+          if (output) {
+            setSandboxOutput(String(output).trim());
+            return;
+          }
+        }
+        setSandboxOutput(
+          `Verified OK (${d.scriptLength} chars${d.warnings?.length ? ` • ${d.warnings.join(' ')}` : ''})`
+        );
+      }
     } catch (err: any) {
       setSandboxOutput(err?.message || 'Sandbox verification unavailable.');
     } finally {
@@ -162,6 +346,11 @@ export default function GameStudioWorkspace({
   };
 
   if (!open) return null;
+
+  const activeEditorValue =
+    activeFileTab === 'all'
+      ? effectiveHtml
+      : projectFiles.find((f) => f.path === activeFileTab)?.content || '';
 
   return (
     <div
@@ -177,48 +366,50 @@ export default function GameStudioWorkspace({
       >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3 dark:border-white/10">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400">
               <Gamepad2 className="h-4 w-4" />
             </span>
-            <div>
-              <h2 className="text-[15px] font-semibold">Game Studio</h2>
-              <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400">
-                Plan, generate, live-preview & iterate HTML5/Canvas games in an isolated sandbox
+            <div className="min-w-0">
+              <h2 className="truncate text-[15px] font-semibold">
+                {gameMeta?.title ? `Game Studio • ${gameMeta.title}` : 'Game Studio'}
+              </h2>
+              <p className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                {gameMeta?.controls || 'Generate, edit, live-preview & iterate playable HTML5 games'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setActiveTab('preview')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold ${
                 activeTab === 'preview'
                   ? 'bg-teal-600 text-white'
                   : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-200'
               }`}
             >
-              <Play className="h-3.5 w-3.5" />
+              <Play className="h-3.5 w-3.5 shrink-0" />
               Live Preview
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('code')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold ${
                 activeTab === 'code'
                   ? 'bg-teal-600 text-white'
                   : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-200'
               }`}
             >
-              <Code2 className="h-3.5 w-3.5" />
+              <Code2 className="h-3.5 w-3.5 shrink-0" />
               Code
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Game Studio"
-              className="rounded-full p-1.5 text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/10"
+              className="shrink-0 rounded-full p-1.5 text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/10"
             >
               <X className="h-4 w-4" />
             </button>
@@ -227,15 +418,16 @@ export default function GameStudioWorkspace({
 
         {/* Starter Templates & Action Bar */}
         <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto border-b border-zinc-200 bg-zinc-50 px-4 py-2 dark:border-white/10 dark:bg-white/[0.03]">
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {GAME_TEMPLATES.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
-                onClick={() => onSendGamePrompt(tpl.prompt)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 hover:border-teal-400 hover:text-teal-700 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:border-teal-400/50 dark:hover:text-teal-300"
+                disabled={isGenerating}
+                onClick={() => void runGameStudioBackend('generate', tpl.prompt)}
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:border-teal-400 hover:text-teal-700 disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:border-teal-400/50 dark:hover:text-teal-300"
               >
-                <Sparkles className="h-3 w-3 text-teal-500" />
+                <Sparkles className="h-3 w-3 shrink-0 text-teal-500" />
                 {tpl.label}
               </button>
             ))}
@@ -244,40 +436,105 @@ export default function GameStudioWorkspace({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={handleSandboxCheck}
-              disabled={runningSandbox}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
+              onClick={() => void handleSandboxCheck()}
+              disabled={runningSandbox || isGenerating}
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-45 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
             >
-              <Terminal className="h-3.5 w-3.5 text-sky-500" />
+              <Terminal className="h-3.5 w-3.5 shrink-0 text-sky-500" />
               {runningSandbox ? 'Checking...' : 'Check Syntax'}
             </button>
             <button
               type="button"
               onClick={handleDebugIterate}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
+              disabled={isGenerating}
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-45 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
             >
-              <Bug className="h-3.5 w-3.5 text-amber-500" />
+              <Bug className="h-3.5 w-3.5 shrink-0 text-amber-500" />
               Debug / Iterate
             </button>
           </div>
         </div>
 
-        {/* Sandboxed Preview or Code Editor */}
+        {/* Generation Progress / Error Banner */}
+        {(isGenerating || errorMessage) && (
+          <div className="border-b border-white/10 bg-zinc-900 px-4 py-2.5">
+            {isGenerating ? (
+              <div className="flex items-center justify-between gap-3 text-[12.5px] text-teal-200">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-teal-400" />
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold">
+                      {progressStatus?.label || 'Generating playable game...'}
+                    </div>
+                    {progressStatus?.detail && (
+                      <div className="truncate text-[11.5px] text-zinc-400">{progressStatus.detail}</div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => cancelActiveCapability('game_studio')}
+                  className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-teal-400/40 px-2.5 py-1 text-[11.5px] font-semibold text-teal-200 hover:bg-teal-500/15"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  Cancel
+                </button>
+              </div>
+            ) : errorMessage ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-rose-200">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                  <span>{errorMessage}</span>
+                </div>
+                {lastActionPayload && (
+                  <button
+                    type="button"
+                    onClick={() => void runGameStudioBackend(lastActionPayload.action, lastActionPayload.prompt)}
+                    className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-rose-700"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Retry
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        {/* Sandboxed Preview or Multi-File Code Editor */}
         <div className="flex-1 overflow-hidden bg-zinc-950 p-3">
           {activeTab === 'preview' ? (
             <iframe
               title="Game Studio Sandboxed Preview"
               sandbox="allow-scripts"
               srcDoc={effectiveHtml}
-              className="h-[370px] w-full rounded-2xl border border-white/10 bg-[#0f172a] sm:h-[420px]"
+              className="h-[340px] w-full rounded-2xl border border-white/10 bg-[#0f172a] sm:h-[400px]"
             />
           ) : (
-            <textarea
-              value={effectiveHtml}
-              onChange={(e) => setCustomCode(e.target.value)}
-              spellCheck={false}
-              className="h-[370px] w-full resize-none rounded-2xl border border-white/10 bg-[#0d1117] p-3.5 font-mono text-[12.5px] leading-relaxed text-emerald-200 outline-none sm:h-[420px]"
-            />
+            <div className="flex flex-col gap-2">
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+                {(['all', 'index.html', 'styles.css', 'game.js'] as const).map((tabKey) => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    onClick={() => setActiveFileTab(tabKey)}
+                    className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 font-mono text-[11.5px] font-semibold transition-colors ${
+                      activeFileTab === tabKey
+                        ? 'bg-teal-600 text-white'
+                        : 'bg-white/10 text-zinc-300 hover:bg-white/15'
+                    }`}
+                  >
+                    {tabKey === 'all' ? 'bundle.html' : tabKey}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={activeEditorValue}
+                onChange={(e) => handleFileContentChange(e.target.value)}
+                spellCheck={false}
+                className="h-[305px] w-full resize-none rounded-2xl border border-white/10 bg-[#0d1117] p-3.5 font-mono text-[12.5px] leading-relaxed text-emerald-200 outline-none sm:h-[365px]"
+              />
+            </div>
           )}
           {sandboxOutput && (
             <div className="mt-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 font-mono text-[12px] text-sky-200">
@@ -293,20 +550,36 @@ export default function GameStudioWorkspace({
             value={ideaPrompt}
             onChange={(e) => setIdeaPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleGenerateGame();
+              if (e.key === 'Enter' && ideaPrompt.trim() && !isGenerating) handleGenerateInStudio();
             }}
-            placeholder="Describe a game or feature to generate (e.g., '2D neon brick breaker with power-ups')..."
+            placeholder="Describe a game or feature to build (e.g., '2D neon brick breaker with power-ups')..."
             className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-[13.5px] outline-none focus:border-teal-500 dark:border-white/10 dark:bg-white/[0.06]"
           />
-          <button
-            type="button"
-            disabled={!ideaPrompt.trim()}
-            onClick={handleGenerateGame}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-[13.5px] font-semibold text-white transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <Sparkles className="h-4 w-4" />
-            Generate in Chat
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={!ideaPrompt.trim() || isGenerating}
+              onClick={handleGenerateInStudio}
+              data-testid="game-studio-build-btn"
+              className="inline-flex flex-1 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none"
+            >
+              {isGenerating ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4 shrink-0" />
+              )}
+              {isGenerating ? 'Building...' : 'Build Game'}
+            </button>
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={handleSendToChat}
+              className="inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-100 px-3.5 py-2.5 text-[13px] font-semibold text-zinc-800 transition-colors hover:bg-zinc-200 disabled:opacity-45 dark:border-white/10 dark:bg-white/10 dark:text-zinc-100 dark:hover:bg-white/15"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" />
+              Chat
+            </button>
+          </div>
         </div>
       </div>
     </div>

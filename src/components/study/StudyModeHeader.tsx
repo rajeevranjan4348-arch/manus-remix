@@ -62,6 +62,7 @@ export function StudyModeHeader({
   }, [menuOpen]);
 
   const isPdf = selectedSource?.mimeType === 'application/pdf' || selectedSource?.name.toLowerCase().endsWith('.pdf');
+  const isImageSource = Boolean(selectedSource?.mimeType?.startsWith('image/'));
 
   return (
     <div
@@ -129,7 +130,7 @@ export function StudyModeHeader({
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-white/10"
               >
                 <Upload className="h-4 w-4 text-emerald-500" />
-                Upload PDF / DOCX / TXT
+                Upload PDF / DOCX / TXT / Image
               </button>
               <button
                 type="button"
@@ -194,6 +195,10 @@ export function StudyModeHeader({
             {isPdf ? (
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-rose-500/15 text-[9.5px] font-extrabold tracking-tight text-rose-500">
                 PDF
+              </span>
+            ) : isImageSource ? (
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-[9.5px] font-extrabold tracking-tight text-emerald-500">
+                IMG
               </span>
             ) : (
               <FileText className="h-4 w-4 shrink-0 text-sky-500" />

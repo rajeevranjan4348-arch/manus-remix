@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pencil, X, Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isMessageNonWhitespace } from '@/lib/messageValidation';
 
 export interface MessageEditControllerProps {
   originalText: string;
@@ -23,8 +24,7 @@ export const MessageEditController = React.memo(function MessageEditController({
   onSave,
   className,
 }: MessageEditControllerProps) {
-  const trimmedCurrent = currentValue.trim();
-  const canSave = Boolean(trimmedCurrent) && !isSubmitting;
+  const canSave = isMessageNonWhitespace(currentValue) && !isSubmitting;
 
   return (
     <div

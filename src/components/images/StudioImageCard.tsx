@@ -40,7 +40,7 @@ export const StudioImageCard = React.memo(function StudioImageCard({
       onClick={onClick}
       aria-label={label || alt}
       className={cn(
-        'is-card group relative block w-full overflow-hidden rounded-2xl bg-neutral-900 text-left',
+        'is-card group relative block w-full overflow-hidden rounded-2xl bg-neutral-900 text-left ring-1 ring-inset ring-white/10 hover:ring-white/20',
         'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70',
         aspectClass,
         className
@@ -70,7 +70,7 @@ export const StudioImageCard = React.memo(function StudioImageCard({
           onLoad={() => setStatus('loaded')}
           onError={() => setStatus('error')}
           className={cn(
-            'absolute inset-0 h-full w-full object-cover transition-opacity duration-500',
+            'absolute inset-0 h-full w-full object-cover transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.03]',
             status === 'loaded' ? 'opacity-100' : 'opacity-0'
           )}
         />
@@ -84,10 +84,10 @@ export const StudioImageCard = React.memo(function StudioImageCard({
 
       {(label || sublabel) && (
         <>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/[0.85] via-black/40 to-transparent" />
           <div className="pointer-events-none absolute bottom-3 left-3 right-3">
             {label && (
-              <span className="block text-sm font-semibold leading-tight text-white drop-shadow">
+              <span className="block text-sm font-semibold tracking-tight leading-tight text-white drop-shadow">
                 {label}
               </span>
             )}

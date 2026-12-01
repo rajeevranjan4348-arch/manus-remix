@@ -169,8 +169,8 @@ export function ComposerAttachmentPreview({
                   data-attachment-status={item.status}
                   className={
                     isImage
-                      ? 'group relative h-[108px] w-[108px] sm:h-[116px] sm:w-[116px] shrink-0 overflow-hidden rounded-[18px] border border-white/15 bg-[#26272B] shadow-sm'
-                      : 'group relative flex min-h-[108px] w-[128px] sm:min-h-[116px] sm:w-[138px] shrink-0 flex-col justify-between overflow-hidden rounded-[18px] border border-white/15 bg-[#26272B] p-3 text-white shadow-sm'
+                      ? 'group relative h-[108px] w-[108px] sm:h-[116px] sm:w-[116px] shrink-0 overflow-hidden rounded-[18px] border border-black/10 dark:border-white/15 bg-[#202124] shadow-sm'
+                      : 'group relative flex min-h-[108px] w-[128px] sm:min-h-[116px] sm:w-[138px] shrink-0 flex-col justify-between overflow-hidden rounded-[18px] border border-[#E2E2E5] dark:border-white/15 bg-[#F5F5F7] dark:bg-[#232428] p-3 text-[#111111] dark:text-white shadow-sm'
                   }
                 >
                   {/* Top-right circular remove (X) button */}
@@ -183,7 +183,7 @@ export function ComposerAttachmentPreview({
                     data-testid={`remove-attachment-${item.id}`}
                     aria-label={`Remove ${item.name}`}
                     title={`Remove ${item.name}`}
-                    className="absolute right-2 top-2 z-20 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/80 active:scale-90 cursor-pointer"
+                    className="absolute right-1.5 top-1.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-all hover:bg-black/80 active:scale-90 cursor-pointer"
                   >
                     <X size={13} strokeWidth={2.6} />
                   </button>
@@ -220,7 +220,7 @@ export function ComposerAttachmentPreview({
                       <div className="mt-2 min-w-0">
                         <p
                           title={item.name}
-                          className="line-clamp-3 break-words text-[13px] font-semibold leading-[1.28] tracking-[-0.01em] text-white"
+                          className="line-clamp-3 break-words text-[13px] font-semibold leading-[1.28] tracking-[-0.01em] text-[#111111] dark:text-white"
                         >
                           {item.name}
                         </p>
@@ -280,11 +280,11 @@ export function ComposerAttachmentPreview({
           aria-modal="true"
           aria-label={`Image preview: ${lightboxImage.name}`}
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm animate-in fade-in duration-150"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[88vh] max-w-[92vw] overflow-hidden rounded-2xl border border-white/15 bg-[#18191D] shadow-2xl"
+            className="relative max-h-[88vh] max-w-[92vw] overflow-hidden rounded-2xl border border-white/15 bg-[#18191D] shadow-2xl animate-in zoom-in-95 duration-150"
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 text-white">
               <span className="truncate text-sm font-semibold">{lightboxImage.name}</span>
@@ -292,7 +292,7 @@ export function ComposerAttachmentPreview({
                 type="button"
                 onClick={() => setLightboxImage(null)}
                 aria-label="Close image preview"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 active:scale-95 transition-all cursor-pointer"
               >
                 <X size={15} />
               </button>
@@ -358,7 +358,7 @@ export function MessageAttachmentCards({
           return (
             <div
               key={att.id}
-              className="flex items-center gap-2.5 rounded-2xl border border-zinc-200/80 bg-[#26272B] px-3 py-2 text-white shadow-xs dark:border-white/15 max-w-[240px]"
+              className="flex items-center gap-2.5 rounded-2xl border border-[#E2E2E5] dark:border-white/15 bg-[#F5F5F7] dark:bg-[#232428] px-3 py-2 text-[#111111] dark:text-white shadow-xs max-w-[240px]"
             >
               <AttachmentTypeIcon
                 category={att.category}
@@ -366,10 +366,10 @@ export function MessageAttachmentCards({
                 compact
               />
               <div className="min-w-0 text-left">
-                <div className="truncate text-[12.5px] font-semibold leading-tight text-white">
+                <div className="truncate text-[12.5px] font-semibold leading-tight text-[#111111] dark:text-white">
                   {att.name}
                 </div>
-                <div className="text-[10.5px] text-zinc-400">
+                <div className="text-[10.5px] text-muted-foreground tabular-nums">
                   {att.sizeFormatted}
                   {att.pageCount ? ` • ${att.pageCount}p` : ''}
                 </div>
@@ -385,11 +385,11 @@ export function MessageAttachmentCards({
           aria-modal="true"
           aria-label={`Image preview: ${lightboxImage.name}`}
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm animate-in fade-in duration-150"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[88vh] max-w-[92vw] overflow-hidden rounded-2xl border border-white/15 bg-[#18191D] shadow-2xl"
+            className="relative max-h-[88vh] max-w-[92vw] overflow-hidden rounded-2xl border border-white/15 bg-[#18191D] shadow-2xl animate-in zoom-in-95 duration-150"
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 text-white">
               <span className="truncate text-sm font-semibold">{lightboxImage.name}</span>
@@ -397,7 +397,7 @@ export function MessageAttachmentCards({
                 type="button"
                 onClick={() => setLightboxImage(null)}
                 aria-label="Close image preview"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 active:scale-95 transition-all cursor-pointer"
               >
                 <X size={15} />
               </button>

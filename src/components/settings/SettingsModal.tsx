@@ -334,7 +334,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
           initial="hidden"
           animate="visible"
           exit="exit"
-          className="flex fixed inset-0 z-50 items-center justify-center p-2 sm:p-4 bg-black/40 backdrop-blur-xs"
+          className="flex fixed inset-0 z-50 items-center justify-center p-2 sm:p-4 bg-black/45 backdrop-blur-sm"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -346,7 +346,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="w-full max-w-2xl h-[min(560px,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] bg-background border border-border/70 rounded-2xl shadow-xl flex flex-col overflow-hidden text-foreground gpu-accelerated will-change-transform"
+            className="w-full max-w-2xl h-[min(560px,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] bg-background border border-border/80 dark:border-white/[0.12] rounded-2xl shadow-[0_24px_64px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.05)] flex flex-col overflow-hidden text-foreground gpu-accelerated will-change-transform"
             role="dialog"
             aria-modal="true"
             aria-labelledby="settings-dialog-title"
@@ -377,7 +377,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 onClick={() => setShowAndroidView(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
                 title="Switch to Android 15 Edge-to-Edge Settings View"
               >
                 <Smartphone size={14} />
@@ -385,7 +385,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
               </button>
               <button 
                 onClick={onClose}
-                className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
                 aria-label="Close"
               >
                 <X size={16} />

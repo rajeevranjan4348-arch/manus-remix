@@ -1503,10 +1503,10 @@ export const Sidebar = React.memo(function Sidebar({
               aria-label="Search chats"
               title="Search chats"
               className={cn(
-                'manus-touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-[1.04] active:scale-92',
+                'manus-touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-[1.04] active:scale-95 border',
                 isSearchOpen
-                  ? 'bg-white text-[#141414] shadow-sm'
-                  : 'bg-[#2E2E2E] hover:bg-[#3A3A3A] text-white'
+                  ? 'bg-white text-[#141414] border-white shadow-[0_4px_14px_rgba(255,255,255,0.2)]'
+                  : 'bg-[#2B2B2B] hover:bg-[#383838] border-white/[0.08] text-white'
               )}
             >
               {isSearchOpen ? (
@@ -1583,9 +1583,9 @@ export const Sidebar = React.memo(function Sidebar({
                       }
                     }}
                     className={cn(
-                      'manus-sidebar-item-slide manus-touch-target group w-full min-h-[54px] flex items-center gap-4 px-3 py-3 rounded-2xl cursor-pointer transition-[background-color,transform,color] duration-200 active:scale-[0.985]',
+                      'manus-sidebar-item-slide manus-touch-target group w-full min-h-[54px] flex items-center gap-4 px-3 py-3 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
                       itemActive
-                        ? 'bg-white/[0.10] text-white'
+                        ? 'bg-white/[0.10] text-white ring-1 ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
                         : 'text-white hover:bg-white/[0.07]'
                     )}
                   >
@@ -1631,9 +1631,9 @@ export const Sidebar = React.memo(function Sidebar({
                               handleMobileSelect(handleOpenScheduledNavigation);
                             }}
                             className={cn(
-                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color] duration-200 active:scale-[0.985]',
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
                               location.pathname.startsWith('/scheduled')
-                                ? 'bg-white/[0.12] text-white'
+                                ? 'bg-white/[0.12] text-white ring-1 ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
                                 : 'text-white hover:bg-white/[0.07]'
                             )}
                           >
@@ -1663,9 +1663,9 @@ export const Sidebar = React.memo(function Sidebar({
                               handleMobileSelect(handleOpenPluginsNavigation);
                             }}
                             className={cn(
-                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color] duration-200 active:scale-[0.985]',
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
                               activePanel === 'plugins' || activePanel === 'connectors' || isConnectorsOpen
-                                ? 'bg-white/[0.12] text-white'
+                                ? 'bg-white/[0.12] text-white ring-1 ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
                                 : 'text-white hover:bg-white/[0.07]'
                             )}
                           >
@@ -1743,7 +1743,7 @@ export const Sidebar = React.memo(function Sidebar({
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent
                                     align="end"
-                                    className="w-44 p-1.5 bg-[#2A2A2A] border border-white/[0.1] text-[#F5F5F5] rounded-xl"
+                                    className="w-44 p-1.5 bg-[#262626]/95 backdrop-blur-xl border border-white/[0.10] text-[#F5F5F5] rounded-xl shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.06]"
                                   >
                                     <DropdownMenuItem
                                       onClick={() => setSelectedProjectView(proj)}
@@ -1892,7 +1892,7 @@ export const Sidebar = React.memo(function Sidebar({
             type="button"
             data-testid="sidebar-new-chat-button"
             onClick={() => handleMobileSelect(handleStartNewChat)}
-            className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 shadow-[0_6px_20px_rgba(51,102,245,0.32)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
+            className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 ring-1 ring-white/15 shadow-[0_6px_20px_rgba(51,102,245,0.34)] hover:shadow-[0_8px_24px_rgba(51,102,245,0.46)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
           >
             <MessageSquarePlus size={20} strokeWidth={2.1} className="shrink-0" />
             <span>Chat</span>
@@ -1908,7 +1908,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onFocus={preloadSettingsModal}
                 onTouchStart={preloadSettingsModal}
                 aria-label="Account and Settings"
-                className="manus-touch-target w-[52px] h-[52px] min-w-[44px] min-h-[44px] rounded-full bg-[#2C2C2C] border-2 border-[#3C3C3C] hover:border-white/35 active:scale-95 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0"
+                className="manus-touch-target w-[52px] h-[52px] min-w-[44px] min-h-[44px] rounded-full bg-[#2C2C2C] border-2 border-[#3C3C3C] hover:border-white/40 hover:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] active:scale-95 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0"
                 title="Account & Settings"
               >
                 {fbUser?.photoURL ? (
@@ -1928,7 +1928,7 @@ export const Sidebar = React.memo(function Sidebar({
               align="end"
               side="top"
               sideOffset={10}
-              className="w-60 p-1.5 bg-[#2A2A2A] border border-white/[0.1] text-[#F5F5F5] rounded-2xl shadow-2xl"
+              className="w-60 p-1.5 bg-[#262626]/95 backdrop-blur-xl border border-white/[0.10] text-[#F5F5F5] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.06]"
             >
               <div className="px-3 py-2.5">
                 <p className="text-sm font-semibold text-white truncate">

@@ -214,7 +214,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
         {onToggleSidebar && (
           <button
             onClick={onToggleSidebar}
-            className="p-2 -ml-1 rounded-xl text-muted-foreground hover:text-foreground hover:bg-manus-soft dark:hover:bg-accent lg:hidden transition-[transform,background-color,color,box-shadow] duration-150 ease-out cursor-pointer hover:scale-[1.03] active:scale-95"
+            className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 -ml-1.5 rounded-xl text-muted-foreground hover:text-foreground hover:bg-manus-soft dark:hover:bg-accent lg:hidden flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 ease-out cursor-pointer hover:scale-[1.03] active:scale-95"
             title="Open sidebar"
             aria-label="Open sidebar"
           >
@@ -231,7 +231,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             onClick={() => setIsOpen(!isOpen)}
             aria-expanded={isOpen}
             aria-haspopup="menu"
-            className="flex items-center gap-2 bg-[#FFFFFF] dark:bg-[#141414] backdrop-blur-md border border-[#E0E0E0] dark:border-[#2E2E2E] hover:border-[#000000]/60 dark:hover:border-[#FFFFFF]/60 px-3.5 py-1.5 rounded-full shadow-xs hover:shadow-md hover:-translate-y-[0.5px] active:scale-[0.98] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer text-[#000000] dark:text-[#FFFFFF] group whitespace-nowrap"
+            className="flex items-center gap-2 bg-[#FFFFFF] dark:bg-[#141414] backdrop-blur-md border border-[#E4E4E4] dark:border-white/[0.11] hover:border-[#000000]/40 dark:hover:border-white/30 px-3.5 py-1.5 rounded-full shadow-xs hover:shadow-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:-translate-y-[0.5px] active:scale-[0.98] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer text-[#000000] dark:text-[#FFFFFF] group whitespace-nowrap"
             title="Select AI Model"
           >
             <ActiveModelIcon size={14} strokeWidth={2.3} className="shrink-0 text-foreground/80 transition-transform duration-150 group-hover:scale-105" />
@@ -262,10 +262,10 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="bg-white/95 dark:bg-[#151517]/95 backdrop-blur-xl border border-border/80 rounded-2xl shadow-2xl p-2 origin-top will-change-transform"
+                  className="bg-white/95 dark:bg-[#151517]/95 backdrop-blur-xl border border-[#E5E5E5] dark:border-white/[0.11] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] p-2 origin-top will-change-transform"
                 >
                   <div className="px-3 py-2 border-b border-border/60 mb-1.5">
-                    <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Select Intelligence Model</p>
+                    <p className="text-[11.5px] font-semibold text-muted-foreground tracking-tight">Select model</p>
                   </div>
 
                   <div className="space-y-1">
@@ -356,11 +356,11 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                 window.location.href = '/';
               }
             }}
-            className="h-10 w-10 sm:h-10 sm:w-10 rounded-full flex items-center justify-center bg-white/90 dark:bg-[#1a1a1c]/95 backdrop-blur-sm text-foreground border border-border/60 shadow-xs hover:shadow-md hover:bg-manus-soft dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
+            className="manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white/95 dark:bg-[#171719]/95 backdrop-blur-sm text-foreground border border-[#E4E4E4] dark:border-white/[0.11] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-md hover:bg-manus-soft dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
             title="New chat"
             aria-label="New chat"
           >
-            <SquarePen size={19} strokeWidth={2.2} />
+            <SquarePen size={18} strokeWidth={2.2} />
           </button>
 
           <div className="relative" ref={menuRef}>
@@ -375,12 +375,12 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                 preloadSettingsModal();
               }}
               onClick={() => setShowOverflowMenu(prev => !prev)}
-              className="h-10 w-10 sm:h-10 sm:w-10 rounded-full flex items-center justify-center bg-white/90 dark:bg-[#1a1a1c]/95 backdrop-blur-sm text-foreground border border-border/60 shadow-xs hover:shadow-md hover:bg-manus-soft dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-100 ease-out cursor-pointer active:scale-95"
+              className="manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white/95 dark:bg-[#171719]/95 backdrop-blur-sm text-foreground border border-[#E4E4E4] dark:border-white/[0.11] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-md hover:bg-manus-soft dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
               title="Chat options"
               aria-label="Chat options"
               aria-expanded={showOverflowMenu}
             >
-              <MoreVertical size={19} strokeWidth={2.2} />
+              <MoreVertical size={18} strokeWidth={2.2} />
             </button>
 
             <AnimatePresence>
@@ -390,7 +390,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="absolute right-0 top-12 min-w-52 rounded-2xl border border-border/80 bg-white/95 dark:bg-[#151517]/95 backdrop-blur-xl p-1.5 shadow-2xl z-50 origin-top-right will-change-transform"
+                  className="absolute right-0 top-12 min-w-52 rounded-2xl border border-[#E5E5E5] dark:border-white/[0.11] bg-white/95 dark:bg-[#151517]/95 backdrop-blur-xl p-1.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] z-50 origin-top-right will-change-transform"
                 >
                   <button
                     type="button"
@@ -411,8 +411,8 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
                   {onExport && (
                     <div className="my-1 pt-1 border-t border-border/50">
-                      <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Export Conversation
+                      <p className="px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                        Export conversation
                       </p>
                       <button
                         type="button"

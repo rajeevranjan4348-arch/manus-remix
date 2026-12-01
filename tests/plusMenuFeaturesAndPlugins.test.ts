@@ -115,11 +115,13 @@ describe('Deku AI Plus (+) Menu — Features + Dynamic Plugins Architecture', ()
     expect(src).toContain('data-highlighted={isCreateImage ? \'true\' : \'false\'}');
     expect(src).toContain('dark:bg-white/[0.11]');
 
-    // Plugins section heading, dynamic registry resolution, and honest empty state
+    // Plugins section renders dynamically only when plugins are connected (empty placeholder widget & Media & Tools label removed)
+    expect(src).toContain('resolvedPlugins.length > 0');
     expect(src).toContain('PLUGINS');
     expect(src).toContain('resolveConnectedPlugins');
-    expect(src).toContain('data-testid="plus-menu-plugins-empty"');
-    expect(src).toContain('No plugins connected');
+    expect(src).not.toContain('plus-menu-plugins-empty');
+    expect(src).not.toContain('No plugins connected');
+    expect(src).not.toContain('Media &amp; Tools');
     // Must not hardcode example plugins as JSX labels
     expect(src).not.toContain('AI Voice Generator');
     expect(src).not.toContain('NVIDIA Skills');

@@ -1528,7 +1528,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   type="button"
                   data-size="icon"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] font-semibold text-xs hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000] font-semibold text-xs hover:opacity-90 active:scale-95 transition-all cursor-pointer shadow-xs shrink-0"
                 >
                   <Plus size={14} />
                   <span>Add File</span>
@@ -1539,7 +1539,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   data-size="icon"
                   onClick={onClose}
                   aria-label="Close History & Library"
-                  className="w-8 h-8 rounded-full border border-[#E0E0E0] dark:border-[#262626] bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center hover:opacity-80 transition-opacity cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-full border border-[#E0E0E0] dark:border-white/[0.12] bg-[#F2F2F2] dark:bg-[#141414] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center hover:bg-[#E8E8E8] dark:hover:bg-[#1F1F1F] active:scale-95 transition-all cursor-pointer shrink-0"
                 >
                   <X size={15} />
                 </button>
@@ -1642,7 +1642,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   }}
                   placeholder="Search past tasks by keyword or date..."
                   aria-label="Search past tasks by title, content, or date"
-                  className="w-full h-10 pl-9 pr-9 bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626] rounded-xl text-xs text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] focus:outline-none focus:border-[#000000] dark:focus:border-[#FFFFFF] transition-colors"
+                  className="w-full h-10 pl-9 pr-9 bg-[#FAFAFA] dark:bg-[#141414] border border-[#E0E0E0] dark:border-white/[0.10] rounded-xl text-xs text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] focus:outline-none focus:border-[#000000] dark:focus:border-white/35 focus:ring-2 focus:ring-foreground/10 transition-all"
                 />
                 {searchQuery ? (
                   <button

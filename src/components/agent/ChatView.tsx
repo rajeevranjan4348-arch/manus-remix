@@ -1,7 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { 
   ArrowDown,
-  Square, 
   Mic, 
   Globe, 
   MousePointer2, 
@@ -27,7 +26,7 @@ import {
   Image as ImageIcon,
   Telescope
 } from 'lucide-react';
-import { ArrowUp, Plus, Search, ChevronUp, ChevronDown } from 'pulsoicon-react';
+import { Plus, Search, ChevronUp, ChevronDown } from 'pulsoicon-react';
 import { ConnectorsPopupMenu } from '../chat/ConnectorsPopupMenu';
 import {
   ComposerAttachmentPreview,
@@ -60,6 +59,16 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { AssistantEditorialVisuals } from './PremiumResponseVisuals';
 import { FileAttachments } from './FileAttachments';
 import { AttachmentMenu } from '../chat/AttachmentMenu';
+import {
+  DynamicComposerActionButton,
+  claimLiveVoiceSession,
+  releaseLiveVoiceSession,
+} from '../chat/DynamicComposerActionButton';
+import {
+  isMessageNonWhitespace,
+  sanitizeComposerMessage,
+  validateComposerMessage,
+} from '@/lib/messageValidation';
 import { ConversationActionBar } from './ConversationActionBar';
 import { MessageContextMenu, SelectTextModal, ContextMenuAnchor, useMessageLongPressController } from './MessageContextMenu';
 import { HighlightToNotesPopover } from './HighlightToNotesPopover';
@@ -119,6 +128,9 @@ import {
 // Lazy-load heavy chart, map, Drive picker, connector store, Sketch, and Game Studio modals
 const SketchWorkspaceModal = React.lazy(() => import('../tools/SketchWorkspaceModal'));
 const GameStudioWorkspace = React.lazy(() => import('../tools/GameStudioWorkspace'));
+const VoiceCallModal = React.lazy(() =>
+  import('../voice/VoiceCallModal').then((module) => ({ default: module.VoiceCallModal }))
+);
 const ChartResult = React.lazy(() =>
   import('./ChartResult').then((m) => ({ default: m.ChartResult }))
 );
@@ -653,6 +665,25 @@ export function ChatView({
   const [isStudySourcePickerOpen, setIsStudySourcePickerOpen] = useState(false);
   const [isSketchModalOpen, setIsSketchModalOpen] = useState(false);
   const [isGameStudioOpen, setIsGameStudioOpen] = useState(false);
+  const [isLiveVoiceOpen, setIsLiveVoiceOpen] = useState(false);
+
+  const handleOpenLiveVoice = React.useCallback(() => {
+    if (!claimLiveVoiceSession()) return;
+    setIsLiveVoiceOpen(true);
+  }, []);
+
+  const handleCloseLiveVoice = React.useCallback(() => {
+    setIsLiveVoiceOpen(false);
+    releaseLiveVoiceSession();
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (isLiveVoiceOpen) {
+        releaseLiveVoiceSession();
+      }
+    };
+  }, [isLiveVoiceOpen]);
   const [toolStates, setToolStates] = useState<Record<ChatToolId, ChatToolRuntimeState>>(() =>
     createInitialToolStates()
   );
@@ -1162,6 +1193,7 @@ export function ChatView({
   const handleSend = async () => {
     if (isAssistantWorking || isSendingRef.current) return;
     if (editingTarget) {
+      if (!isMessageNonWhitespace(input)) return;
       if (!sendTapGuardRef.current.canFire()) return;
       isSendingRef.current = true;
       try {
@@ -1171,20 +1203,25 @@ export function ChatView({
       }
       return;
     }
-    if (!input.trim() && !hasComposerAttachments && activeConnectorTags.length === 0) return;
-    if (hasUploadingAttachments) {
-      toast.info('Please wait for attachments to finish uploading.');
-      return;
-    }
-    if (hasAttachmentErrors) {
-      toast.error('Remove or retry failed attachments before sending.');
+    const validation = validateComposerMessage({
+      text: input,
+      hasAttachments: hasComposerAttachments,
+      isUploading: hasUploadingAttachments,
+      hasAttachmentErrors,
+    });
+    if (!validation.canSend) {
+      if (validation.reason === 'uploading_attachments') {
+        toast.info('Please wait for attachments to finish uploading.');
+      } else if (validation.reason === 'attachment_error') {
+        toast.error('Remove or retry failed attachments before sending.');
+      }
       return;
     }
     if (!sendTapGuardRef.current.canFire()) return;
     isSendingRef.current = true;
     const attachmentsSnapshot = [...composerAttachments];
     try {
-      let message = input.trim();
+      let message = validation.sanitizedText;
 
       // Check input or active tags for connectors (@calendar, @gmail, @drive, @workspace, @docs, @sheets, @tasks)
       const detectedTags = new Set<string>(activeConnectorTags);
@@ -1567,8 +1604,9 @@ export function ChatView({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (input.trim()) {
-        onSubmit(input);
+      const sanitized = sanitizeComposerMessage(input);
+      if (sanitized) {
+        onSubmit(sanitized);
         clearChatViewDraft();
         setInput('');
       }
@@ -1756,7 +1794,7 @@ export function ChatView({
                   style={{ WebkitTouchCallout: 'none' }}
                   {...userLongPressHandlers}
                   className={cn(
-                    "chat-bubble-hover-user bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] px-4 py-2.5 rounded-2xl text-sm font-medium shadow-xs leading-relaxed space-y-2 overflow-hidden max-sm:select-none sm:select-text transition-[transform,box-shadow,opacity] duration-150 ease-out",
+                    "chat-bubble-hover-user bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] px-4 py-2.5 rounded-2xl text-sm font-medium tracking-[-0.005em] shadow-[0_2px_10px_-3px_rgba(0,0,0,0.18)] dark:shadow-[0_4px_16px_-4px_rgba(0,0,0,0.5)] leading-relaxed space-y-2 overflow-hidden max-sm:select-none sm:select-text transition-[transform,box-shadow,opacity] duration-150 ease-out",
                     isGroupedWithPrev ? "rounded-tr-md" : "rounded-tr-sm",
                     isGroupedWithNext && "rounded-br-md",
                     isPressedThis && "scale-[0.975] opacity-90",
@@ -2160,27 +2198,28 @@ export function ChatView({
     const isExpanded = expandedSteps[step.id] || isRunning;
 
     return (
-      <div key={step.id} className="border border-border/40 rounded-xl bg-card/60 dark:bg-card/60 backdrop-blur-xs overflow-hidden my-2 animate-in fade-in slide-in-from-bottom-2">
+      <div key={step.id} className="border border-[#E5E5E5] dark:border-white/[0.09] rounded-xl bg-[#FFFFFF]/80 dark:bg-[#141414]/80 backdrop-blur-xs overflow-hidden my-2 shadow-[0_2px_8px_-4px_rgba(0,0,0,0.06)] dark:shadow-[0_4px_16px_-8px_rgba(0,0,0,0.45)] animate-in fade-in slide-in-from-bottom-2">
         <button 
+          type="button"
           onClick={() => toggleStep(step.id)}
-          className="w-full flex items-center justify-between p-3 hover:bg-manus-soft/50 transition-colors text-left"
+          className="w-full flex items-center justify-between p-3 hover:bg-manus-soft/60 dark:hover:bg-white/[0.04] transition-colors text-left cursor-pointer"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className={cn(
-              "flex items-center justify-center w-5 h-5 rounded-full border",
+              "flex items-center justify-center w-5 h-5 rounded-full border shrink-0 transition-colors",
               isCompleted ? "bg-[#000000] border-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:border-[#FFFFFF] dark:text-[#000000]" : 
               isRunning ? "border-[#000000] dark:border-[#FFFFFF] border-t-transparent animate-spin" : "border-[#E0E0E0] dark:border-[#333333] text-[#777777]"
             )}>
               {isCompleted && <Check size={12} />}
             </div>
             <span className={cn(
-              "text-sm font-medium",
+              "text-sm font-medium truncate",
               isCompleted || isRunning ? "text-foreground" : "text-muted-foreground"
             )}>
               {step.label}
             </span>
           </div>
-          {isExpanded ? <ChevronUp size={16} className="text-muted-foreground" /> : <ChevronDown size={16} className="text-muted-foreground" />}
+          <ChevronDown size={16} className={cn("text-muted-foreground shrink-0 transition-transform duration-200 ease-out", isExpanded && "rotate-180")} />
         </button>
 
         {isExpanded && step.trace && step.trace.length > 0 && (
@@ -2313,7 +2352,7 @@ export function ChatView({
           <div className="flex gap-4 max-w-3xl mx-auto my-4 animate-in fade-in slide-in-from-bottom-3 duration-300">
             <div className="w-8 shrink-0" />
             <div className="flex-1 min-w-0">
-              <div className="border border-border/60 rounded-2xl bg-white dark:bg-card overflow-hidden shadow-sm hover:shadow-md transition-shadow p-5">
+              <div className="border border-border/70 dark:border-white/[0.10] rounded-2xl bg-white dark:bg-card overflow-hidden shadow-sm dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] hover:shadow-md transition-shadow p-5">
                 {hasChart && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between border-b border-border/40 pb-2">
@@ -2368,7 +2407,7 @@ export function ChatView({
                     const promptToRetry = lastUser?.content ? cleanUserMessage(lastUser.content) : prompt;
                     if (promptToRetry) onSubmit(promptToRetry);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-destructive text-white hover:bg-destructive/90 text-xs font-medium transition-all shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-destructive text-white hover:bg-destructive/90 active:scale-95 text-xs font-medium transition-all shadow-xs cursor-pointer"
                 >
                   <RotateCw size={13} />
                   <span>Retry Request</span>
@@ -2376,7 +2415,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={onReset}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-medium transition-all cursor-pointer text-muted-foreground hover:text-foreground"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-border bg-background hover:bg-muted active:scale-95 text-xs font-medium transition-all cursor-pointer text-muted-foreground hover:text-foreground"
                 >
                   <span>Reset</span>
                 </button>
@@ -2517,14 +2556,14 @@ export function ChatView({
                 animate="visible"
                 exit="exit"
                 onClick={() => scrollToBottom('smooth')}
-                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground text-background shadow-xl hover:shadow-2xl hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer border border-border/30 backdrop-blur-md"
+                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground text-background shadow-[0_10px_28px_-6px_rgba(0,0,0,0.35)] hover:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer ring-1 ring-black/10 dark:ring-white/15 backdrop-blur-md"
                 title="Scroll to latest message"
                 aria-label="Scroll to latest message"
               >
                 <ArrowDown size={14} strokeWidth={2.4} className="shrink-0" />
                 <span className="whitespace-nowrap">{isStreamingResponse ? 'Jump to live response' : 'Scroll to bottom'}</span>
                 {isStreamingResponse && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-background/85 ml-0.5 shrink-0" aria-hidden="true" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-background/90 animate-pulse ml-0.5 shrink-0" aria-hidden="true" />
                 )}
               </motion.button>
             )}
@@ -2620,7 +2659,7 @@ export function ChatView({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={cn(
-            "pointer-events-auto manus-input-container w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] sm:rounded-[2rem] border border-[#E0E0E0] dark:border-[#2E2E2E] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
+            "pointer-events-auto manus-input-container w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] sm:rounded-[2rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
             isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
             isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
           )}
@@ -2678,7 +2717,7 @@ export function ChatView({
             currentText={input}
             audioLevel={voiceAudioLevel}
             frequencyBands={voiceFrequencyBands}
-            canSendNow={Boolean(input.trim() && status !== 'running')}
+            canSendNow={isMessageNonWhitespace(input) && status !== 'running'}
             onClear={() => {
               setInput('');
               speechBaseInputRef.current = '';
@@ -2764,7 +2803,16 @@ export function ChatView({
 
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  handleSend();
+                  const validation = validateComposerMessage({
+                    text: input,
+                    hasAttachments: hasComposerAttachments,
+                    isUploading: hasUploadingAttachments,
+                    hasAttachmentErrors,
+                    isEditing: Boolean(editingTarget),
+                  });
+                  if (validation.canSend) {
+                    handleSend();
+                  }
                 }
               }}
               rows={1}
@@ -2864,6 +2912,7 @@ export function ChatView({
                 activeConnectorTags={activeConnectorTags}
                 onSelectPlugin={handleSelectPlusPlugin}
                 onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
+                onOpenVoiceCall={handleOpenLiveVoice}
               >
                 <button 
                   type="button"
@@ -2951,34 +3000,22 @@ export function ChatView({
                 className="manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full hover:bg-[#F2F2F2] dark:hover:bg-[#171717] transition-colors flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] cursor-pointer shrink-0"
                 size={18}
               />
-              <button 
-                type="button"
-                onClick={() => {
-                  if (isAssistantWorking) {
-                    if (onStop) {
-                      onStop();
-                      toast.info('Response stopped');
-                    }
-                  } else {
-                    handleSend();
+              <DynamicComposerActionButton
+                text={input}
+                hasAttachments={hasComposerAttachments}
+                isStreaming={isAssistantWorking}
+                isEditing={Boolean(editingTarget)}
+                disabled={hasUploadingAttachments || hasAttachmentErrors}
+                onSend={handleSend}
+                onStop={() => {
+                  if (onStop) {
+                    onStop();
+                    toast.info('Response stopped');
                   }
                 }}
-                disabled={!isAssistantWorking && (hasUploadingAttachments || (!input.trim() && !hasComposerAttachments && activeConnectorTags.length === 0))}
-                className={cn(
-                  "manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full flex items-center justify-center transition-[transform,opacity,background-color,color,box-shadow] duration-150 ease-out shadow-2xs shrink-0 cursor-pointer",
-                  isAssistantWorking
-                    ? "bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] hover:scale-105 active:scale-95 shadow-md"
-                    : (!hasUploadingAttachments && (input.trim() || hasComposerAttachments || activeConnectorTags.length > 0))
-                      ? "manus-send-btn-ready bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] hover:scale-105 active:scale-95 shadow-md opacity-100"
-                      : "bg-[#F2F2F2] dark:bg-[#171717] text-[#777777] dark:text-[#AAAAAA] cursor-not-allowed opacity-70"
-                )}
-                title={isAssistantWorking ? "Stop response" : "Send message"}
-                aria-label={isAssistantWorking ? "Stop response" : "Send message"}
-              >
-                {isAssistantWorking
-                  ? <Square size={13} fill="currentColor" strokeWidth={2.5} className="shrink-0" />
-                  : <ArrowUp size={18} strokeWidth={2.6} className="font-bold shrink-0 transition-transform duration-150 ease-out group-hover:-translate-y-0.5" />}
-              </button>
+                onStartLiveVoice={handleOpenLiveVoice}
+                testId="chat-dynamic-action-btn"
+              />
             </div>
           </div>
         </div>
@@ -3089,6 +3126,20 @@ export function ChatView({
               onSubmit(gamePrompt);
               toast.info('Generating game code in conversation...');
             }}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Lazy-Loaded Real-Time Live Voice Conversation Modal */}
+      {isLiveVoiceOpen && (
+        <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[100] flex items-center justify-center bg-black text-sm text-white">Opening voice call…</div>}>
+          <VoiceCallModal
+            isOpen
+            onClose={handleCloseLiveVoice}
+            onSendMessageToChat={(text) => onSubmit(text)}
+            conversationMessages={messages}
+            activeTaskId={taskId}
+            onVoiceExchangeComplete={onVoiceExchangeComplete}
           />
         </React.Suspense>
       )}

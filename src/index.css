@@ -182,6 +182,9 @@
     min-height: 100vh;
     min-height: 100dvh;
   }
+  .dark body {
+    letter-spacing: 0.005em;
+  }
 
   /* High-contrast text selection rules — prevents invisible white-on-white / black-on-black text during copy */
   ::selection {
@@ -249,10 +252,14 @@
   }
   button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 4px hsl(var(--primary) / 0.25);
+    box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 4px hsl(var(--primary) / 0.42);
+  }
+  .manus-input-container textarea:focus-visible {
+    box-shadow: none;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-serif);
+    text-wrap: balance;
   }
 
   /* Universal bold & crisp icon enhancement */
@@ -397,21 +404,21 @@
 }
 
 .manus-input-container {
-  @apply relative flex w-full rounded-[1.75rem] border border-[#E0E0E0] dark:border-[#2E2E2E] bg-[#FFFFFF] dark:bg-[#111111] transition-[transform,box-shadow,border-color,background-color] duration-200 hover:border-foreground/30 focus-within:border-foreground/50 focus-within:ring-2 focus-within:ring-foreground/10;
+  @apply relative flex w-full rounded-[1.75rem] border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#111111] transition-[transform,box-shadow,border-color,background-color] duration-200 hover:border-foreground/30 focus-within:border-foreground/50 focus-within:ring-2 focus-within:ring-foreground/10;
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 8px 28px -10px rgba(0, 0, 0, 0.08), 0 2px 6px -2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.08), 0 2px 6px -2px rgba(0, 0, 0, 0.04);
 }
 
 .dark .manus-input-container {
-  box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .manus-input-container:focus-within {
-  box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.14), 0 3px 10px -3px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.14), 0 4px 12px -3px rgba(0, 0, 0, 0.06);
 }
 
 .dark .manus-input-container:focus-within {
-  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.86), inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 .manus-input-container[data-listening="true"] {
@@ -481,18 +488,30 @@
 
 .manus-markdown table {
   @apply w-full border-collapse text-[13.5px] leading-relaxed text-left mb-5;
+  font-variant-numeric: tabular-nums;
 }
 
 .manus-markdown th {
   @apply bg-transparent px-3.5 py-2.5 text-[12px] font-semibold tracking-wide border-b border-border text-foreground/90;
+  font-variant-numeric: tabular-nums;
 }
 
 .manus-markdown td {
-  @apply px-3.5 py-2.5 border-b border-border/60 text-foreground/80 align-top;
+  @apply px-3.5 py-2.5 border-b border-border/60 text-foreground/90 align-top transition-colors duration-150;
+  font-variant-numeric: tabular-nums;
+}
+
+.manus-markdown tbody tr:hover td {
+  background-color: hsl(var(--muted) / 0.45);
 }
 
 .manus-markdown tr:last-child td {
   @apply border-b-0;
+}
+
+.manus-markdown a {
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
 
 .manus-markdown ul {
@@ -556,12 +575,14 @@
   background-color: #F7F7F8;
   border-color: #E5E7EB;
   color: #1F2328;
+  box-shadow: 0 2px 10px -4px rgba(0, 0, 0, 0.05);
 }
 
 .dark .manus-codeblock-card {
-  background-color: #1E1E1E;
-  border-color: #2E2E2E;
+  background-color: #1A1A1C;
+  border-color: rgba(255, 255, 255, 0.09);
   color: #ECECEC;
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .manus-codeblock-lang {

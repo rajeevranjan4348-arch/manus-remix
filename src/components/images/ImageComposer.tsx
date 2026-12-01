@@ -141,7 +141,7 @@ export const ImageComposer = React.memo(function ImageComposer({
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
       <div className="pointer-events-auto mx-auto w-full max-w-3xl px-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)]">
-        <div className="rounded-[26px] border border-white/10 bg-[#141414]/95 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+        <div className="rounded-[26px] border border-white/10 bg-[#141414]/95 shadow-[0_20px_54px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-colors focus-within:border-white/20">
           {/* Aspect ratio + quality chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-0.5 pt-2.5 [scrollbar-width:none]">
             {ASPECT_RATIOS.map((ratio) => (
@@ -150,10 +150,10 @@ export const ImageComposer = React.memo(function ImageComposer({
                 type="button"
                 onClick={() => onAspectRatioChange(ratio)}
                 className={cn(
-                  'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                  'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-all active:scale-95 cursor-pointer',
                   ratio === aspectRatio
-                    ? 'bg-white text-black'
-                    : 'bg-white/10 text-neutral-400 hover:text-white'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'bg-white/10 text-neutral-400 hover:bg-white/15 hover:text-white'
                 )}
               >
                 {ratio}
@@ -166,10 +166,10 @@ export const ImageComposer = React.memo(function ImageComposer({
                 type="button"
                 onClick={() => onImageSizeChange(size)}
                 className={cn(
-                  'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                  'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-all active:scale-95 cursor-pointer',
                   size === imageSize
-                    ? 'bg-white text-black'
-                    : 'bg-white/10 text-neutral-400 hover:text-white'
+                    ? 'bg-white text-black shadow-xs'
+                    : 'bg-white/10 text-neutral-400 hover:bg-white/15 hover:text-white'
                 )}
               >
                 {size}
@@ -250,7 +250,7 @@ export const ImageComposer = React.memo(function ImageComposer({
               onClick={onGenerate}
               disabled={isGenerating}
               aria-label="Generate image"
-              className="is-generate-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:opacity-70"
+              className="is-generate-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.18)] hover:bg-neutral-100 disabled:opacity-70 cursor-pointer"
             >
               {isGenerating ? (
                 <Loader2 className="h-5 w-5 animate-spin" />

@@ -832,3 +832,98 @@ export function formatGeneratedImageMarkdown(result: ImageGenerationResult): str
     `${detailsLine}`
   );
 }
+
+/**
+ * Unified Create Image capability handler enforcing strict real image generation
+ * (never returns fake/placeholder artwork), request validation, retries, cancellation,
+ * and execution usage tracking.
+ */
+export async function executeImageGenerationCapability(
+  request: ImageGenerationRequest
+): Promise<ImageGenerationResult & { executionId: string; durationMs: number; markdown: string }> {
+  const startedAt = Date.now();
+  const {
+    createExecutionId,
+    recordCapabilityExecution,
+    throwIfAborted,
+    withCapabilityRetry,
+    CapabilityError,
+  } = await import('./capabilityCore');
+
+  const executionId = createExecutionId('create_image');
+  const prompt = String(request.prompt || '').trim();
+  if (!prompt) {
+    throw new CapabilityError('An image prompt is required.', 'INVALID_INPUT', 400, false);
+  }
+
+  let activeModel = request.model || 'gemini-3.1-flash-lite-image';
+
+  try {
+    throwIfAborted(request.signal, 'Image generation');
+    if (request.strictRealGeneration !== false && !(process.env.GEMINI_API_KEY || '').trim()) {
+      throw new ImageGenerationBackendError(
+        'Image generation service is unavailable because GEMINI_API_KEY is not configured on the server.',
+        'IMAGE_BACKEND_UNAVAILABLE',
+        503,
+        false
+      );
+    }
+    const result = await withCapabilityRetry(
+      async () => {
+        try {
+          return await generateImageWithGemini({
+            ...request,
+            prompt,
+            strictRealGeneration: request.strictRealGeneration !== false,
+            taskId: request.taskId || executionId,
+          });
+        } catch (innerErr) {
+          if (innerErr instanceof ImageGenerationBackendError && !innerErr.retryable) {
+            throw innerErr;
+          }
+          throw innerErr;
+        }
+      },
+      {
+        maxRetries: 1,
+        signal: request.signal,
+        label: 'Create Image',
+      }
+    );
+
+    activeModel = result.model || activeModel;
+    const durationMs = Date.now() - startedAt;
+    const markdown = formatGeneratedImageMarkdown(result);
+
+    recordCapabilityExecution({
+      executionId,
+      capabilityId: 'create_image',
+      status: 'completed',
+      model: activeModel,
+      durationMs,
+      inputChars: prompt.length,
+      outputChars: markdown.length,
+    });
+
+    return {
+      ...result,
+      executionId,
+      durationMs,
+      markdown,
+    };
+  } catch (err: any) {
+    const isCancelled = err?.code === 'CANCELLED' || err?.name === 'AbortError' || request.signal?.aborted;
+    recordCapabilityExecution({
+      executionId,
+      capabilityId: 'create_image',
+      status: isCancelled ? 'cancelled' : 'error',
+      model: activeModel,
+      durationMs: Date.now() - startedAt,
+      inputChars: prompt.length,
+      outputChars: 0,
+      errorCode: String(err?.code || 'GENERATION_FAILED'),
+    });
+    throw err;
+  }
+}
+

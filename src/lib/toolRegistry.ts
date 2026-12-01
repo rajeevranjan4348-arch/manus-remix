@@ -57,8 +57,8 @@ export const CHAT_TOOL_REGISTRY: readonly ChatToolDescriptor[] = [
     description: 'Generate high-resolution images from text prompts and reference images.',
     availability: 'available',
     backendSupport: {
-      endpoint: '/api/image-generation',
-      streaming: false,
+      endpoint: '/api/capabilities/create-image',
+      streaming: true,
       serverlessCompatible: true,
     },
     requiredPermissions: ['ai.image_generation'],
@@ -70,14 +70,14 @@ export const CHAT_TOOL_REGISTRY: readonly ChatToolDescriptor[] = [
     order: 2,
     label: 'Sketch',
     shortLabel: 'Sketch',
-    description: 'Open an interactive touch and mouse drawing pad and submit sketches to chat.',
+    description: 'Open an interactive touch and mouse drawing pad and turn sketches into AI images or analysis.',
     availability: 'available',
     backendSupport: {
-      endpoint: '/api/ai/stream',
+      endpoint: '/api/capabilities/sketch',
       streaming: true,
       serverlessCompatible: true,
     },
-    requiredPermissions: ['ui.canvas'],
+    requiredPermissions: ['ui.canvas', 'ai.vision'],
     supportsCancellation: true,
     modeType: 'workspace_modal',
   },
@@ -89,7 +89,7 @@ export const CHAT_TOOL_REGISTRY: readonly ChatToolDescriptor[] = [
     description: 'Enable extended reasoning for complex multi-step problem solving.',
     availability: 'available',
     backendSupport: {
-      endpoint: '/api/ai/stream',
+      endpoint: '/api/capabilities/thinking',
       streaming: true,
       serverlessCompatible: true,
     },
@@ -105,7 +105,7 @@ export const CHAT_TOOL_REGISTRY: readonly ChatToolDescriptor[] = [
     description: 'Run a multi-step live web research workflow with verified sources and citations.',
     availability: 'available',
     backendSupport: {
-      endpoint: '/api/ai/stream',
+      endpoint: '/api/capabilities/deep-research',
       streaming: true,
       serverlessCompatible: true,
     },
@@ -118,10 +118,10 @@ export const CHAT_TOOL_REGISTRY: readonly ChatToolDescriptor[] = [
     order: 5,
     label: 'Study',
     shortLabel: 'Study',
-    description: 'Connector-aware Study Mode with strict document isolation, exam prep, MCQs, and notes.',
+    description: 'Connector-aware Study Mode with strict document & image isolation, exam prep, MCQs, and notes.',
     availability: 'available',
     backendSupport: {
-      endpoint: '/api/study/read-source',
+      endpoint: '/api/capabilities/study',
       streaming: true,
       serverlessCompatible: true,
     },
@@ -137,11 +137,11 @@ export const CHAT_TOOL_REGISTRY: readonly ChatToolDescriptor[] = [
     description: 'Plan, generate, live-preview, and iterate playable HTML5/Canvas games in a sandbox.',
     availability: 'available',
     backendSupport: {
-      endpoint: '/api/sandbox/execute',
+      endpoint: '/api/capabilities/game-studio',
       streaming: true,
       serverlessCompatible: true,
     },
-    requiredPermissions: ['sandbox.preview'],
+    requiredPermissions: ['sandbox.preview', 'ai.game_generation'],
     supportsCancellation: true,
     modeType: 'workspace_modal',
   },
@@ -218,6 +218,7 @@ export interface StudySelectedSource {
   accountEmail?: string | null;
   extractedText?: string;
   pdfBase64?: string;
+  imageBase64?: string;
   characterCount?: number;
   loadedAt: string;
   readable: boolean;
@@ -241,6 +242,8 @@ export function buildIsolatedStudyMessagePayload(
 
   if (source.pdfBase64 && source.mimeType === 'application/pdf') {
     blocks.push(`[PDF_DATA_URL:data:application/pdf;base64,${source.pdfBase64}]`);
+  } else if (source.imageBase64 && source.mimeType.startsWith('image/')) {
+    blocks.push(`[IMAGE_DATA_URL:data:${source.mimeType};base64,${source.imageBase64}]`);
   }
 
   if (source.extractedText && source.extractedText.trim().length > 0) {

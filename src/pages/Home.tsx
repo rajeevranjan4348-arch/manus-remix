@@ -29,7 +29,7 @@ import {
   Telescope,
   RefreshCw
 } from 'lucide-react';
-import { Plus, ArrowUp } from 'pulsoicon-react';
+import { Plus } from 'pulsoicon-react';
 import { cn } from '@/lib/utils';
 import { gsap } from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -40,6 +40,16 @@ import {
   WORKSPACE_REDUCED_MOTION_VARIANTS,
 } from '@/lib/panelMotion';
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
+import {
+  DynamicComposerActionButton,
+  claimLiveVoiceSession,
+  releaseLiveVoiceSession,
+} from '@/components/chat/DynamicComposerActionButton';
+import {
+  isMessageNonWhitespace,
+  sanitizeComposerMessage,
+  validateComposerMessage,
+} from '@/lib/messageValidation';
 import { VoiceInputButton, formatSpeechAutoFill } from '@/components/voice/VoiceInputButton';
 import { VoiceTranscriptionIndicator } from '@/components/voice/VoiceTranscriptionIndicator';
 import { DynamicVoiceWaveform } from '@/components/voice/DynamicVoiceWaveform';
@@ -94,6 +104,9 @@ const ConnectorConfigModal = React.lazy(loadConnectorConfigModal);
 const GoogleDrivePickerModal = React.lazy(loadGoogleDrivePickerModal);
 const SketchWorkspaceModal = React.lazy(() => import('@/components/tools/SketchWorkspaceModal'));
 const GameStudioWorkspace = React.lazy(() => import('@/components/tools/GameStudioWorkspace'));
+const VoiceCallModal = React.lazy(() =>
+  import('@/components/voice/VoiceCallModal').then((module) => ({ default: module.VoiceCallModal }))
+);
 
 let hasPlayedHomeEntrance = false;
 
@@ -332,6 +345,25 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
   const [isStudySourcePickerOpen, setIsStudySourcePickerOpen] = useState(false);
   const [isSketchModalOpen, setIsSketchModalOpen] = useState(false);
   const [isGameStudioOpen, setIsGameStudioOpen] = useState(false);
+  const [isLiveVoiceOpen, setIsLiveVoiceOpen] = useState(false);
+
+  const handleOpenLiveVoice = React.useCallback(() => {
+    if (!claimLiveVoiceSession()) return;
+    setIsLiveVoiceOpen(true);
+  }, []);
+
+  const handleCloseLiveVoice = React.useCallback(() => {
+    setIsLiveVoiceOpen(false);
+    releaseLiveVoiceSession();
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (isLiveVoiceOpen) {
+        releaseLiveVoiceSession();
+      }
+    };
+  }, [isLiveVoiceOpen]);
   const [toolStates, setToolStates] = useState<Record<ChatToolId, ChatToolRuntimeState>>(() =>
     createInitialToolStates()
   );
@@ -983,9 +1015,10 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
       window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
     }
     const rawPrompt = typeof overridePrompt === 'string' ? overridePrompt : prompt;
+    const sanitizedPrompt = sanitizeComposerMessage(rawPrompt);
     const primaryAttachmentName = homeAttachments[0]?.name || uploadedFile?.name;
     const effectivePrompt =
-      rawPrompt.trim() ||
+      sanitizedPrompt ||
       (primaryAttachmentName
         ? homeAttachments.length > 1
           ? `Examine and analyze these ${homeAttachments.length} attached files in detail`
@@ -1178,7 +1211,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
             />
             {showIndiaClock && (
               <div
-                className="manus-dropdown-spring absolute inset-x-3 top-1/2 -translate-y-1/2 z-10 rounded-xl border border-[#333333] bg-[#000000] text-[#FFFFFF] px-2 py-3 text-center shadow-lg pointer-events-none"
+                className="manus-dropdown-spring absolute inset-x-3 top-1/2 -translate-y-1/2 z-10 rounded-xl border border-white/[0.15] bg-[#0A0A0A]/95 backdrop-blur-md text-[#FFFFFF] px-2 py-3 text-center shadow-xl pointer-events-none"
                 aria-live="off"
               >
                 <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#AAAAAA]">INDIA · IST</div>
@@ -1200,7 +1233,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             className={cn(
-              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] shadow-lg border border-[#E0E0E0] dark:border-[#333333] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
+              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
               isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
               isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
             )}
@@ -1266,7 +1299,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
               currentText={prompt}
               audioLevel={voiceAudioLevel}
               frequencyBands={voiceFrequencyBands}
-              canSendNow={Boolean(prompt.trim())}
+              canSendNow={isMessageNonWhitespace(prompt)}
               onClear={() => {
                 setPrompt('');
                 speechBasePromptRef.current = '';
@@ -1336,7 +1369,15 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
 
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    handleStart();
+                    const validation = validateComposerMessage({
+                      text: prompt,
+                      hasAttachments: Boolean(uploadedFile || hasHomeAttachments),
+                      isUploading: hasHomeUploading,
+                      hasAttachmentErrors: hasHomeAttachmentErrors,
+                    });
+                    if (validation.canSend) {
+                      handleStart();
+                    }
                   }
                 }}
                 className={cn(
@@ -1391,6 +1432,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                   activeConnectorTags={activeConnectorTags}
                   onSelectPlugin={handleSelectPlusPlugin}
                   onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
+                  onOpenVoiceCall={handleOpenLiveVoice}
                 >
                   <button 
                     type="button"
@@ -1588,20 +1630,14 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                   className="manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full hover:bg-[#F2F2F2] dark:hover:bg-[#171717] transition-colors flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] cursor-pointer shrink-0"
                   size={18}
                 />
-                <button 
-                  type="button"
-                  onClick={handleStart}
-                  className={cn(
-                    "manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full flex items-center justify-center transition-[transform,opacity,box-shadow,background-color] duration-150 ease-out cursor-pointer shadow-md shrink-0",
-                    (prompt.trim() || uploadedFile || hasHomeAttachments || activeConnectorTags.length > 0)
-                      ? "manus-send-btn-ready bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] hover:scale-105 active:scale-95 shadow-lg opacity-100"
-                      : "bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] opacity-85 hover:opacity-100"
-                  )}
-                  title="Send message"
-                  aria-label="Send message"
-                >
-                  <ArrowUp size={18} strokeWidth={2.6} className="font-bold shrink-0 transition-transform duration-150 ease-out group-hover:-translate-y-0.5" />
-                </button>
+                <DynamicComposerActionButton
+                  text={prompt}
+                  hasAttachments={Boolean(uploadedFile || hasHomeAttachments)}
+                  disabled={hasHomeUploading || hasHomeAttachmentErrors}
+                  onSend={() => handleStart()}
+                  onStartLiveVoice={handleOpenLiveVoice}
+                  testId="home-dynamic-action-btn"
+                />
               </div>
             </div>
           </div>
@@ -1632,7 +1668,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
             {/* Chat / Work mode switch centered in the middle with spring-gliding active pill */}
             <div className="flex justify-center w-full px-2">
               <div 
-                className="relative inline-flex items-center p-1 rounded-full border border-[#E0E0E0] dark:border-[#2E2E2E] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs backdrop-blur-md select-none max-w-full"
+                className="relative inline-flex items-center p-1 rounded-full border border-[#E4E4E4] dark:border-white/[0.11] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-md select-none max-w-full"
                 role="radiogroup"
                 aria-label="Agent personality mode"
               >
@@ -1719,7 +1755,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                         setPrompt('');
                       }
                     }}
-                    className="manus-chip-stagger group shrink-0 inline-flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-border bg-white dark:bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 hover:bg-manus-soft dark:hover:bg-accent/80 hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs hover:shadow-sm active:scale-95 select-none"
+                    className="manus-chip-stagger group shrink-0 inline-flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-[#E4E4E4] dark:border-white/[0.10] bg-[#FFFFFF] dark:bg-[#141414] text-muted-foreground hover:text-foreground hover:border-black/25 dark:hover:border-white/25 hover:bg-manus-soft dark:hover:bg-[#1D1D1F] hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:shadow-sm active:scale-95 select-none"
                   >
                     <chip.icon size={15} strokeWidth={2.2} className="shrink-0 w-4 h-4 text-primary/80 transition-transform duration-150 ease-out group-hover:scale-105" />
                     <span className="shrink-0 leading-none">{chip.label}</span>
@@ -1928,6 +1964,20 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                 connectorTags: activeConnectorTags,
               });
               toast.success('Game Studio prompt sent to AI');
+            }}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Lazy-Loaded Real-Time Live Voice Conversation Modal */}
+      {isLiveVoiceOpen && (
+        <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[100] flex items-center justify-center bg-black text-sm text-white">Opening voice call…</div>}>
+          <VoiceCallModal
+            isOpen
+            onClose={handleCloseLiveVoice}
+            onSendMessageToChat={(text) => {
+              handleCloseLiveVoice();
+              handleStart(text);
             }}
           />
         </React.Suspense>

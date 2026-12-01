@@ -383,13 +383,13 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               data-testid="scheduled-back-btn"
               onClick={() => navigate('/')}
               aria-label="Back to chat"
-              className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.1] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors cursor-pointer"
+              className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.10] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] active:scale-95 transition-all cursor-pointer"
             >
               <ArrowLeft size={18} strokeWidth={2} />
             </button>
 
             <div className="flex items-center gap-2.5 min-w-0 ml-1">
-              <div className="w-9 h-9 rounded-2xl bg-[#111111] dark:bg-white/[0.1] text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-2xl bg-[#111111] dark:bg-white/[0.10] dark:ring-1 dark:ring-white/10 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Clock size={19} strokeWidth={2} />
               </div>
               <div className="min-w-0">
@@ -408,7 +408,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               disabled={isSyncing}
               title="Refresh schedules"
               aria-label="Refresh schedules"
-              className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.1] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors cursor-pointer"
+              className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.10] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] active:scale-95 transition-all cursor-pointer"
             >
               <RefreshCw size={16} strokeWidth={2} className={cn(isSyncing && 'animate-spin')} />
             </button>
@@ -417,7 +417,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               type="button"
               data-testid="create-schedule-btn"
               onClick={() => openCreateModal()}
-              className="manus-touch-target inline-flex items-center gap-1.5 rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111] px-4 py-2 text-xs sm:text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer shadow-xs"
+              className="manus-touch-target inline-flex items-center gap-1.5 rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111] px-4 py-2 text-xs sm:text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer shadow-sm"
             >
               <Plus size={16} strokeWidth={2.5} />
               <span>New Schedule</span>
@@ -442,7 +442,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search scheduled tasks by title, prompt, or frequency..."
                 aria-label="Search scheduled tasks"
-                className="w-full rounded-2xl border border-[#E2E2E2] dark:border-white/[0.1] bg-[#F7F7F7] dark:bg-[#1A1A1A] pl-10 pr-4 py-2.5 text-sm text-[#111111] dark:text-white placeholder:text-[#777777] dark:placeholder:text-[#8E8E8E] focus:outline-none focus:border-[#111111] dark:focus:border-white/30 transition-colors"
+                className="w-full rounded-2xl border border-[#E2E2E2] dark:border-white/[0.10] bg-[#F7F7F7] dark:bg-[#181818] pl-10 pr-4 py-2.5 text-sm text-[#111111] dark:text-white placeholder:text-[#777777] dark:placeholder:text-[#8E8E8E] focus:outline-none focus:border-[#111111] dark:focus:border-white/30 focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
               />
             </div>
 
@@ -499,7 +499,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                   <article
                     key={task.id}
                     data-testid={`scheduled-task-card-${task.id}`}
-                    className="rounded-2xl border border-[#E5E5E5] dark:border-white/[0.09] bg-[#FAFAFA] dark:bg-[#181818] p-4 sm:p-5 transition-colors hover:border-[#CCCCCC] dark:hover:border-white/[0.16]"
+                    className="rounded-2xl border border-[#E5E5E5] dark:border-white/[0.09] bg-[#FAFAFA] dark:bg-[#171717] p-4 sm:p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-200 hover:border-[#CCCCCC] dark:hover:border-white/[0.16]"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div className="min-w-0 flex-1 space-y-1.5">
@@ -530,7 +530,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                           {task.prompt}
                         </p>
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11.5px] text-[#666666] dark:text-[#909090]">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11.5px] text-[#666666] dark:text-[#909090] tabular-nums">
                           <span className="inline-flex items-center gap-1.5">
                             <Clock size={12} />
                             {task.status === 'completed'
@@ -695,7 +695,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
       <Dialog open={isEditorOpen} onOpenChange={setIsEditorOpen}>
         <DialogContent
           data-testid="schedule-editor-dialog"
-          className="w-[calc(100vw-1.5rem)] max-w-lg rounded-3xl border border-[#E2E2E2] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#1C1C1C] text-[#111111] dark:text-white p-5 sm:p-6 shadow-2xl"
+          className="w-[calc(100vw-1.5rem)] max-w-lg rounded-3xl border border-[#E2E2E2] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#1B1B1B] text-[#111111] dark:text-white p-5 sm:p-6 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.35)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
         >
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold flex items-center gap-2">

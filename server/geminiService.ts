@@ -30,9 +30,11 @@ import {
 } from './streamReliability';
 import {
   detectImageGenerationIntent,
+  executeImageGenerationCapability,
   generateImageWithGemini,
   formatGeneratedImageMarkdown,
 } from './imageGenerationService';
+import { executeDeepResearchCapability } from './deepResearchService';
 import {
   detectThreeDSceneIntent,
   formatProcedural3DSceneMarkdown,
@@ -408,21 +410,71 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
         ? `Intent: image_editing (${imageIntent.aspectRatio})`
         : `Intent: image_generation (${imageIntent.aspectRatio}, ${imageIntent.imageSize})`
     );
-    const imgResult = await generateImageWithGemini({
-      prompt: imageIntent.cleanPrompt,
-      aspectRatio: imageIntent.aspectRatio,
-      imageSize: imageIntent.imageSize,
-      highQuality: imageIntent.highQuality,
-      useGoogleSearch: imageIntent.useGoogleSearch,
-      useImageSearch: imageIntent.useImageSearch,
-      referenceImages: imageIntent.referenceImages,
-      taskId: activityTaskId,
-      signal: options.signal,
-      onActivity: emitActivity,
-    });
-    const markdown = formatGeneratedImageMarkdown(imgResult);
-    yield markdown;
+    try {
+      const imgResult = await executeImageGenerationCapability({
+        prompt: imageIntent.cleanPrompt,
+        aspectRatio: imageIntent.aspectRatio,
+        imageSize: imageIntent.imageSize,
+        highQuality: imageIntent.highQuality,
+        useGoogleSearch: imageIntent.useGoogleSearch,
+        useImageSearch: imageIntent.useImageSearch,
+        referenceImages: imageIntent.referenceImages,
+        strictRealGeneration: true,
+        taskId: activityTaskId,
+        signal: options.signal,
+        onActivity: emitActivity,
+      });
+      yield imgResult.markdown;
+    } catch (imgErr: any) {
+      const message =
+        imgErr?.message ||
+        'Image generation could not be completed by the AI backend. Please verify your configuration or try again.';
+      yield `**Image generation unavailable:** ${message}`;
+    }
     return;
+  }
+
+  // Dedicated Deep Research pipeline when explicitly invoked via Deep Research mode
+  if (/\[MODE:DEEP_RESEARCH\]/i.test(rawLatestUserContent)) {
+    const cleanResearchQuery = rawLatestUserContent
+      .replace(/\[MODE:DEEP_RESEARCH\]\s*/gi, '')
+      .replace(/\[Think Harder[^\]]*\]\s*/gi, '')
+      .trim();
+    analyzeHandle.complete('Intent: deep_research (multi-step web investigation)');
+    const researchHandle = agentActivityHub.startActivity(
+      activityTaskId,
+      {
+        title: 'Running multi-step Deep Research',
+        description: `Searching and cross-checking live sources for "${cleanResearchQuery.slice(0, 90)}"`,
+        toolName: 'deep_research',
+        category: 'search',
+      },
+      emitActivity
+    );
+    try {
+      const researchResult = await executeDeepResearchCapability({
+        query: cleanResearchQuery || latestUserText,
+        taskId: activityTaskId,
+        signal: options.signal,
+        onProgress: (ev) => {
+          options.onResearchProgress?.({
+            stage: ev.stage as any,
+            label: ev.label,
+            detail: ev.detail,
+            timestamp: ev.timestamp,
+          });
+        },
+      });
+      researchHandle.complete(
+        `Compiled research report with ${researchResult.sources.length} verified source(s)`
+      );
+      yield researchResult.reportMarkdown;
+      return;
+    } catch (researchErr: any) {
+      researchHandle.fail(researchErr);
+      yield `**Deep Research could not be completed:** ${researchErr?.message || 'Unable to execute live research right now. Please retry.'}`;
+      return;
+    }
   }
 
   // Check if the user is requesting an interactive 3D model or Three.js Studio PBR scene

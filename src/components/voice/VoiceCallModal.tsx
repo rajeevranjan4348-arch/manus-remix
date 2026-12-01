@@ -13,6 +13,10 @@ import {
   Check,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+  isMessageNonWhitespace,
+  sanitizeComposerMessage,
+} from '@/lib/messageValidation';
 import { FuturisticVoiceOrb } from './FuturisticVoiceOrb';
 import {
   VoiceCallState,
@@ -1197,7 +1201,7 @@ export function VoiceCallModal({
 
   const handleSendTextMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = textInput.trim();
+    const trimmed = sanitizeComposerMessage(textInput);
     if (!trimmed) return;
     setTextInput('');
     setShowTextComposer(false);
@@ -1419,11 +1423,11 @@ export function VoiceCallModal({
             />
             <button
               type="submit"
-              disabled={!textInput.trim()}
+              disabled={!isMessageNonWhitespace(textInput)}
               aria-label="Send message"
               className={cn(
                 'w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer',
-                textInput.trim()
+                isMessageNonWhitespace(textInput)
                   ? 'bg-gradient-to-br from-amber-400 via-orange-500 to-red-600 text-white shadow-[0_0_18px_rgba(249,115,22,0.5)]'
                   : 'bg-white/10 text-white/35 cursor-not-allowed'
               )}
@@ -1558,7 +1562,7 @@ export function VoiceCallModal({
                 type="button"
                 onClick={() => setShowInfoSheet(false)}
                 aria-label="Close voice info"
-                className="w-8 h-8 rounded-full bg-white/8 hover:bg-white/15 flex items-center justify-center text-white/80 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all flex items-center justify-center text-white/80 hover:text-white cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -1607,10 +1611,10 @@ export function VoiceCallModal({
                       type="button"
                       onClick={() => setSpeechRate(rate)}
                       className={cn(
-                        'px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors',
+                        'px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums active:scale-95 cursor-pointer transition-all',
                         speechRate === rate
-                          ? 'bg-orange-500 text-white'
-                          : 'bg-white/8 text-white/65 hover:text-white'
+                          ? 'bg-orange-500 text-white shadow-xs'
+                          : 'bg-white/8 text-white/65 hover:bg-white/15 hover:text-white'
                       )}
                     >
                       {rate}x

@@ -342,13 +342,13 @@ export function ConnectorsStorePanel({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent data-testid="connectors-store-panel" data-active-section={initialSection} className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:w-full sm:max-w-2xl min-w-0 box-border bg-card border-border/80 text-foreground p-0 overflow-hidden shadow-2xl rounded-2xl sm:rounded-3xl h-[min(88dvh,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] flex flex-col">
+      <DialogContent data-testid="connectors-store-panel" data-active-section={initialSection} className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:w-full sm:max-w-2xl min-w-0 box-border bg-card border-border/80 dark:border-white/[0.12] text-foreground p-0 overflow-hidden shadow-[0_24px_64px_-16px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85)] rounded-2xl sm:rounded-3xl h-[min(88dvh,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] flex flex-col">
         {/* Header */}
         <div className="p-3 sm:p-5 border-b border-border/60 bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 shrink-0 min-w-0 max-w-full overflow-hidden">
-          <div className="flex items-start sm:items-center gap-2 sm:gap-3 pr-7 sm:pr-8 min-w-0 flex-1">
+          <div className="flex items-start sm:items-center gap-2 sm:gap-3 pr-8 sm:pr-9 min-w-0 flex-1">
             <button 
               onClick={onClose}
-              className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors shrink-0"
+              className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 active:scale-95 transition-all shrink-0 cursor-pointer"
               title="Back"
               aria-label="Back"
             >
@@ -455,9 +455,9 @@ export function ConnectorsStorePanel({
                   aria-selected={active}
                   onClick={() => setSelectedCategory(tab.id)}
                   className={cn(
-                    'shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer',
+                    'shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border active:scale-95 transition-all cursor-pointer',
                     active
-                      ? 'bg-[#000000] text-[#FFFFFF] border-[#000000] dark:bg-[#FFFFFF] dark:text-[#000000] dark:border-[#FFFFFF]'
+                      ? 'bg-[#000000] text-[#FFFFFF] border-[#000000] dark:bg-[#FFFFFF] dark:text-[#000000] dark:border-[#FFFFFF] shadow-xs'
                       : 'bg-muted/30 text-muted-foreground border-border/60 hover:bg-muted/70 hover:text-foreground'
                   )}
                 >
@@ -490,10 +490,10 @@ export function ConnectorsStorePanel({
                   <div
                     key={item.id}
                     className={cn(
-                      "flex items-start justify-between gap-2.5 p-3 sm:p-3.5 rounded-2xl border transition-all min-w-0 max-w-full overflow-hidden",
+                      "flex items-start justify-between gap-2.5 p-3 sm:p-3.5 rounded-2xl border transition-all duration-200 min-w-0 max-w-full overflow-hidden",
                       isEnabled 
-                        ? "border-primary/30 bg-primary/5 dark:bg-primary/10 shadow-xs" 
-                        : "border-border/60 bg-muted/20 hover:bg-muted/50"
+                        ? "border-primary/30 dark:border-white/20 bg-primary/5 dark:bg-white/[0.06] shadow-xs" 
+                        : "border-border/60 dark:border-white/[0.08] bg-muted/20 hover:bg-muted/50 hover:border-border"
                     )}
                   >
                     <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
@@ -548,7 +548,7 @@ export function ConnectorsStorePanel({
                         <button
                           onClick={() => toggleConnector(item.id)}
                           className={cn(
-                            "px-2.5 sm:px-3 py-1.5 rounded-xl font-semibold text-[11px] sm:text-xs flex items-center gap-1 sm:gap-1.5 transition-all cursor-pointer shadow-2xs shrink-0",
+                            "px-2.5 sm:px-3 py-1.5 rounded-xl font-semibold text-[11px] sm:text-xs flex items-center gap-1 sm:gap-1.5 active:scale-95 transition-all cursor-pointer shadow-2xs shrink-0",
                             isEnabled 
                               ? "bg-primary text-primary-foreground hover:opacity-90" 
                               : "bg-muted border border-border/80 text-foreground hover:bg-muted/80"
@@ -585,7 +585,7 @@ export function ConnectorsStorePanel({
               placeholder="Search connectors, plugins, or workspace tools..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full text-xs pl-10 pr-4 py-2.5 sm:py-3 bg-card border border-border/80 rounded-2xl text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 shadow-inner box-border"
+              className="w-full text-xs pl-10 pr-4 py-2.5 sm:py-3 bg-card border border-border/80 dark:border-white/[0.10] rounded-2xl text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-foreground/40 focus:ring-2 focus:ring-foreground/10 transition-all box-border"
             />
           </div>
         </div>

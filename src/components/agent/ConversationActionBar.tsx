@@ -285,7 +285,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             aria-label="Copy to clipboard"
             style={{ transitionTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }}
             className={cn(
-              "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-90 transition-all duration-200 text-[#000000] dark:text-[#FFFFFF] cursor-pointer",
+              "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer",
               poppingReaction === 'copy' && "animate-reaction-spring-pop"
             )}
           >
@@ -312,11 +312,11 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           transitionTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
         }}
         className={cn(
-          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-90 transition-all duration-200 cursor-pointer",
+          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer",
           poppingReaction === 'up' && "animate-reaction-spring-pop",
           feedback === 'up' 
-            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-[#171717] ring-1 ring-[#000000] dark:ring-[#FFFFFF]" 
-            : "text-[#000000] dark:text-[#FFFFFF]"
+            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-white/[0.10] ring-1 ring-[#000000]/20 dark:ring-white/25" 
+            : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]"
         )}
       >
         <ThumbsUp
@@ -328,7 +328,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             poppingReaction === 'up' && "animate-reaction-icon-pop",
             feedback === 'up'
               ? "text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20 stroke-[#000000] dark:stroke-[#FFFFFF]"
-              : "text-[#000000] dark:text-[#FFFFFF]"
+              : "text-current"
           )}
         />
       </button>
@@ -347,11 +347,11 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           transitionTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
         }}
         className={cn(
-          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-90 transition-all duration-200 cursor-pointer",
+          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer",
           poppingReaction === 'heart' && "animate-reaction-spring-pop",
           feedback === 'heart' 
-            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-[#171717] ring-1 ring-[#000000] dark:ring-[#FFFFFF]" 
-            : "text-[#000000] dark:text-[#FFFFFF]"
+            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-white/[0.10] ring-1 ring-[#000000]/20 dark:ring-white/25" 
+            : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]"
         )}
       >
         <Heart 
@@ -362,7 +362,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             poppingReaction === 'heart' && "animate-reaction-icon-pop",
             feedback === 'heart'
               ? "text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20 stroke-[#000000] dark:stroke-[#FFFFFF]"
-              : "text-[#000000] dark:text-[#FFFFFF]"
+              : "text-current"
           )}
         />
       </button>
@@ -381,11 +381,11 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           transitionTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
         }}
         className={cn(
-          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-90 transition-all duration-200 cursor-pointer",
+          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer",
           poppingReaction === 'down' && "animate-reaction-spring-pop",
           feedback === 'down' 
-            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-[#171717] ring-1 ring-[#000000] dark:ring-[#FFFFFF]" 
-            : "text-[#000000] dark:text-[#FFFFFF]"
+            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-white/[0.10] ring-1 ring-[#000000]/20 dark:ring-white/25" 
+            : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]"
         )}
       >
         <ThumbsDown
@@ -397,7 +397,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             poppingReaction === 'down' && "animate-reaction-icon-pop",
             feedback === 'down'
               ? "text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20 stroke-[#000000] dark:stroke-[#FFFFFF]"
-              : "text-[#000000] dark:text-[#FFFFFF]"
+              : "text-current"
           )}
         />
       </button>
@@ -410,10 +410,10 @@ export const ConversationActionBar = memo(function ConversationActionBar({
         title={isSpeaking ? "Stop reading" : "Read aloud"}
         aria-label={isSpeaking ? "Stop reading" : "Read aloud"}
         className={cn(
-          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-95 transition-all cursor-pointer",
+          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer",
           isSpeaking 
             ? "text-[#FFFFFF] bg-[#000000] dark:text-[#000000] dark:bg-[#FFFFFF] animate-pulse" 
-            : "text-[#000000] dark:text-[#FFFFFF]"
+            : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]"
         )}
       >
         {isSpeaking ? (
@@ -430,7 +430,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           data-testid="action-bar-share"
           title="Share response"
           aria-label="Share response"
-          className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-95 transition-all text-[#000000] dark:text-[#FFFFFF] cursor-pointer"
+          className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer"
         >
           <Share2 animated={false} size={18} strokeWidth={1.75} />
         </button>
@@ -445,8 +445,8 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           title="More options"
           aria-label="More options"
           className={cn(
-            "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#171717] active:scale-95 transition-all text-[#000000] dark:text-[#FFFFFF] cursor-pointer",
-            showMenu && "bg-[#F2F2F2] dark:bg-[#171717]"
+            "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer",
+            showMenu && "bg-[#F2F2F2] dark:bg-white/[0.10] text-[#000000] dark:text-[#FFFFFF]"
           )}
         >
           <MoreVertical animated={false} size={18} strokeWidth={1.75} />
@@ -454,7 +454,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
 
         {/* Dropdown Menu */}
         {showMenu && (
-          <div className="absolute left-0 bottom-full mb-1.5 sm:left-auto sm:right-0 w-48 rounded-xl bg-[#FFFFFF] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] shadow-xl py-1 z-30 animate-in fade-in zoom-in-95 duration-100 text-xs">
+          <div className="absolute left-0 bottom-full mb-1.5 sm:left-auto sm:right-0 w-48 rounded-xl bg-[#FFFFFF]/95 dark:bg-[#1A1A1A]/95 backdrop-blur-xl border border-[#E0E0E0] dark:border-white/[0.10] shadow-[0_14px_38px_-10px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06] py-1 z-30 animate-in fade-in zoom-in-95 duration-100 text-xs">
             {onRegenerate && (
               <button
                 type="button"

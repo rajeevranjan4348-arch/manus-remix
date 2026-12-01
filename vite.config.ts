@@ -84,6 +84,7 @@ import ragFunctionHandler from './netlify/functions/rag';
 import webhooksFunctionHandler from './netlify/functions/webhooks';
 import mcpFunctionHandler from './netlify/functions/mcp';
 import syncFunctionHandler from './netlify/functions/sync';
+import capabilitiesFunctionHandler from './netlify/functions/capabilities';
 
 class StreamCircuitBreaker {
   private failureCount = 0;
@@ -223,9 +224,17 @@ function geminiApiPlugin(): Plugin {
             url.startsWith('/api/mcp') ||
             url.startsWith('/.netlify/functions/mcp') ||
             url.startsWith('/api/sync') ||
-            url.startsWith('/.netlify/functions/sync'))
+            url.startsWith('/.netlify/functions/sync') ||
+            url.startsWith('/api/capabilities') ||
+            url.startsWith('/.netlify/functions/capabilities'))
         ) {
           const chunks: Buffer[] = [];
+          const abortController = new AbortController();
+          res.on('close', () => {
+            if (!res.writableEnded) {
+              abortController.abort();
+            }
+          });
           req.on('data', (c: any) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
           req.on('end', async () => {
             try {
@@ -242,30 +251,33 @@ function geminiApiPlugin(): Plugin {
                 method,
                 headers,
                 body: method === 'GET' || method === 'HEAD' ? undefined : bodyBuf,
+                signal: abortController.signal,
               });
 
               const handler =
-                url.startsWith('/api/sandbox') || url.startsWith('/.netlify/functions/sandbox')
-                  ? sandboxFunctionHandler
-                  : url.startsWith('/api/browser') || url.startsWith('/.netlify/functions/browser')
-                    ? browserFunctionHandler
-                    : url.startsWith('/api/tasks') || url.startsWith('/.netlify/functions/tasks')
-                      ? tasksFunctionHandler
-                      : url.startsWith('/api/multi-agent') || url.startsWith('/.netlify/functions/multi-agent')
-                        ? multiAgentFunctionHandler
-                        : url.startsWith('/api/skills') || url.startsWith('/.netlify/functions/skills')
-                          ? skillsFunctionHandler
-                          : url.startsWith('/api/scheduler') || url.startsWith('/.netlify/functions/scheduler')
-                            ? schedulerFunctionHandler
-                            : url.startsWith('/api/rag') || url.startsWith('/.netlify/functions/rag')
-                              ? ragFunctionHandler
-                              : url.startsWith('/api/webhooks') || url.startsWith('/.netlify/functions/webhooks')
-                                ? webhooksFunctionHandler
-                                : url.startsWith('/api/mcp') || url.startsWith('/.netlify/functions/mcp')
-                                  ? mcpFunctionHandler
-                                  : url.startsWith('/api/sync') || url.startsWith('/.netlify/functions/sync')
-                                    ? syncFunctionHandler
-                                    : permissionsFunctionHandler;
+                url.startsWith('/api/capabilities') || url.startsWith('/.netlify/functions/capabilities')
+                  ? capabilitiesFunctionHandler
+                  : url.startsWith('/api/sandbox') || url.startsWith('/.netlify/functions/sandbox')
+                    ? sandboxFunctionHandler
+                    : url.startsWith('/api/browser') || url.startsWith('/.netlify/functions/browser')
+                      ? browserFunctionHandler
+                      : url.startsWith('/api/tasks') || url.startsWith('/.netlify/functions/tasks')
+                        ? tasksFunctionHandler
+                        : url.startsWith('/api/multi-agent') || url.startsWith('/.netlify/functions/multi-agent')
+                          ? multiAgentFunctionHandler
+                          : url.startsWith('/api/skills') || url.startsWith('/.netlify/functions/skills')
+                            ? skillsFunctionHandler
+                            : url.startsWith('/api/scheduler') || url.startsWith('/.netlify/functions/scheduler')
+                              ? schedulerFunctionHandler
+                              : url.startsWith('/api/rag') || url.startsWith('/.netlify/functions/rag')
+                                ? ragFunctionHandler
+                                : url.startsWith('/api/webhooks') || url.startsWith('/.netlify/functions/webhooks')
+                                  ? webhooksFunctionHandler
+                                  : url.startsWith('/api/mcp') || url.startsWith('/.netlify/functions/mcp')
+                                    ? mcpFunctionHandler
+                                    : url.startsWith('/api/sync') || url.startsWith('/.netlify/functions/sync')
+                                      ? syncFunctionHandler
+                                      : permissionsFunctionHandler;
 
               const webRes = await handler(webReq);
               res.statusCode = webRes.status;

@@ -33,6 +33,7 @@ export interface StudyDocumentReadResult {
   extractedText?: string;
   pageCount?: number;
   pdfBase64?: string;
+  imageBase64?: string;
   characterCount?: number;
   readAt: string;
 }
@@ -576,6 +577,40 @@ export async function readIsolatedStudySource(params: {
           ok: false,
           code: 'SOURCE_UNREADABLE',
           error: `The uploaded file "${fileName}" exceeds the 12 MB Study Mode processing limit.`,
+          readAt,
+        };
+      }
+
+      if (
+        mimeType === 'image/png' ||
+        mimeType === 'image/jpeg' ||
+        mimeType === 'image/jpg' ||
+        mimeType === 'image/webp' ||
+        /\.(png|jpe?g|webp)$/i.test(lowerName)
+      ) {
+        const resolvedMime =
+          mimeType && mimeType.startsWith('image/')
+            ? mimeType === 'image/jpg'
+              ? 'image/jpeg'
+              : mimeType
+            : lowerName.endsWith('.png')
+              ? 'image/png'
+              : lowerName.endsWith('.webp')
+                ? 'image/webp'
+                : 'image/jpeg';
+        return {
+          ok: true,
+          source: {
+            id: sourceId,
+            name: fileName,
+            connectorId: 'local',
+            connectorName: 'Local Upload',
+            mimeType: resolvedMime,
+            sizeBytes: buf.byteLength,
+          },
+          extractedText: `[Uploaded study image: ${fileName}]`,
+          imageBase64: rawBase64,
+          characterCount: buf.byteLength,
           readAt,
         };
       }

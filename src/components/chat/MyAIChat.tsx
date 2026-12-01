@@ -40,6 +40,19 @@ import {
   getScreenScrollPosition,
   saveScreenScrollPosition,
 } from '@/lib/touchOptimization';
+import {
+  DynamicComposerActionButton,
+  claimLiveVoiceSession,
+  releaseLiveVoiceSession,
+} from './DynamicComposerActionButton';
+import {
+  isMessageNonWhitespace,
+  sanitizeComposerMessage,
+} from '@/lib/messageValidation';
+
+const VoiceCallModal = React.lazy(() =>
+  import('../voice/VoiceCallModal').then((module) => ({ default: module.VoiceCallModal }))
+);
 
 interface Message {
   id?: string;
@@ -98,6 +111,29 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     role: 'user',
   });
   const [selectTextModalContent, setSelectTextModalContent] = useState<string | null>(null);
+  const [isLiveVoiceOpen, setIsLiveVoiceOpen] = useState(false);
+
+  const handleOpenLiveVoice = React.useCallback(() => {
+    if (!claimLiveVoiceSession()) return;
+    if (isListening) {
+      recognitionRef.current?.stop?.();
+      setIsListening(false);
+    }
+    setIsLiveVoiceOpen(true);
+  }, [isListening]);
+
+  const handleCloseLiveVoice = React.useCallback(() => {
+    setIsLiveVoiceOpen(false);
+    releaseLiveVoiceSession();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (isLiveVoiceOpen) {
+        releaseLiveVoiceSession();
+      }
+    };
+  }, [isLiveVoiceOpen]);
 
   const openUserContextMenu = React.useCallback(
     (payload: {
@@ -537,7 +573,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (input.trim() && !isGenerating) {
+      if (isMessageNonWhitespace(input) && !isGenerating) {
         handleSubmit();
       }
     }
@@ -546,7 +582,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const handleSubmit = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
     clearSilenceTimer();
-    const query = (overrideText !== undefined ? overrideText : input).trim();
+    const query = sanitizeComposerMessage(overrideText !== undefined ? overrideText : input);
     if (!query || isGenerating || isSubmittingRef.current) return;
     if (!submitTapGuardRef.current.canFire()) return;
     isSubmittingRef.current = true;
@@ -824,25 +860,25 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       {/* Header */}
       <header
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-        className="min-h-[54px] flex items-center justify-between px-4 border-b border-border bg-background z-10 shrink-0"
+        className="min-h-[54px] flex items-center justify-between px-3 sm:px-4 border-b border-border/70 bg-background/90 backdrop-blur-md z-10 shrink-0"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {onBack && (
             <button
               onClick={onBack}
               aria-label="Back"
-              className="p-1 -ml-1 text-muted-foreground hover:text-foreground rounded-full transition-colors cursor-pointer"
+              className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] -ml-1 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 rounded-full active:scale-95 transition-all cursor-pointer"
             >
               <ArrowLeft size={18} />
             </button>
           )}
-          <div className="font-bold text-[17px] flex items-center gap-1.5">
+          <div className="font-semibold tracking-tight text-[16.5px] flex items-center gap-1.5">
             <span>🤖</span>
             <span>My AI</span>
           </div>
         </div>
-        <div className={`text-xs font-medium flex items-center gap-1.5 ${isGenerating ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${isGenerating ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`} />
+        <div className={`text-xs font-medium flex items-center gap-1.5 ${isGenerating ? 'text-amber-500' : 'text-muted-foreground'}`}>
+          {isGenerating && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />}
           <span>{isGenerating ? 'Thinking...' : 'Ready'}</span>
         </div>
       </header>
@@ -945,9 +981,9 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                           }
                           style={msg.role === 'user' ? { WebkitTouchCallout: 'none' } : undefined}
                           {...longPressHandlers}
-                          className={`w-full max-w-full min-w-0 px-4 py-3 rounded-[18px] text-[15px] leading-relaxed transition-[transform,box-shadow,opacity] duration-150 ease-out ${
+                          className={`w-full max-w-full min-w-0 px-4 py-3 rounded-[18px] text-[15px] leading-relaxed tracking-[-0.005em] transition-[transform,box-shadow,opacity] duration-150 ease-out ${
                             msg.role === 'user'
-                              ? `chat-bubble-hover-user break-words bg-muted/80 dark:bg-card border border-border text-foreground rounded-br-xs whitespace-pre-wrap max-sm:select-none sm:select-text ${isPressedThis ? 'scale-[0.975] opacity-90' : ''} ${isSelectedThis ? 'ring-2 ring-foreground/30 dark:ring-white/40 scale-[1.01]' : ''} ${isEditingThis ? 'ring-2 ring-primary/50 dark:ring-white/40' : ''}`
+                              ? `chat-bubble-hover-user break-words bg-muted/80 dark:bg-card border border-border/80 dark:border-white/[0.10] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_14px_-6px_rgba(0,0,0,0.45)] text-foreground rounded-br-xs whitespace-pre-wrap max-sm:select-none sm:select-text ${isPressedThis ? 'scale-[0.975] opacity-90' : ''} ${isSelectedThis ? 'ring-2 ring-foreground/30 dark:ring-white/40 scale-[1.01]' : ''} ${isEditingThis ? 'ring-2 ring-primary/50 dark:ring-white/40' : ''}`
                               : 'chat-bubble-hover-assistant bg-transparent text-foreground rounded-bl-xs select-text'
                           }`}
                         >
@@ -1021,7 +1057,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
           data-listening={isListening ? 'true' : 'false'}
           data-video-search-trigger={isListening && isVideoSearchTriggerActive ? 'true' : 'false'}
           data-generating={isGenerating ? 'true' : 'false'}
-          className="manus-input-container max-w-[760px] mx-auto flex flex-col gap-2 border border-border rounded-[24px] px-3.5 py-2 shadow-xs bg-background focus-within:ring-1 focus-within:ring-foreground/20"
+          className="manus-input-container max-w-[760px] mx-auto flex flex-col gap-2 border border-[#E4E4E4] dark:border-white/[0.12] rounded-[24px] px-3.5 py-2 bg-[#FFFFFF] dark:bg-[#171717] shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:shadow-[0_10px_28px_-12px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] focus-within:border-[#C8C8C8] dark:focus-within:border-white/25 transition-[border-color,box-shadow] duration-200"
         >
           {editingTarget && (
             <MessageEditController
@@ -1041,7 +1077,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
             audioLevel={voiceAudioLevel}
             frequencyBands={voiceFrequencyBands}
             silenceCountdown={silenceCountdown}
-            canSendNow={Boolean(input.trim() && !isGenerating)}
+            canSendNow={isMessageNonWhitespace(input) && !isGenerating}
             onClear={() => {
               clearSilenceTimer();
               setInput('');
@@ -1087,14 +1123,22 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
               {isListening ? <MicOff size={19} /> : <Mic size={19} />}
             </button>
 
-            <button
-              type="submit"
-              aria-label="Send message"
-              disabled={!input.trim() || isGenerating}
-              className="shrink-0 w-[38px] h-[38px] rounded-full bg-foreground text-background flex items-center justify-center text-lg font-bold disabled:opacity-35 disabled:cursor-default hover:scale-105 active:scale-95 transition-all cursor-pointer"
-            >
-              ↑
-            </button>
+            <DynamicComposerActionButton
+              text={input}
+              isStreaming={isGenerating}
+              isEditing={Boolean(editingTarget)}
+              onSend={() => {
+                void handleSubmit();
+              }}
+              onStop={() => {
+                abortControllerRef.current?.abort();
+                setIsGenerating(false);
+                toast.info('Response stopped');
+              }}
+              onStartLiveVoice={handleOpenLiveVoice}
+              sizeClassName="w-[38px] h-[38px]"
+              testId="myai-dynamic-action-btn"
+            />
           </div>
         </form>
         <div className="text-center text-muted-foreground text-[11px] mt-2">
@@ -1119,6 +1163,28 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         text={selectTextModalContent || ''}
         onClose={() => setSelectTextModalContent(null)}
       />
+
+      {isLiveVoiceOpen && (
+        <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[100] flex items-center justify-center bg-black text-sm text-white">Opening voice call…</div>}>
+          <VoiceCallModal
+            isOpen
+            onClose={handleCloseLiveVoice}
+            conversationMessages={messages}
+            onSendMessageToChat={(text) => {
+              handleCloseLiveVoice();
+              void handleSubmit(undefined, text);
+            }}
+            onVoiceExchangeComplete={(userText, aiText) => {
+              const now = Date.now();
+              setMessages((prev) => [
+                ...prev,
+                { id: `voice-user-${now}`, role: 'user', content: userText },
+                { id: `voice-ai-${now + 1}`, role: 'assistant', content: aiText },
+              ]);
+            }}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 }

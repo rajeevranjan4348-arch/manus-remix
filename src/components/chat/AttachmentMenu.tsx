@@ -25,8 +25,6 @@ import {
   Figma,
   Github,
   Box,
-  Sparkles,
-  Plus,
 } from 'lucide-react';
 import { Paperclip } from 'pulsoicon-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -136,6 +134,7 @@ export interface AttachmentMenuProps {
   activeConnectorTags?: string[];
   onSelectPlugin?: (plugin: ActiveConnector) => void;
   onOpenPluginStore?: () => void;
+  onOpenVoiceCall?: () => void;
   children?: React.ReactNode;
 }
 
@@ -160,6 +159,7 @@ export function AttachmentMenu({
   activeConnectorTags = [],
   onSelectPlugin,
   onOpenPluginStore,
+  onOpenVoiceCall,
   children,
 }: AttachmentMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -176,7 +176,7 @@ export function AttachmentMenu({
   );
 
   // Subscribe to real backend connected plugins so newly installed/connected plugins appear automatically
-  const { activeConnectors: liveActiveConnectors, loading: isLoadingPlugins } = useActiveConnectors();
+  const { activeConnectors: liveActiveConnectors } = useActiveConnectors();
   const resolvedPlugins = useMemo<ConnectedPluginEntry[]>(() => {
     const sourceRecords = connectedPlugins !== undefined ? connectedPlugins : liveActiveConnectors;
     return resolveConnectedPlugins(sourceRecords, CONNECTOR_CATALOG);
@@ -327,17 +327,6 @@ export function AttachmentMenu({
     }
   };
 
-  const handleOpenPluginsStore = () => {
-    setIsOpen(false);
-    if (onOpenPluginStore) {
-      onOpenPluginStore();
-    } else if (onOpenConnectors) {
-      onOpenConnectors();
-    } else {
-      toast.info('Opening Connectors & Plugins...');
-    }
-  };
-
   return (
     <>
       {/* Hidden file inputs for Camera, Photos, and Files (Android & Desktop compatible) */}
@@ -386,7 +375,7 @@ export function AttachmentMenu({
           style={{
             maxHeight: `min(var(--radix-popover-content-available-height, ${viewportMetrics.maxHeightPx}px), ${viewportMetrics.maxHeightPx}px, calc(var(--app-viewport-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))`,
           }}
-          className="z-[80] flex flex-col w-[min(18.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-0 rounded-[28px] border border-[#E0E0E0] dark:border-white/[0.1] bg-[#FFFFFF] dark:bg-[#202124] text-[#000000] dark:text-[#FFFFFF] shadow-2xl overflow-hidden backdrop-blur-xl"
+          className="z-[80] flex flex-col w-[min(18.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-0 rounded-[28px] border border-[#E4E4E4] dark:border-white/[0.11] bg-[#FFFFFF]/95 dark:bg-[#202124]/95 text-[#000000] dark:text-[#FFFFFF] shadow-[0_20px_54px_-12px_rgba(0,0,0,0.26)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.88)] dark:ring-1 dark:ring-white/[0.06] overflow-hidden backdrop-blur-xl"
         >
           <div
             ref={scrollContainerRef}
@@ -446,124 +435,88 @@ export function AttachmentMenu({
               })}
             </div>
 
-            {/* Subtle Section Divider */}
-            <div className="my-2.5 mx-1.5 border-t border-[#E6E6E6] dark:border-white/[0.08]" role="separator" />
-
-            {/* SECTION 2: PLUGINS — Dynamic connected plugins immediately below built-in features */}
-            <div data-testid="plus-menu-plugins-section" className="flex flex-col gap-1">
-              <div className="flex items-center justify-between px-2.5 pt-0.5 pb-1">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#777777] dark:text-[#9AA0A6]">
-                  PLUGINS
-                </span>
-                <button
-                  type="button"
-                  onClick={handleOpenPluginsStore}
-                  className="text-[11px] font-medium text-[#555555] dark:text-[#9AA0A6] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer"
-                >
-                  Manage
-                </button>
-              </div>
-
-              {resolvedPlugins.length > 0 ? (
-                resolvedPlugins.map((plugin) => {
-                  const isAttached = activeConnectorTags.includes(plugin.id);
-                  return (
-                    <button
-                      key={plugin.id}
-                      type="button"
-                      data-testid={`plus-menu-plugin-${plugin.id}`}
-                      onClick={() => handlePluginTap(plugin)}
-                      className={cn(
-                        'w-full shrink-0 touch-manipulation flex items-center justify-between gap-3 px-3 py-2.5 rounded-[16px] text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
-                        isAttached
-                          ? 'bg-[#F2F2F2] dark:bg-white/[0.11]'
-                          : 'hover:bg-[#F5F5F5] dark:hover:bg-white/[0.06]'
-                      )}
-                      title={
-                        plugin.accountEmail
-                          ? `${plugin.name} (${plugin.accountEmail})`
-                          : plugin.description
-                      }
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F2F2F2] dark:bg-white/[0.08] text-[#111111] dark:text-[#F5F5F5]">
-                          <PluginIconBadge iconKey={plugin.iconKey} />
-                        </span>
-                        <div className="flex flex-col min-w-0">
-                          <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[#111111] dark:text-[#F5F5F5]">
-                            {plugin.name}
-                          </span>
-                          {plugin.accountEmail && (
-                            <span className="truncate text-[11px] text-[#777777] dark:text-[#9AA0A6] leading-tight">
-                              {plugin.accountEmail}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <span className="inline-flex items-center gap-1.5 shrink-0">
-                        {isAttached ? (
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111]">
-                            <Check size={12} strokeWidth={3} />
-                          </span>
-                        ) : (
-                          <span
-                            className="h-2 w-2 rounded-full bg-emerald-400"
-                            aria-label="Connected"
-                          />
-                        )}
-                      </span>
-                    </button>
-                  );
-                })
-              ) : (
-                <div
-                  data-testid="plus-menu-plugins-empty"
-                  className="mx-1 rounded-[16px] border border-dashed border-[#DFDFDF] dark:border-white/[0.10] bg-[#FAFAFA] dark:bg-white/[0.03] px-3 py-2.5 flex items-center justify-between gap-2.5"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EFEFEF] dark:bg-white/[0.07] text-[#666666] dark:text-[#9AA0A6]">
-                      <Sparkles size={15} strokeWidth={2.1} />
+            {/* SECTION 2: PLUGINS — Dynamic connected plugins immediately below built-in features (shown only when connected) */}
+            {resolvedPlugins.length > 0 && (
+              <>
+                <div className="my-2.5 mx-1.5 border-t border-[#E6E6E6] dark:border-white/[0.08]" role="separator" />
+                <div data-testid="plus-menu-plugins-section" className="flex flex-col gap-1">
+                  <div className="px-2.5 pt-0.5 pb-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#777777] dark:text-[#9AA0A6]">
+                      PLUGINS
                     </span>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[12.5px] font-medium text-[#333333] dark:text-[#E2E2E2] truncate">
-                        {isLoadingPlugins ? 'Checking plugins…' : 'No plugins connected'}
-                      </span>
-                      <span className="text-[11px] text-[#777777] dark:text-[#9AA0A6] truncate">
-                        Connect apps to use them here
-                      </span>
-                    </div>
                   </div>
-                  <button
-                    type="button"
-                    data-testid="plus-menu-connect-plugins-btn"
-                    onClick={handleOpenPluginsStore}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#111111] dark:bg-white/[0.12] px-2.5 py-1 text-[11px] font-semibold text-[#FFFFFF] hover:opacity-90 dark:hover:bg-white/[0.18] transition-colors cursor-pointer"
-                  >
-                    <Plus size={12} strokeWidth={2.5} />
-                    <span>Connect</span>
-                  </button>
+
+                  {resolvedPlugins.map((plugin) => {
+                    const isAttached = activeConnectorTags.includes(plugin.id);
+                    return (
+                      <button
+                        key={plugin.id}
+                        type="button"
+                        data-testid={`plus-menu-plugin-${plugin.id}`}
+                        onClick={() => handlePluginTap(plugin)}
+                        className={cn(
+                          'w-full shrink-0 touch-manipulation flex items-center justify-between gap-3 px-3 py-2.5 rounded-[16px] text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
+                          isAttached
+                            ? 'bg-[#F2F2F2] dark:bg-white/[0.11]'
+                            : 'hover:bg-[#F5F5F5] dark:hover:bg-white/[0.06]'
+                        )}
+                        title={
+                          plugin.accountEmail
+                            ? `${plugin.name} (${plugin.accountEmail})`
+                            : plugin.description
+                        }
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F2F2F2] dark:bg-white/[0.08] text-[#111111] dark:text-[#F5F5F5]">
+                            <PluginIconBadge iconKey={plugin.iconKey} />
+                          </span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[#111111] dark:text-[#F5F5F5]">
+                              {plugin.name}
+                            </span>
+                            {plugin.accountEmail && (
+                              <span className="truncate text-[11px] text-[#777777] dark:text-[#9AA0A6] leading-tight">
+                                {plugin.accountEmail}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          {isAttached ? (
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111]">
+                              <Check size={12} strokeWidth={3} />
+                            </span>
+                          ) : (
+                            <span
+                              className="h-2 w-2 rounded-full bg-emerald-400"
+                              aria-label="Connected"
+                            />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-            </div>
+              </>
+            )}
 
             {/* Subtle Section Divider */}
             <div className="my-2.5 mx-1.5 border-t border-[#E6E6E6] dark:border-white/[0.08]" role="separator" />
 
             {/* SECTION 3: EXISTING UTILITIES — Camera, Live Screen Share, Live Transcribe, Photos, Files, Voice Call & Connectors */}
             <div data-testid="plus-menu-utilities-section" className="flex flex-col gap-0.5">
-              <div className="px-2.5 pt-0.5 pb-1">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#777777] dark:text-[#9AA0A6]">
-                  Media &amp; Tools
-                </span>
-              </div>
 
               {/* Voice Call Option */}
               <button
                 type="button"
                 onClick={() => {
                   setIsOpen(false);
-                  setIsVoiceCallOpen(true);
+                  if (onOpenVoiceCall) {
+                    onOpenVoiceCall();
+                  } else {
+                    setIsVoiceCallOpen(true);
+                  }
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >

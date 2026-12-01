@@ -35,16 +35,16 @@ export function TemplateGallery({ onBack, onOpenTemplate, onComposeDraft }: Temp
 
   return (
     <div className="is-screen-enter relative flex h-full flex-col bg-black">
-      <header className="relative z-10 flex h-14 shrink-0 items-center px-2">
+      <header className="relative z-10 flex h-14 shrink-0 items-center border-b border-white/[0.06] bg-black/80 px-2 backdrop-blur-md">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 active:scale-95"
+          className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-all hover:bg-white/10 active:scale-95 cursor-pointer"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold text-white">
+        <h1 className="absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold tracking-tight text-white">
           Images
         </h1>
       </header>

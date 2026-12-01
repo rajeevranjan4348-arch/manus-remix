@@ -26,9 +26,11 @@ import {
 } from '../../server/streamReliability';
 import {
   detectImageGenerationIntent,
+  executeImageGenerationCapability,
   generateImageWithGemini,
   formatGeneratedImageMarkdown,
 } from '../../server/imageGenerationService';
+import { executeDeepResearchCapability } from '../../server/deepResearchService';
 import {
   detectThreeDSceneIntent,
   formatProcedural3DSceneMarkdown,
@@ -300,23 +302,58 @@ export default async (req: Request) => {
           ? `Intent: image_editing (${imageIntent.aspectRatio})`
           : `Intent: image_generation (${imageIntent.aspectRatio}, ${imageIntent.imageSize})`
       );
-      const imgResult = await generateImageWithGemini({
-        prompt: imageIntent.cleanPrompt,
-        aspectRatio: imageIntent.aspectRatio,
-        imageSize: imageIntent.imageSize,
-        highQuality: imageIntent.highQuality,
-        useGoogleSearch: imageIntent.useGoogleSearch,
-        useImageSearch: imageIntent.useImageSearch,
-        referenceImages: imageIntent.referenceImages,
-        taskId,
-        signal: req.signal,
-        onActivity: pushBufferedActivity,
-      });
-      return createFallbackSseResponse(
-        formatGeneratedImageMarkdown(imgResult),
-        'stop',
-        collectedStages
-      );
+      try {
+        const imgResult = await executeImageGenerationCapability({
+          prompt: imageIntent.cleanPrompt,
+          aspectRatio: imageIntent.aspectRatio,
+          imageSize: imageIntent.imageSize,
+          highQuality: imageIntent.highQuality,
+          useGoogleSearch: imageIntent.useGoogleSearch,
+          useImageSearch: imageIntent.useImageSearch,
+          referenceImages: imageIntent.referenceImages,
+          strictRealGeneration: true,
+          taskId,
+          signal: req.signal,
+          onActivity: pushBufferedActivity,
+        });
+        return createFallbackSseResponse(imgResult.markdown, 'stop', collectedStages);
+      } catch (imgErr: any) {
+        return createFallbackSseResponse(
+          `**Image generation unavailable:** ${imgErr?.message || 'Unable to generate image from the AI backend right now. Please retry.'}`,
+          'stop',
+          collectedStages
+        );
+      }
+    }
+
+    if (/\[MODE:DEEP_RESEARCH\]/i.test(rawLatestUserText)) {
+      const cleanResearchQuery = rawLatestUserText
+        .replace(/\[MODE:DEEP_RESEARCH\]\s*/gi, '')
+        .replace(/\[Think Harder[^\]]*\]\s*/gi, '')
+        .trim();
+      analyzeHandle.complete('Intent: deep_research (multi-step web investigation)');
+      try {
+        const researchResult = await executeDeepResearchCapability({
+          query: cleanResearchQuery || latestUserText,
+          taskId,
+          signal: req.signal,
+          onProgress: (ev) => {
+            collectedStages.push({
+              stage: ev.stage as any,
+              label: ev.label,
+              detail: ev.detail,
+              timestamp: ev.timestamp,
+            });
+          },
+        });
+        return createFallbackSseResponse(researchResult.reportMarkdown, 'stop', collectedStages);
+      } catch (researchErr: any) {
+        return createFallbackSseResponse(
+          `**Deep Research could not be completed:** ${researchErr?.message || 'Unable to execute live research right now. Please retry.'}`,
+          'stop',
+          collectedStages
+        );
+      }
     }
 
     const threeIntent = detectThreeDSceneIntent(latestUserText);

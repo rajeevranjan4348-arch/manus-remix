@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   FileText,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
   Search,
@@ -37,7 +38,8 @@ interface StudySourcePickerModalProps {
   onOpenSettingsConnectors?: () => void;
 }
 
-const ACCEPTED_LOCAL_EXTENSIONS = '.pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown';
+const ACCEPTED_LOCAL_EXTENSIONS =
+  '.pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,image/png,image/jpeg,image/webp';
 
 async function buildStudyHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -156,6 +158,7 @@ export function StudySourcePickerModal({
         accountEmail: data.source?.accountEmail || item.accountEmail,
         extractedText: data.extractedText,
         pdfBase64: data.pdfBase64,
+        imageBase64: data.imageBase64,
         characterCount: data.characterCount,
         loadedAt: data.readAt || new Date().toISOString(),
         readable: true,
@@ -211,6 +214,7 @@ export function StudySourcePickerModal({
         sizeBytes: file.size,
         extractedText: data.extractedText,
         pdfBase64: data.pdfBase64,
+        imageBase64: data.imageBase64,
         characterCount: data.characterCount,
         loadedAt: data.readAt || new Date().toISOString(),
         readable: true,
@@ -238,15 +242,15 @@ export function StudySourcePickerModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-white/10">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-sky-400">
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-sky-400">
               <BookOpen className="h-5 w-5" />
             </span>
-            <div>
-              <h2 className="text-[15.5px] font-semibold">Select Study Source</h2>
+            <div className="min-w-0">
+              <h2 className="truncate text-[15.5px] font-semibold">Select Study Source</h2>
               <p className="text-[12px] text-zinc-500 dark:text-zinc-400">
-                Strict isolation: Study Mode only reads your single chosen document.
+                Strict isolation: Study Mode only reads your single chosen document or image.
               </p>
             </div>
           </div>
@@ -254,7 +258,7 @@ export function StudySourcePickerModal({
             type="button"
             onClick={onClose}
             aria-label="Close Study source picker"
-            className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/10"
+            className="shrink-0 rounded-full p-2 text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/10"
           >
             <X className="h-4 w-4" />
           </button>
@@ -268,13 +272,13 @@ export function StudySourcePickerModal({
               setActiveTab('local');
               setErrorMessage(null);
             }}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+            className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
               activeTab === 'local'
                 ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
                 : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.07] dark:text-zinc-200 dark:hover:bg-white/[0.12]'
             }`}
           >
-            <Upload className="h-3.5 w-3.5" />
+            <Upload className="h-3.5 w-3.5 shrink-0" />
             Local Upload
           </button>
 
@@ -286,13 +290,13 @@ export function StudySourcePickerModal({
                 setActiveTab(conn.id);
                 setErrorMessage(null);
               }}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
                 activeTab === conn.id
                   ? 'bg-indigo-600 text-white dark:bg-sky-500 dark:text-slate-950'
                   : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.07] dark:text-zinc-200 dark:hover:bg-white/[0.12]'
               }`}
             >
-              <Cloud className="h-3.5 w-3.5" />
+              <Cloud className="h-3.5 w-3.5 shrink-0" />
               {conn.name}
             </button>
           ))}
@@ -313,7 +317,7 @@ export function StudySourcePickerModal({
                     onClose();
                     onOpenSettingsConnectors();
                   }}
-                  className="rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-rose-700"
+                  className="shrink-0 whitespace-nowrap rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-rose-700"
                 >
                   Reconnect
                 </button>
@@ -343,17 +347,17 @@ export function StudySourcePickerModal({
                 )}
                 <div className="text-[14.5px] font-semibold">
                   {readingId === 'local_upload'
-                    ? 'Extracting document content...'
-                    : 'Upload PDF, DOCX, TXT, or Markdown'}
+                    ? 'Reading study material...'
+                    : 'Upload PDF, DOCX, TXT, Markdown, or Image'}
                 </div>
                 <div className="text-[12px] text-zinc-500 dark:text-zinc-400">
-                  Max 12 MB • Analyzed strictly in isolation for your Study Mode session
+                  Max 12 MB • Documents, notes, textbook pages &amp; diagrams analyzed in strict isolation
                 </div>
               </button>
 
               {activeStudyConnectors.length === 0 && onOpenSettingsConnectors && (
-                <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-[12.5px] dark:border-white/10 dark:bg-white/[0.04]">
-                  <span className="text-zinc-600 dark:text-zinc-300">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-[12.5px] dark:border-white/10 dark:bg-white/[0.04]">
+                  <span className="min-w-0 flex-1 text-zinc-600 dark:text-zinc-300">
                     Connect Google Drive, Docs, OneDrive, Dropbox, or Notion to study cloud files directly.
                   </span>
                   <button
@@ -362,9 +366,9 @@ export function StudySourcePickerModal({
                       onClose();
                       onOpenSettingsConnectors();
                     }}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900"
+                    className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900"
                   >
-                    <Settings className="h-3.5 w-3.5" />
+                    <Settings className="h-3.5 w-3.5 shrink-0" />
                     Connectors
                   </button>
                 </div>
@@ -392,7 +396,7 @@ export function StudySourcePickerModal({
                 <button
                   type="button"
                   onClick={() => void fetchConnectorSources(activeTab, searchQuery)}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-200"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-200"
                   title="Refresh list"
                 >
                   <RefreshCw className={`h-4 w-4 ${loadingList ? 'animate-spin' : ''}`} />
@@ -414,6 +418,7 @@ export function StudySourcePickerModal({
                     const isSelectedItem = selectedSource?.id === item.id && selectedSource?.connectorId === item.connectorId;
                     const isReading = readingId === item.id;
                     const isPdfItem = item.mimeType === 'application/pdf' || item.name.toLowerCase().endsWith('.pdf');
+                    const isImgItem = item.mimeType.startsWith('image/');
 
                     return (
                       <button
@@ -431,6 +436,10 @@ export function StudySourcePickerModal({
                           {isPdfItem ? (
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-[10px] font-extrabold text-rose-500">
                               PDF
+                            </span>
+                          ) : isImgItem ? (
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-500">
+                              <ImageIcon className="h-4 w-4" />
                             </span>
                           ) : (
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-500">
