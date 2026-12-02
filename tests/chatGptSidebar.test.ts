@@ -89,10 +89,10 @@ describe('Pinned Conversations Persistence (src/lib/pinnedConversations.ts)', ()
 describe('Premium ChatGPT-Style Sidebar Architecture & UX Specification', () => {
   const sidebarSrc = readRepoFile('src/components/layout/Sidebar.tsx');
 
-  it('implements dark charcoal (#202020), ~68vw mobile / ~18vw desktop width, rounded right edge, and smooth slide animations', () => {
+  it('implements dark charcoal (#202020), 80vw mobile / ~20vw desktop width, rounded right edge, and smooth slide animations', () => {
     expect(sidebarSrc).toContain('bg-[#202020]');
-    expect(sidebarSrc).toContain('w-[68vw]');
-    expect(sidebarSrc).toContain('lg:w-[18vw]');
+    expect(sidebarSrc).toContain('w-[80vw]');
+    expect(sidebarSrc).toContain('lg:w-[20vw]');
     expect(sidebarSrc).toContain('rounded-r-[22px]');
     expect(sidebarSrc).toContain('duration-[260ms]');
     expect(sidebarSrc).toContain('workspace-drawer-spring-left');

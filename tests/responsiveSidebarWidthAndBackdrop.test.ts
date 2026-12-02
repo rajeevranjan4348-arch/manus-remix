@@ -11,22 +11,20 @@ describe('Deku AI — Responsive Sidebar Width, Outside-Tap Backdrop & Theme Con
   const themeSrc = readRepoFile('src/context/ThemeContext.tsx');
   const settingsStoreSrc = readRepoFile('src/lib/settingsStore.ts');
 
-  it('1. configures responsive sidebar widths: 60–70% mobile (68vw) and 17–20% desktop (18vw) with compact max-widths', () => {
+  it('1. configures responsive sidebar widths: exact 80% mobile (80vw) and ~20% desktop (20vw) with reasonable max-width and no horizontal overflow', () => {
     // Must not use 96vw near-fullscreen width
     expect(sidebarSrc).not.toContain('w-[96vw]');
     expect(sidebarSrc).not.toContain('max-w-[420px]');
 
-    // Mobile width: 68vw (within 60-70%) + compact max-w-[290px]
-    expect(sidebarSrc).toContain('w-[68vw]');
-    expect(sidebarSrc).toContain('min-w-[236px]');
-    expect(sidebarSrc).toContain('max-w-[290px]');
-    expect(sidebarSrc).toContain('sm:w-[62vw]');
-    expect(sidebarSrc).toContain('sm:max-w-[300px]');
+    // Mobile width: exact 80vw leaving 20% visible backdrop
+    expect(sidebarSrc).toContain('w-[80vw]');
+    expect(sidebarSrc).toContain('max-w-[80vw]');
+    expect(sidebarSrc).toContain('overflow-x-hidden');
 
-    // Desktop width: 18vw (within 17-20%) + compact lg:max-w-[264px]
-    expect(sidebarSrc).toContain('lg:w-[18vw]');
-    expect(sidebarSrc).toContain('lg:min-w-[230px]');
-    expect(sidebarSrc).toContain('lg:max-w-[264px]');
+    // Desktop width: ~20vw with reasonable min/max widths
+    expect(sidebarSrc).toContain('lg:w-[20vw]');
+    expect(sidebarSrc).toContain('lg:min-w-[248px]');
+    expect(sidebarSrc).toContain('lg:max-w-[320px]');
   });
 
   it('2. keeps remaining screen visible behind a subtle dimmed backdrop and closes immediately on outside tap without click pass-through', () => {

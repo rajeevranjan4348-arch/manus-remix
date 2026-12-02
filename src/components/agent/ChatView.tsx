@@ -1045,6 +1045,13 @@ export function ChatView({
   }, []);
   const lastTextareaHeightRef = useRef<number>(22);
 
+  // Ensure active Web Speech dictation stops cleanly when switching conversations
+  React.useEffect(() => {
+    window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
+    speechBaseInputRef.current = '';
+    setInterimSpeech('');
+  }, [taskId]);
+
   // Auto-resize chat typing area smoothly on animation frame without layout thrashing
   React.useEffect(() => {
     const el = textareaRef.current;
@@ -1308,6 +1315,11 @@ export function ChatView({
       return;
     }
     if (!sendTapGuardRef.current.canFire()) return;
+    if (isListening) {
+      window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
+      speechBaseInputRef.current = '';
+      setInterimSpeech('');
+    }
     isSendingRef.current = true;
     const attachmentsSnapshot = [...composerAttachments];
     try {
@@ -1393,6 +1405,8 @@ export function ChatView({
       await Promise.resolve(onSubmit(message));
       clearChatViewDraft();
       setInput('');
+      speechBaseInputRef.current = '';
+      setInterimSpeech('');
       clearComposerAttachments(true);
       setActiveConnectorTags([]);
       setShowMentionPicker(false);
@@ -3060,6 +3074,12 @@ export function ChatView({
                   }
                 }
 
+                if (e.key === 'Escape' && isListening) {
+                  e.preventDefault();
+                  window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
+                  return;
+                }
+
                 if (e.key === 'Escape' && editingTarget) {
                   e.preventDefault();
                   cancelEditMessage();
@@ -3293,6 +3313,7 @@ export function ChatView({
             {/* Right Controls: Mic & Circular Send Button */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
               <VoiceInputButton
+                disabled={isAssistantWorking}
                 onListeningStateChange={(listening) => {
                   setIsListening(listening);
                   if (listening) {
@@ -3317,9 +3338,12 @@ export function ChatView({
                   setInput(formatSpeechAutoFill(base, dictatedText));
                 }}
                 onAutoSubmit={(finalText) => {
-                  if (finalText.trim()) {
-                    onSubmit(finalText.trim());
+                  const combinedPrompt = formatSpeechAutoFill(speechBaseInputRef.current, finalText).trim();
+                  if (combinedPrompt && !isAssistantWorking) {
+                    window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
+                    onSubmit(combinedPrompt);
                     clearChatViewDraft();
+                    speechBaseInputRef.current = '';
                     setInput('');
                     setInterimSpeech('');
                   }

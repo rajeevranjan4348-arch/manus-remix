@@ -1049,7 +1049,31 @@ export const Sidebar = React.memo(function Sidebar({
     document.addEventListener('backbutton', handleHardwareBackButton);
     window.addEventListener('keydown', handleKeyDown);
 
+    // Also hook Capacitor Android hardware back button when running in native shell
+    let capacitorBackRemove: (() => void) | null = null;
+    let isCancelled = false;
+    const cap = (window as any)?.Capacitor;
+    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      import('@capacitor/app')
+        .then(({ App: CapApp }) => CapApp.addListener('backButton', () => {
+          sidebarHistoryPushedRef.current = false;
+          closeSidebar();
+        }))
+        .then((handle) => {
+          if (isCancelled) {
+            void handle.remove();
+          } else {
+            capacitorBackRemove = () => {
+              void handle.remove();
+            };
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      isCancelled = true;
+      capacitorBackRemove?.();
       window.removeEventListener('popstate', handlePopState);
       document.removeEventListener('backbutton', handleHardwareBackButton);
       window.removeEventListener('keydown', handleKeyDown);
@@ -1101,7 +1125,7 @@ export const Sidebar = React.memo(function Sidebar({
     }
     const touch = e.touches[0];
     const now = Date.now();
-    const drawerWidth = mobileAsideRef.current?.offsetWidth || Math.min(window.innerWidth * 0.68, 290);
+    const drawerWidth = mobileAsideRef.current?.offsetWidth || window.innerWidth * 0.8;
     sidebarSwipeStartRef.current = {
       x: touch.clientX,
       y: touch.clientY,
@@ -1635,7 +1659,8 @@ export const Sidebar = React.memo(function Sidebar({
                   0,
                   1 -
                     Math.abs(dragOffsetX) /
-                      (sidebarSwipeStartRef.current?.drawerWidth || 268)
+                      (sidebarSwipeStartRef.current?.drawerWidth ||
+                        (typeof window !== 'undefined' ? window.innerWidth * 0.8 : 300))
                 )
               : isOpen
                 ? 1
@@ -1658,12 +1683,12 @@ export const Sidebar = React.memo(function Sidebar({
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         className={cn(
-          'fixed inset-0 bg-black/45 dark:bg-black/60 z-40 backdrop-blur-[2px] touch-none overscroll-contain select-none',
+          'fixed inset-0 bg-black/45 dark:bg-black/60 z-40 backdrop-blur-[2px] will-change-[opacity] touch-none overscroll-contain select-none',
           isOpen ? 'pointer-events-auto' : 'pointer-events-none'
         )}
       />
 
-      {/* Expanded Premium ChatGPT-Style Sidebar Drawer (60-70% Mobile / 17-20% Desktop) */}
+      {/* Expanded Premium ChatGPT-Style Sidebar Drawer (80% Mobile / ~20% Desktop) */}
       <motion.aside
         ref={mobileAsideRef}
         data-testid="chatgpt-style-sidebar"
@@ -1696,7 +1721,7 @@ export const Sidebar = React.memo(function Sidebar({
           setDragOffsetX(0);
         }}
         className={cn(
-          'w-[68vw] min-w-[236px] max-w-[290px] sm:w-[62vw] sm:max-w-[300px] lg:w-[18vw] lg:min-w-[230px] lg:max-w-[264px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 gpu-accelerated will-change-transform overscroll-contain touch-pan-y',
+          'w-[80vw] max-w-[80vw] lg:w-[20vw] lg:min-w-[248px] lg:max-w-[320px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 overflow-x-hidden gpu-accelerated will-change-transform overscroll-contain touch-pan-y',
           isDraggingDrawer
             ? 'transition-none border-black/[0.12] dark:border-white/[0.14] shadow-[10px_0_28px_rgba(0,0,0,0.42)]'
             : 'transition-[box-shadow,border-color,background-color,color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',

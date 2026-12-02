@@ -287,6 +287,13 @@ describe('SpeechRecognition API Integration & Auto-Fill', () => {
       // Verify VoiceInputButton unmount effect uses empty dependency array so starting recognition does not abort active session
       expect(voiceInputButtonCode).toContain('data-testid="voice-input-button"');
       expect(voiceInputButtonCode).toContain('sessionCommittedTranscriptRef');
+      expect(voiceInputButtonCode).toContain('callbacksRef');
+      expect(voiceInputButtonCode).toContain('aria-pressed={isListening}');
+
+      // Verify ChatView voice-to-text lifecycle: stops on send/Escape/task switch, preserves base text on auto-submit, and disables while streaming
+      expect(chatViewCode).toContain('disabled={isAssistantWorking}');
+      expect(chatViewCode).toContain('formatSpeechAutoFill(speechBaseInputRef.current, finalText)');
+      expect(chatViewCode).toContain("if (e.key === 'Escape' && isListening)");
     });
   });
 });
