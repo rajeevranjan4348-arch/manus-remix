@@ -9,10 +9,6 @@ import {
   ChartBar as BarChart3, 
   Globe, 
   Table as TableIcon,
-  ChartPie as PieChart,
-  ChartLine as LineChart,
-  ChartScatter as ScatterChart,
-  Flame,
   Link as LinkIcon,
   X,
   Gauge,
@@ -90,15 +86,6 @@ const OUTPUT_FORMATS = [
   { id: 'slides', label: 'Slides', icon: Layout, desc: 'Presentation deck' },
   { id: 'website', label: 'Website', icon: Globe, desc: 'Single page site' },
   { id: 'spreadsheet', label: 'Spreadsheet', icon: TableIcon, desc: 'Tabular data' },
-];
-
-const CHART_TYPES = [
-  { id: 'bar', label: 'Bar', icon: BarChart3 },
-  { id: 'line', label: 'Line', icon: LineChart },
-  { id: 'pie', label: 'Pie', icon: PieChart },
-  { id: 'scatter', label: 'Scatter', icon: ScatterChart },
-  { id: 'area', label: 'Area', icon: Flame },
-  { id: 'bubble', label: 'Bubble', icon: PieChart },
 ];
 
 interface HomeProps {
@@ -188,7 +175,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
 
   const [activeIntent, setActiveIntent] = useState<{ label: string, icon: any, placeholder?: string } | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<string | null>(null);
-  const [selectedChart, setSelectedChart] = useState<string | null>(null);
+
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [fileData, setFileData] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
@@ -515,7 +502,6 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
     if (mode === 'chat') {
       setActiveIntent(null);
       setSelectedFormat(null);
-      setSelectedChart(null);
     }
     onPersonalityChange?.(mode);
   };
@@ -528,7 +514,9 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
 
     const options: any = { 
       format: selectedFormat || 'report', 
-      chartType: selectedChart || 'auto',
+      // Chart-type selection UI was removed; the agent auto-detects the
+      // best chart type for data-analysis results.
+      chartType: 'auto',
       intent: activeIntent?.label,
       thinkHarder: isThinkHarder,
       plugins: activePlugins,
@@ -826,7 +814,6 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                       onClick={() => {
                         if (activeIntent.label === "Data analysis") {
                           setSelectedFormat(null);
-                          setSelectedChart(null);
                         }
                         if (activeIntent.label === "Website") {
                           setSelectedFormat(null);
@@ -980,7 +967,6 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                         setPrompt('');
                       } else if (chip.label === "Data analysis") {
                         setSelectedFormat('graph');
-                        setSelectedChart('bar');
                         setActiveIntent({ 
                           label: "Data analysis", 
                           icon: chip.icon,
@@ -1008,9 +994,11 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
           </div>
         </div>
 
-        {/* Building agent features (Output formats and Chart gallery) shown ONLY in Work mode */}
+        {/* Building agent features (Output formats) shown ONLY in Work mode.
+            The preferred-charts gallery column was removed on request; the
+            section is now a single full-width column. */}
         {chatWorkMode === 'work' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-300">
             <div className="space-y-4">
               <h3 className="text-xs font-bold text-slate-500 dark:text-muted-foreground uppercase tracking-widest px-1">Choose output format</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1042,33 +1030,6 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
               </div>
             </div>
 
-            <div className="space-y-4">
-              <h3 className="text-xs font-bold text-slate-500 dark:text-muted-foreground uppercase tracking-widest px-1">Preferred charts gallery</h3>
-              <div className="grid grid-cols-3 gap-3">
-                {CHART_TYPES.map((chart) => (
-                  <button
-                    key={chart.id}
-                    onClick={() => setSelectedChart(chart.id)}
-                    className={cn(
-                      "flex flex-col items-center justify-center gap-2 p-4 rounded-2xl border bg-white dark:bg-card transition-all group cursor-pointer",
-                      selectedChart === chart.id 
-                        ? "border-primary shadow-md ring-1 ring-primary/10 -translate-y-0.5" 
-                        : "border-slate-200 dark:border-border hover:border-primary/40 dark:hover:border-primary/50 hover:-translate-y-0.5 shadow-xs"
-                    )}
-                  >
-                    <div className={cn(
-                      "p-2 rounded-lg transition-colors",
-                      selectedChart === chart.id 
-                        ? "bg-primary/10 text-primary" 
-                        : "text-slate-700 dark:text-muted-foreground group-hover:text-foreground"
-                    )}>
-                      <chart.icon size={25} strokeWidth={2.4} />
-                    </div>
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-muted-foreground group-hover:text-foreground">{chart.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         )}
       </div>
