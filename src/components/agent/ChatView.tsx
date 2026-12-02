@@ -3191,38 +3191,6 @@ export function ChatView({
                 </ConnectorsPopupMenu>
               </div>
 
-              <button
-                type="button"
-                data-testid="google-search-grounding-toggle"
-                aria-pressed={isSearchGroundingEnabled}
-                aria-label="Toggle Google Search Grounding"
-                title={
-                  isSearchGroundingEnabled
-                    ? 'Google Search Grounding enabled — fetching live web results'
-                    : 'Enable Google Search Grounding for real-time web results'
-                }
-                onClick={() => {
-                  setIsSearchGroundingEnabled((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      setIsStudyMode(false);
-                      toast.info('Google Search Grounding enabled');
-                    } else {
-                      toast.info('Google Search Grounding disabled');
-                    }
-                    return next;
-                  });
-                }}
-                className={cn(
-                  'manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full border transition-colors flex items-center justify-center shadow-2xs cursor-pointer active:scale-95 shrink-0',
-                  isSearchGroundingEnabled
-                    ? 'border-emerald-500/60 bg-emerald-600 text-white hover:bg-emerald-500'
-                    : 'border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-[#000000] dark:text-[#FFFFFF]'
-                )}
-              >
-                <Globe size={16} className="shrink-0" />
-              </button>
-
               {/* Selected Connector Tags */}
               {activeConnectorTags.length > 0 && (
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
