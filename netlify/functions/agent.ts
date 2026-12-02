@@ -47,6 +47,10 @@ import {
   sanitizeExecutionMetadata,
   VerifiedExecutionMetadata,
 } from '../../server/modelIdentity';
+import {
+  MULTI_PART_COMPLETENESS_DIRECTIVE,
+  resolveMultiPartDirectAnswers,
+} from '../../server/multiPartFallback';
 import { compactConversationMessages } from '../../server/contextCompaction';
 import { buildPremiumResponseSystemInstruction } from '../../server/premiumResponseSystem';
 import { buildStrictStudyModeSystemBlock } from '../../server/studySourceService';
@@ -257,39 +261,9 @@ export default async (req: Request) => {
         citationsSuffix
       );
     }
-    if (/\bcapital\s+of\s+france\b/i.test(clean)) {
-      return `**Paris** is the capital and largest city of France.`;
-    }
-    if (/\bcapital\s+of\s+india\b/i.test(clean)) {
-      return `**New Delhi** is the capital of India.`;
-    }
-    const mathMatch = clean.match(
-      /(?:what\s+is|calculate|compute|solve|evaluate)?\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷^%])\s*(-?\d+(?:\.\d+)?)\s*\??$/i
-    );
-    if (mathMatch) {
-      const a = Number.parseFloat(mathMatch[1]);
-      const op = mathMatch[2];
-      const b = Number.parseFloat(mathMatch[3]);
-      if (Number.isFinite(a) && Number.isFinite(b)) {
-        let resultVal: number | null = null;
-        let symbol = op;
-        if (op === '+') resultVal = a + b;
-        else if (op === '-') resultVal = a - b;
-        else if (op === '*' || op === 'x' || op === '×') {
-          resultVal = a * b;
-          symbol = '×';
-        } else if ((op === '/' || op === '÷') && b !== 0) {
-          resultVal = Number((a / b).toFixed(6));
-          symbol = '÷';
-        } else if (op === '^') {
-          resultVal = Math.pow(a, b);
-        } else if (op === '%' && b !== 0) {
-          resultVal = a % b;
-        }
-        if (resultVal !== null && Number.isFinite(resultVal)) {
-          return `**${a} ${symbol} ${b} = ${resultVal}**`;
-        }
-      }
+    const multiPartAnswer = resolveMultiPartDirectAnswers(clean);
+    if (multiPartAnswer) {
+      return multiPartAnswer;
     }
     if (realtimeSnapshot?.directFallbackMarkdown) {
       return realtimeSnapshot.directFallbackMarkdown;
@@ -608,6 +582,23 @@ export default async (req: Request) => {
       systemInstruction += buildRealtimeTemporalSystemBlock();
     }
 
+    if (!systemInstruction.includes('[MULTI-PART PROMPT COMPLETENESS RULE]')) {
+      systemInstruction += MULTI_PART_COMPLETENESS_DIRECTIVE;
+    }
+
+    if (body.mode === 'work') {
+      const safeFormat = typeof body.outputFormat === 'string' ? body.outputFormat.trim().toLowerCase().slice(0, 32) : 'report';
+      systemInstruction +=
+        `\n\n[WORK MODE DELIVERABLE EXECUTION]\n` +
+        `- Active workspace mode: WORK MODE (deliverable format: ${safeFormat || 'report'}).\n` +
+        `- Deliver structured, execution-ready workspace output tailored to the requested format (` +
+        `report = executive summary, structured sections, and recommendations; ` +
+        `graph = valid chart JSON block + key data insights; ` +
+        `slides = numbered slide-by-slide deck outline with titles, bullets, and speaker takeaways; ` +
+        `website = architecture & implementation breakdown).\n` +
+        `- Still answer every part of any multi-part user question completely.`;
+    }
+
     if (body.thinkHarder) {
       systemInstruction += `\n\n[EXTENDED REASONING MODE ACTIVE]\nReason carefully internally, then provide a concise answer without revealing private chain-of-thought.`;
     }
@@ -838,7 +829,7 @@ export default async (req: Request) => {
                           config: {
                             systemInstruction: modelSystemInstruction,
                             ...(isGemini4Model && !body.thinkHarder
-                              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                               : {}),
                             ...toolCfg,
                           },

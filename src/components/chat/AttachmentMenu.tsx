@@ -137,6 +137,7 @@ export interface AttachmentMenuProps {
   onOpenVoiceCall?: () => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  popoverSideOffset?: number;
   children?: React.ReactNode;
 }
 
@@ -164,6 +165,7 @@ export function AttachmentMenu({
   onOpenVoiceCall,
   open: controlledOpen,
   onOpenChange,
+  popoverSideOffset = 10,
   children,
 }: AttachmentMenuProps) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -383,7 +385,7 @@ export function AttachmentMenu({
         <PopoverContent
           side="top"
           align="start"
-          sideOffset={10}
+          sideOffset={popoverSideOffset}
           avoidCollisions={true}
           sticky="always"
           collisionPadding={{

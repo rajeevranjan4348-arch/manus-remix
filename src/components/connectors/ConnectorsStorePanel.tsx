@@ -48,6 +48,7 @@ import {
   notifyConnectorsChanged,
   toggleConnectorEnabledOnBackend,
   useActiveConnectors,
+  useEnabledConnectors,
 } from '@/lib/activeConnectors';
 import { toast } from 'sonner';
 
@@ -249,14 +250,12 @@ export function ConnectorsStorePanel({
     []
   );
   
-  // Local state for enabled connectors
-  const [enabledConnectors, setEnabledConnectors] = useState<string[]>(() => {
-    const saved = localStorage.getItem('manus_enabled_connectors');
-    if (saved) {
-      try { return JSON.parse(saved); } catch {}
-    }
-    return propActiveConnectors || ['web_search', 'code_sandbox', 'charts', 'gmail', 'calendar', 'drive'];
-  });
+  // Shared state for enabled connectors synced with Plus (+) -> Connectors
+  const {
+    enabledConnectors,
+    setEnabledConnectors,
+    toggleConnector: toggleSharedConnector,
+  } = useEnabledConnectors();
 
   useEffect(() => {
     const token = getAccessToken();
@@ -266,20 +265,14 @@ export function ConnectorsStorePanel({
   }, [isOpen]);
 
   const toggleConnector = (id: string) => {
-    const willEnable = !enabledConnectors.includes(id);
-    const next = willEnable
-      ? [...enabledConnectors, id]
-      : enabledConnectors.filter(c => c !== id);
+    const { enabled: willEnable } = toggleSharedConnector(id);
     if (willEnable) {
       toast.success(`Enabled connector`);
     } else {
       toast.info(`Disabled connector`);
     }
-    setEnabledConnectors(next);
-    localStorage.setItem('manus_enabled_connectors', JSON.stringify(next));
     if (propOnToggle) propOnToggle(id);
     void toggleConnectorEnabledOnBackend(id, willEnable);
-    window.dispatchEvent(new CustomEvent('manus_connectors_updated', { detail: next }));
   };
 
   const handleConnectGoogleWorkspace = async () => {
@@ -295,12 +288,10 @@ export function ConnectorsStorePanel({
         const workspaceIds = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'slides', 'tasks', 'forms', 'contacts', 'chat', 'meet', 'keep'];
         const next = Array.from(new Set([...enabledConnectors, ...workspaceIds]));
         setEnabledConnectors(next);
-        localStorage.setItem('manus_enabled_connectors', JSON.stringify(next));
         for (const wid of ['drive', 'docs', 'gmail', 'calendar', 'sheets']) {
           void toggleConnectorEnabledOnBackend(wid, true);
         }
         notifyConnectorsChanged();
-        window.dispatchEvent(new CustomEvent('manus_connectors_updated', { detail: next }));
       }
     } catch (err: any) {
       handleConnectorError('gmail', err, { issueType: 'connection_failed', customMessage: 'Failed to authenticate Google Workspace' });

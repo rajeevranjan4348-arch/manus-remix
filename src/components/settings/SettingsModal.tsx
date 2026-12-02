@@ -59,6 +59,7 @@ import {
   importWorkspaceBackup, 
   clearAllWorkspaceHistory 
 } from '@/lib/settingsStore';
+import { MODEL_CATALOG, useSelectedModel } from '@/lib/modelCatalog';
 import { requestMicrophonePermission, requestCameraAccess, getPermissionsStatus, PermissionState } from '@/lib/permissionsManager';
 import { MicrophonePermissionModal } from '@/components/voice/MicrophonePermissionModal';
 import { useTheme } from '@/context/ThemeContext';
@@ -144,9 +145,11 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'general');
   const [isExporting, setIsExporting] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [showAndroidView, setShowAndroidView] = useState(false);
   const [micStatus, setMicStatus] = useState<PermissionState>('prompt');
   const [cameraStatus, setCameraStatus] = useState<PermissionState>('prompt');
   const [showMicHelpModal, setShowMicHelpModal] = useState(false);
+  const { modelId: activeCatalogModelId, selectModel: selectCatalogModel } = useSelectedModel();
   const [accentCombo, setAccentCombo] = useState(() => {
     try { return localStorage.getItem('manus_accent_combo_mono') || 'mono'; } catch { return 'mono'; }
   });
@@ -209,11 +212,10 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     return () => window.removeEventListener('manus_open_settings', handleOpenSettingsEvent);
   }, []);
 
-  // Close on Escape key only while modal is open
+  // Close on Escape key
   useEffect(() => {
-    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isOpen) {
         onClose();
       }
     };
@@ -321,6 +323,10 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     { id: 'about', label: 'About', icon: Info },
   ];
 
+  // if (showAndroidView) {
+  //   return <AndroidGeneralSettings onBack={() => setShowAndroidView(false)} isOpen={isOpen} />;
+  // }
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -349,7 +355,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
               height: 'min(560px, calc(var(--app-viewport-height, 100dvh) - 1rem))',
               maxHeight: 'calc(var(--app-viewport-height, 100dvh) - 1rem)',
             }}
-            className="w-full max-w-2xl h-[min(560px,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] bg-background border border-border/80 dark:border-white/[0.12] rounded-2xl shadow-[0_24px_64px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.05)] flex flex-col overflow-hidden text-foreground gpu-accelerated will-change-transform"
+            className="w-full max-w-2xl h-[min(560px,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] bg-white/[0.98] dark:bg-[#121214]/[0.98] backdrop-blur-md border border-border/80 dark:border-white/[0.14] rounded-2xl shadow-[0_24px_64px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.05)] flex flex-col overflow-hidden text-foreground gpu-accelerated will-change-transform"
             role="dialog"
             aria-modal="true"
             aria-labelledby="settings-dialog-title"
@@ -373,18 +379,25 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
             className="px-4 sm:px-5 py-3 sm:py-3.5 border-b border-border/50 flex items-center justify-between gap-2 shrink-0 min-w-0 touch-none"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <h2 id="settings-dialog-title" className="text-sm font-semibold tracking-tight text-foreground truncate">
+              <h2 id="settings-dialog-title" className="font-sans text-sm font-semibold tracking-tight text-foreground truncate">
                 Settings
               </h2>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                onClick={() => setShowAndroidView(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
+                title="Switch to Android 15 Edge-to-Edge Settings View"
+              >
+                <Smartphone size={14} />
+                <span>Android 15 View</span>
+              </button>
               <button 
-                type="button"
                 onClick={onClose}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
                 aria-label="Close"
               >
-                <X size={18} className="deku-icon-interactive" />
+                <X size={16} />
               </button>
             </div>
           </div>
@@ -392,7 +405,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
         {/* Content Layout */}
         <div className="flex-1 flex flex-col sm:flex-row overflow-hidden min-h-0 min-w-0">
           {/* Minimalist Sidebar */}
-          <nav className="w-full sm:w-48 border-b sm:border-b-0 sm:border-r border-border/50 p-2 shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-y-auto no-scrollbar bg-muted/20">
+          <nav className="w-full sm:w-48 border-b sm:border-b-0 sm:border-r border-border/50 p-2 shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-y-auto no-scrollbar bg-neutral-50/[0.98] dark:bg-[#17171A]/[0.98]">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -422,7 +435,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       aria-hidden="true"
                     />
                   )}
-                  <Icon size={16} className="relative z-10 shrink-0 deku-icon-interactive" />
+                  <Icon size={14} className="relative z-10 shrink-0" />
                   <span className="relative z-10">{tab.label}</span>
                 </motion.button>
               );
@@ -430,7 +443,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
           </nav>
 
           {/* Active Tab Panel */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 custom-scrollbar bg-background min-h-0 min-w-0">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 custom-scrollbar bg-white/[0.98] dark:bg-[#121214]/[0.98] min-h-0 min-w-0">
             {/* GENERAL TAB */}
             {activeTab === 'general' && (
               <div className="space-y-5 animate-in fade-in duration-100">
@@ -451,16 +464,17 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       return (
                         <button
                           key={item.id}
+                          type="button"
                           onClick={() => handleThemeChange(item.id as AppTheme)}
                           className={cn(
                             "flex items-center justify-center gap-2 py-2 px-3 rounded-lg border text-xs font-medium transition-all cursor-pointer",
                             isSelected
-                              ? "border-foreground/30 bg-muted/70 text-foreground shadow-2xs ring-1 ring-border"
-                              : "border-border/60 hover:border-border text-muted-foreground hover:text-foreground bg-card/50"
+                              ? "border-neutral-900/30 dark:border-white/30 bg-neutral-100 dark:bg-white/15 text-neutral-950 dark:text-white shadow-2xs ring-1 ring-border"
+                              : "border-border/70 dark:border-white/15 hover:border-border dark:hover:border-white/30 text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white bg-neutral-50 dark:bg-white/[0.06]"
                           )}
                         >
-                          <Icon size={16} className="shrink-0 deku-icon-interactive" />
-                          <span>{item.label}</span>
+                          <Icon size={14} stroke="currentColor" className="shrink-0 text-current" />
+                          <span className="text-current">{item.label}</span>
                         </button>
                       );
                     })}
@@ -532,16 +546,16 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                             className={cn(
                               "flex items-center gap-2.5 py-2 px-3 rounded-xl border text-left transition-all cursor-pointer",
                               isSelected
-                                ? "border-foreground/30 bg-muted/70 text-foreground shadow-2xs ring-1 ring-border"
-                                : "border-border/60 hover:border-border text-muted-foreground hover:text-foreground bg-card/50"
+                                ? "border-neutral-900/30 dark:border-white/30 bg-neutral-100 dark:bg-white/15 text-neutral-950 dark:text-white shadow-2xs ring-1 ring-border"
+                                : "border-border/70 dark:border-white/15 hover:border-border dark:hover:border-white/30 text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white bg-neutral-50 dark:bg-white/[0.06]"
                             )}
                           >
-                            <Icon size={14} className="shrink-0" />
+                            <Icon size={14} stroke="currentColor" className="shrink-0 text-neutral-900 dark:text-neutral-100" />
                             <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium leading-tight text-foreground">{option.label}</p>
-                              <p className="text-[10px] text-muted-foreground truncate">{option.description}</p>
+                              <p className="text-xs font-medium leading-tight text-neutral-950 dark:text-white">{option.label}</p>
+                              <p className="text-[10px] text-neutral-600 dark:text-neutral-300 truncate">{option.description}</p>
                             </div>
-                            {isSelected && <Check size={14} className="text-foreground shrink-0" />}
+                            {isSelected && <Check size={14} className="text-neutral-950 dark:text-white shrink-0" />}
                           </button>
                         );
                       })}
@@ -836,7 +850,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                   <RobotHead
                     state={(settings.robotState as any) || 'idle'}
                     shape={(settings.robotShape as any) || 'rectangle'}
-                    size={50}
+                    size={128}
                     color={ROBOT_THEMES[settings.robotTheme ?? 0]?.shell || ROBOT_THEMES[0].shell}
                     trimColor={ROBOT_THEMES[settings.robotTheme ?? 0]?.trim || ROBOT_THEMES[0].trim}
                     screenColor={ROBOT_THEMES[settings.robotTheme ?? 0]?.screen || ROBOT_THEMES[0].screen}
@@ -935,18 +949,25 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                   <p className="text-[11px] text-muted-foreground mb-3">Choose the default intelligence engine</p>
                   
                   <div className="space-y-1.5">
-                    {[
-                      { id: 'manus-1.6-lite', name: 'Deku 1.6 Lite', desc: 'Fast execution for quick chats and requests (1M context)', tag: 'Fast' },
-                      { id: 'manus-1.6-max', name: 'Deku 1.6 Max (2M)', desc: 'Deep reasoning with massive 2 Million token context window', tag: '2M Pro' },
-                      { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro (2M Context)', desc: '2,000,000 token context window for huge codebases, books, and documents', tag: '2M Context' },
-                      { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', desc: 'Multimodal vision and rapid document analysis (1M context)', tag: 'Vision' },
-                      { id: 'claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', desc: 'High precision code and structured engineering', tag: 'Code' },
-                    ].map((m) => {
-                      const isSelected = settings.defaultModel === m.id;
+                    {MODEL_CATALOG.map((m) => {
+                      const isSelected = activeCatalogModelId === m.id;
                       return (
                         <div
                           key={m.id}
-                          onClick={() => updateSetting('defaultModel', m.id)}
+                          role="button"
+                          tabIndex={0}
+                          data-testid={`settings-model-option-${m.id}`}
+                          onClick={() => {
+                            selectCatalogModel(m.id);
+                            updateSetting('defaultModel', m.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              selectCatalogModel(m.id);
+                              updateSetting('defaultModel', m.id);
+                            }
+                          }}
                           className={cn(
                             "flex items-center justify-between p-2.5 rounded-lg border text-left cursor-pointer transition-colors",
                             isSelected
@@ -958,7 +979,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                             <div className="flex items-center gap-1.5">
                               <span className="text-xs font-medium text-foreground">{m.name}</span>
                               <span className="text-[10px] text-muted-foreground px-1.5 py-0.2 rounded bg-muted">
-                                {m.tag}
+                                {m.badge}
                               </span>
                             </div>
                             <p className="text-[11px] text-muted-foreground mt-0.5">{m.desc}</p>
@@ -1721,7 +1742,16 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                           </span>
                         </h4>
                         <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Project: <span className="font-mono text-foreground font-medium">eternal-envoy-cnzsc</span> (asia-southeast1)
+                          {import.meta.env.DEV ? (
+                            <>
+                              Region: <span className="text-foreground font-medium">Asia-Southeast</span>{' '}
+                              <span className="font-mono text-[10px] text-muted-foreground">(dev: eternal-envoy-cnzsc / asia-southeast1)</span>
+                            </>
+                          ) : (
+                            <>
+                              Region: <span className="text-foreground font-medium">Asia-Southeast</span>
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>

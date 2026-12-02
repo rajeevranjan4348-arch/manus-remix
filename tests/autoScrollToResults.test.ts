@@ -405,6 +405,34 @@ describe('Auto-scroll to Results Feature', () => {
       expect(state.shouldAutoScroll).toBe(true);
       expect(state.userScrolledUp).toBe(false);
     });
+
+    it('stays pinned to bottom when newly added content grows scrollHeight while user has not scrolled up', () => {
+      const state = evaluateAutoScrollState({
+        scrollTop: 1400,
+        scrollHeight: 2350,
+        clientHeight: 600,
+        previousScrollTop: 1400,
+        previousScrollHeight: 2000,
+        userScrolledUp: false,
+      });
+
+      expect(state.shouldAutoScroll).toBe(true);
+      expect(state.userScrolledUp).toBe(false);
+    });
+
+    it('remains paused when new content grows scrollHeight while user is manually reviewing history', () => {
+      const state = evaluateAutoScrollState({
+        scrollTop: 800,
+        scrollHeight: 2350,
+        clientHeight: 600,
+        previousScrollTop: 800,
+        previousScrollHeight: 2000,
+        userScrolledUp: true,
+      });
+
+      expect(state.shouldAutoScroll).toBe(false);
+      expect(state.userScrolledUp).toBe(true);
+    });
   });
 
   describe('Contextual Thinking Stage Pipeline', () => {

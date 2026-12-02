@@ -42,6 +42,10 @@ import {
 import { buildPremiumResponseSystemInstruction } from './premiumResponseSystem';
 import { buildStrictStudyModeSystemBlock } from './studySourceService';
 import {
+  MULTI_PART_COMPLETENESS_DIRECTIVE,
+  resolveMultiPartDirectAnswers,
+} from './multiPartFallback';
+import {
   VerifiedExecutionMetadata,
   resolveRequestedModelRoute,
   buildVerifiedExecutionMetadata,
@@ -87,6 +91,7 @@ export interface StreamChatOptions {
   model?: string;
   thinkHarder?: boolean;
   mode?: 'chat' | 'work';
+  outputFormat?: string;
   signal?: AbortSignal;
   taskId?: string;
   videoSearchContext?: VideoSearchQueryContext;
@@ -404,59 +409,14 @@ export function generateResilientResponse(
     return `**Keir Starmer** is the Prime Minister of the United Kingdom, serving since July 2024 as Leader of the Labour Party.`;
   }
 
-  // Common capitals, science, and general knowledge direct answers
-  if (/\bcapital\s+of\s+france\b/i.test(clean)) {
-    return `**Paris** is the capital and largest city of France.`;
-  }
-  if (/\bcapital\s+of\s+india\b/i.test(clean)) {
-    return `**New Delhi** is the capital of India.`;
-  }
-  if (/\bcapital\s+of\s+japan\b/i.test(clean)) {
-    return `**Tokyo** is the capital of Japan.`;
-  }
-  if (/\bphotosynthesis\b/i.test(clean)) {
-    return (
-      `**Photosynthesis** is the biological process by which green plants, algae, and certain bacteria convert light energy into chemical energy (glucose) using carbon dioxide and water, releasing oxygen as a byproduct.\n\n` +
-      `- **Chemical Equation:** \`6CO₂ + 6H₂O + Light Energy → C₆H₁₂O₆ + 6O₂\`\n` +
-      `- **Key Stages:** Light-dependent reactions (in the thylakoid membranes) and the Calvin cycle (in the stroma of chloroplasts).`
-    );
-  }
-  if (/\bspeed\s+of\s+light\b/i.test(clean)) {
-    return `The speed of light in a vacuum (*c*) is exactly **299,792,458 meters per second** (approximately **3.00 × 10⁸ m/s** or **186,282 miles per second**).`;
+  // Common capitals, science, arithmetic, and multi-part direct answers
+  const multiPartDirect = resolveMultiPartDirectAnswers(clean);
+  if (multiPartDirect) {
+    return multiPartDirect;
   }
 
   if (/who are you|what can you do|what is (deku|manus)/i.test(clean)) {
     return `I am **${DEKU_PRODUCT_NAME}**, an independent AI workspace assistant.\n\nHere is what I can do for you:\n- **Direct Q&A & Knowledge**: Answer questions clearly and concisely across science, technology, culture, and everyday topics.\n- **Real-Time Data & Search**: Retrieve live weather, air quality, currency exchange rates, crypto prices, world clocks, and current news headlines.\n- **Full-Stack Engineering**: Build, modify, debug, and preview web applications and interactive systems.\n- **Data Analysis & Processing**: Compute metrics, summarize complex records, and generate actionable reports.\n\nTell me what you'd like to know or work on!`;
-  }
-
-  // Evaluate direct arithmetic & math expressions (e.g. "what is 2 + 2?", "15 * 24", "100 / 4")
-  const mathMatch = clean.match(
-    /(?:what\s+is|calculate|compute|solve|evaluate)?\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷^%])\s*(-?\d+(?:\.\d+)?)\s*\??$/i
-  );
-  if (mathMatch) {
-    const a = Number.parseFloat(mathMatch[1]);
-    const op = mathMatch[2];
-    const b = Number.parseFloat(mathMatch[3]);
-    if (Number.isFinite(a) && Number.isFinite(b)) {
-      let resultVal: number | null = null;
-      let symbol = op;
-      if (op === '+') resultVal = a + b;
-      else if (op === '-') resultVal = a - b;
-      else if (op === '*' || op === 'x' || op === '×') {
-        resultVal = a * b;
-        symbol = '×';
-      } else if ((op === '/' || op === '÷') && b !== 0) {
-        resultVal = Number((a / b).toFixed(6));
-        symbol = '÷';
-      } else if (op === '^') {
-        resultVal = Math.pow(a, b);
-      } else if (op === '%' && b !== 0) {
-        resultVal = a % b;
-      }
-      if (resultVal !== null && Number.isFinite(resultVal)) {
-        return `**${a} ${symbol} ${b} = ${resultVal}**`;
-      }
-    }
   }
 
   // Check if interactive 3D scene or Three.js PBR model was requested
@@ -879,6 +839,25 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
 
     baseSystemPrompt += realtimeSnapshot.systemContextBlock;
 
+    if (!baseSystemPrompt.includes('[MULTI-PART PROMPT COMPLETENESS RULE]')) {
+      baseSystemPrompt += MULTI_PART_COMPLETENESS_DIRECTIVE;
+    }
+
+    if (options.mode === 'work') {
+      const safeFormat = typeof options.outputFormat === 'string' && options.outputFormat.trim()
+        ? options.outputFormat.trim().toLowerCase().slice(0, 32)
+        : 'report';
+      baseSystemPrompt +=
+        `\n\n[WORK MODE DELIVERABLE EXECUTION]\n` +
+        `- Active workspace mode: WORK MODE (target output format: ${safeFormat}).\n` +
+        `- Produce structured, execution-ready output tailored to the selected deliverable format (` +
+        `report = executive summary, key findings, structured analysis, and actionable recommendations; ` +
+        `graph = valid chart JSON block plus concise data interpretation; ` +
+        `slides = numbered slide-by-slide outline with slide titles, concise bullets, and presenter takeaways; ` +
+        `website = structured architecture, layout sections, and runnable code/plan).\n` +
+        `- Always answer every sub-question in multi-part prompts completely.`;
+    }
+
     if (options.thinkHarder) {
       baseSystemPrompt += '\n\n[EXTENDED REASONING MODE ACTIVE]\nNever expose raw internal chain-of-thought. Enclose only a brief, user-safe high-level reasoning summary (up to 4 concise bullet points) inside <think> and </think> tags at the beginning of your response.';
     }
@@ -1019,7 +998,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
                   config: {
                     systemInstruction: modelSystemInstruction,
                     ...(isGemini4Model && !options.thinkHarder && !isComplexReasoningPrompt
-                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                       : {}),
                     ...(supportsThinkingBudget && !options.thinkHarder
                       ? { thinkingConfig: { thinkingBudget: isComplexReasoningPrompt ? 512 : 0 } }

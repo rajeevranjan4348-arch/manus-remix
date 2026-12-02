@@ -1482,15 +1482,23 @@ export const Sidebar = React.memo(function Sidebar({
       <aside
         data-testid="sidebar-collapsed-rail"
         data-theme={resolvedTheme}
-        className="w-60 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-black/[0.08] dark:border-white/[0.08] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-white hidden lg:flex flex-col py-5 shrink-0 transition-colors"
+        aria-hidden={isOpen}
+        className={cn(
+          'w-60 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-black/[0.08] dark:border-white/[0.08] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-white hidden lg:flex flex-col py-5 shrink-0 transition-colors',
+          isOpen && 'pointer-events-none'
+        )}
       >
-          <TooltipProvider>
+          <TooltipProvider delayDuration={150}>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
                   onClick={onToggle}
-                  className="manus-touch-target self-center min-w-[44px] min-h-[44px] p-2.5 rounded-xl text-[#555555] hover:text-[#141414] hover:bg-black/[0.06] dark:text-[#D4D4D4] dark:hover:text-white dark:hover:bg-white/[0.08] transition-all duration-200 mb-5 cursor-pointer active:scale-95 flex items-center justify-center"
+                  tabIndex={isOpen ? -1 : 0}
+                  className={cn(
+                    'manus-touch-target self-center min-w-[44px] min-h-[44px] p-2.5 rounded-xl text-[#555555] hover:text-[#141414] hover:bg-black/[0.06] dark:text-[#D4D4D4] dark:hover:text-white dark:hover:bg-white/[0.08] transition-all duration-200 mb-5 cursor-pointer active:scale-95 flex items-center justify-center',
+                    isOpen && 'invisible pointer-events-none'
+                  )}
                   title="Open sidebar"
                   aria-label="Open sidebar"
                 >
@@ -1560,11 +1568,12 @@ export const Sidebar = React.memo(function Sidebar({
               const title = formatTaskTitle(task);
               const isActive = activeTaskId === task.id;
               return (
-                <TooltipProvider key={task.id}>
+                <TooltipProvider key={task.id} delayDuration={150}>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
+                        data-testid={`sidebar-collapsed-chat-${task.id}`}
                         onPointerEnter={preloadChatView}
                         onFocus={preloadChatView}
                         onTouchStart={preloadChatView}
@@ -1572,6 +1581,7 @@ export const Sidebar = React.memo(function Sidebar({
                           if (!taskNavTapGuardRef.current.canFire()) return;
                           navigate(`/task/${task.id}`);
                         }}
+                        title={title}
                         aria-label={title}
                         className={cn(
                           'manus-touch-target min-w-[44px] min-h-[44px] p-2.5 rounded-xl transition-all duration-150 relative cursor-pointer flex items-center justify-center',
@@ -1583,7 +1593,7 @@ export const Sidebar = React.memo(function Sidebar({
                         <MessageSquare size={18} strokeWidth={1.9} />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent side="right" className="max-w-xs">
+                    <TooltipContent side="right" className="max-w-xs z-[90]">
                       <p className="font-medium text-xs truncate">{title}</p>
                     </TooltipContent>
                   </Tooltip>

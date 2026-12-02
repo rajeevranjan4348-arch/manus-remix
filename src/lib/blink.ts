@@ -11,6 +11,8 @@ import {
   VerifiedExecutionMetadata,
 } from './modelIdentity';
 import { consumePendingVoiceVideoContext } from './voiceVideoSearch';
+import { getSelectedModelId, resolveAgentModelForSelection } from './modelCatalog';
+import { resolveMultiPartDirectAnswers } from '../../server/multiPartFallback';
 
 const PROJECT_ID = (import.meta as any).env?.VITE_BLINK_PROJECT_ID || 'manus-agent-clone-tkzhogvs';
 const PUBLISHABLE_KEY = (import.meta as any).env?.VITE_BLINK_PUBLISHABLE_KEY || '';
@@ -63,6 +65,9 @@ export interface ActiveStreamContext {
   requestId: string;
   taskId?: string | null;
   messages?: Array<{ role: string; content: string }>;
+  mode?: 'chat' | 'work';
+  outputFormat?: string;
+  model?: string;
 }
 
 let activeStreamContext: ActiveStreamContext | null = null;
@@ -337,16 +342,38 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             : nativeFetch;
 
         const videoSearchContext = consumePendingVoiceVideoContext(lastUserMsg);
+        const resolvedModelSelection = (() => {
+          const explicit =
+            (typeof normalizedOptions.model === 'string' && normalizedOptions.model.trim()
+              ? normalizedOptions.model.trim()
+              : '') ||
+            (typeof ctx?.model === 'string' && ctx.model.trim() ? ctx.model.trim() : '') ||
+            resolveAgentModelForSelection(getSelectedModelId()) ||
+            agentConfig?.model ||
+            'manus-1.6-lite';
+          const m = explicit.replace(/^google\//, '').trim();
+          return m === 'gemini-2.5-flash' || m === 'gemini-3-flash' || m === 'gemini-3.0-flash'
+            ? 'gemini-3.8-flash'
+            : m || 'manus-1.6-lite';
+        })();
+        const resolvedMode =
+          normalizedOptions.mode === 'work' || ctx?.mode === 'work' ? 'work' : 'chat';
+        const resolvedOutputFormat =
+          (typeof normalizedOptions.outputFormat === 'string' && normalizedOptions.outputFormat.trim()
+            ? normalizedOptions.outputFormat.trim()
+            : '') ||
+          (typeof ctx?.outputFormat === 'string' && ctx.outputFormat.trim()
+            ? ctx.outputFormat.trim()
+            : '');
         const payloadStr = JSON.stringify({
           requestId,
           taskId: activeTaskId,
           messages: sanitizedMsgs,
           prompt: lastUserMsg,
           systemInstruction: agentConfig?.system,
-          model: (() => {
-            const m = (agentConfig?.model?.replace(/^google\//, '') || 'gemini-3.8-flash').trim();
-            return m === 'gemini-2.5-flash' || m === 'gemini-3-flash' || m === 'gemini-3.0-flash' ? 'gemini-3.8-flash' : m;
-          })(),
+          model: resolvedModelSelection,
+          mode: resolvedMode,
+          ...(resolvedOutputFormat ? { outputFormat: resolvedOutputFormat.slice(0, 32) } : {}),
           thinkHarder: Boolean(normalizedOptions.thinkHarder),
           ...(videoSearchContext ? { videoSearchContext } : {}),
         });
@@ -576,40 +603,10 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             )
           ) {
             fallbackText = `**Keir Starmer** is the Prime Minister of the United Kingdom, serving since July 2024 as Leader of the Labour Party.`;
-          } else if (/\bcapital\s+of\s+france\b/i.test(normalizedPrompt)) {
-            fallbackText = `**Paris** is the capital and largest city of France.`;
-          } else if (/\bcapital\s+of\s+india\b/i.test(normalizedPrompt)) {
-            fallbackText = `**New Delhi** is the capital of India.`;
-          } else if (/\bcapital\s+of\s+japan\b/i.test(normalizedPrompt)) {
-            fallbackText = `**Tokyo** is the capital of Japan.`;
           } else {
-            const mathMatch = normalizedPrompt.match(
-              /(?:what\s+is|calculate|compute|solve|evaluate)?\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x×÷^%])\s*(-?\d+(?:\.\d+)?)\s*\??$/i
-            );
-            if (mathMatch) {
-              const a = Number.parseFloat(mathMatch[1]);
-              const op = mathMatch[2];
-              const b = Number.parseFloat(mathMatch[3]);
-              if (Number.isFinite(a) && Number.isFinite(b)) {
-                let resultVal: number | null = null;
-                let symbol = op;
-                if (op === '+') resultVal = a + b;
-                else if (op === '-') resultVal = a - b;
-                else if (op === '*' || op === 'x' || op === '×') {
-                  resultVal = a * b;
-                  symbol = '×';
-                } else if ((op === '/' || op === '÷') && b !== 0) {
-                  resultVal = Number((a / b).toFixed(6));
-                  symbol = '÷';
-                } else if (op === '^') {
-                  resultVal = Math.pow(a, b);
-                } else if (op === '%' && b !== 0) {
-                  resultVal = a % b;
-                }
-                if (resultVal !== null && Number.isFinite(resultVal)) {
-                  fallbackText = `**${a} ${symbol} ${b} = ${resultVal}**`;
-                }
-              }
+            const multiPartDirect = resolveMultiPartDirectAnswers(normalizedPrompt);
+            if (multiPartDirect) {
+              fallbackText = multiPartDirect;
             }
           }
 

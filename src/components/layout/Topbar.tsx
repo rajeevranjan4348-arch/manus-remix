@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Check, Sparkles, Zap, Brain, Cpu, FileText, FileCode, Braces } from 'lucide-react';
+import { Check, Sparkles, Zap, Brain, Cpu, Layers, FileText, FileCode, Braces } from 'lucide-react';
 import { ChevronDown, PanelLeft, Settings as Settings2, SquarePen, MoreVertical, History } from 'pulsoicon-react';
 import { RobotHead } from 'robot-heads';
 import { toast } from 'sonner';
 import { getSettings } from '@/lib/settingsStore';
+import { MODEL_CATALOG, useSelectedModel, type ModelIconKey } from '@/lib/modelCatalog';
 import { ChatExportFormat } from '@/lib/chatExport';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -23,6 +24,7 @@ import { createActionTapGuard } from '@/lib/touchOptimization';
 
 interface TopbarProps {
   onToggleSidebar?: () => void;
+  isSidebarOpen?: boolean;
   onOpenHistory?: () => void;
   onSelectTask?: (taskId: string) => void;
   onNewTask?: () => void;
@@ -31,36 +33,22 @@ interface TopbarProps {
   showNewTask?: boolean;
 }
 
-const MODELS = [
-  { id: 'manus-1.6-lite', name: 'Deku 1.6 Lite', badge: 'Fast', desc: 'Optimized for speed and quick tasks', icon: Zap },
-  { id: 'manus-1.6-max', name: 'Deku 1.6 Max', badge: 'Pro', desc: 'Complex reasoning & autonomous workflows', icon: Brain },
-  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', badge: 'Multimodal', desc: 'Ultra-fast vision & text processing', icon: Sparkles },
-  { id: 'claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', badge: 'Code', desc: 'Advanced coding & data synthesis', icon: Cpu },
-];
+const MODEL_ICON_MAP: Record<ModelIconKey, React.ElementType> = {
+  zap: Zap,
+  brain: Brain,
+  sparkles: Sparkles,
+  cpu: Cpu,
+  layers: Layers,
+};
 
-export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistory, onSelectTask, onNewTask, onOpenSettings, onExport, showNewTask }: TopbarProps) {
+export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpen = false, onOpenHistory, onSelectTask, onNewTask, onOpenSettings, onExport, showNewTask }: TopbarProps) {
   const location = useLocation();
   const prefersReducedMotion = useReducedMotion();
   const isAtHome = location.pathname === '/';
   const shouldShowNewTask = showNewTask !== undefined ? showNewTask : !isAtHome;
   const isChatPage = !isAtHome || location.pathname.startsWith('/task');
 
-  const [selectedModel, setSelectedModel] = useState(() => {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        return localStorage.getItem('selected_manus_model') || 'manus-1.6-lite';
-      }
-    } catch {}
-    return 'manus-1.6-lite';
-  });
-  const [activeMode, setActiveMode] = useState<'chat' | 'work'>(() => {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        return localStorage.getItem('manus_chat_work_mode') === 'work' ? 'work' : 'chat';
-      }
-    } catch {}
-    return 'chat';
-  });
+  const { modelId: selectedModel, model: currentModel, selectModel } = useSelectedModel();
   const [isOpen, setIsOpen] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [robotSettings, setRobotSettings] = useState(() => getSettings());
@@ -84,9 +72,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
   }, []);
 
   useEffect(() => {
-    // The home screen renders its own robot, so the header must not run a
-    // second ambient expression cycle there.
-    if (isAtHome || robotSettings.robotPaused) return;
+    if (robotSettings.robotPaused) return;
     let stepIndex = 0;
     let timerId: number;
 
@@ -101,7 +87,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
     scheduleNextExpression();
     return () => window.clearTimeout(timerId);
-  }, [isAtHome, robotSettings.robotPaused]);
+  }, [robotSettings.robotPaused]);
 
   useEffect(() => {
     function handlePointerOutside(event: PointerEvent) {
@@ -127,9 +113,6 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
   useEffect(() => {
     const handleSettingsUpdate = (e: any) => {
-      if (e.detail?.defaultModel) {
-        setSelectedModel(e.detail.defaultModel);
-      }
       setRobotSettings(e.detail || getSettings());
     };
     const handleRobotStateChange = (e: any) => {
@@ -164,17 +147,6 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       window.removeEventListener('manus_robot_state_change', handleRobotStateChange);
       window.removeEventListener('manus_agent_generating', handleGeneratingEvent);
     };
-  }, []);
-
-  // The header follows the shared mode event instead of keeping its own
-  // copy of the mode - one source of truth (localStorage + event bus).
-  useEffect(() => {
-    const handleModeChanged = (e: any) => {
-      const mode = e?.detail === 'work' ? 'work' : 'chat';
-      setActiveMode(mode);
-    };
-    window.addEventListener('manus_mode_changed', handleModeChanged);
-    return () => window.removeEventListener('manus_mode_changed', handleModeChanged);
   }, []);
 
   useEffect(() => {
@@ -217,45 +189,25 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
     }, 3500);
   };
 
-  const currentModel = MODELS.find(m => m.id === selectedModel) || MODELS[0];
-
   const handleSelectModel = (id: string, name: string) => {
-    setSelectedModel(id);
-    localStorage.setItem('selected_manus_model', id);
+    selectModel(id);
     setIsOpen(false);
     toast.success(`Switched to ${name}`);
   };
 
-  /**
-   * Switches the Chat/Work mode from the header side.
-   *
-   * The visible switcher lives on the home screen; this is the header's half
-   * of the two-way sync - it publishes the change on the shared event bus so
-   * the home screen (and anything else listening) follows it.
-   */
-  const handleToggleMode = (mode: 'chat' | 'work') => {
-    setActiveMode(mode);
-    try {
-      localStorage.setItem('manus_chat_work_mode', mode);
-    } catch {}
-    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
-    toast.success(`Switched to ${mode === 'chat' ? 'Chat Mode 💬' : 'Work Mode 💼'}`);
-  };
-
-  const ActiveModelIcon = currentModel.icon;
+  const ActiveModelIcon = MODEL_ICON_MAP[currentModel.iconKey] || Zap;
   const dropdownVariants = prefersReducedMotion
     ? WORKSPACE_REDUCED_MOTION_VARIANTS
     : WORKSPACE_DROPDOWN_SPRING_VARIANTS;
 
   return (
     <header
-      data-mode={activeMode}
       className="min-h-[64px] bg-manus-cream dark:bg-background px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40 shrink-0"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       {/* Left section: Sidebar toggle */}
       <div className="flex items-center gap-2 sm:gap-3 z-10">
-        {onToggleSidebar && (
+        {onToggleSidebar && !isSidebarOpen && (
           <button
             onClick={onToggleSidebar}
             className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 -ml-1.5 rounded-xl text-muted-foreground hover:text-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08] lg:hidden flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 ease-out cursor-pointer hover:scale-[1.03] active:scale-95"
@@ -308,15 +260,15 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                   exit="exit"
                   role="menu"
                   aria-label="Select model"
-                  className="bg-white dark:bg-[#151517] border border-[#E5E5E5] dark:border-white/[0.12] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] p-2 origin-top will-change-transform"
+                  className="bg-white/[0.98] dark:bg-[#151517]/[0.98] backdrop-blur-md border border-[#E5E5E5] dark:border-white/[0.12] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] p-2 origin-top will-change-transform"
                 >
                   <div className="px-3 py-2 border-b border-border/60 mb-1.5">
                     <p className="text-[11.5px] font-semibold text-muted-foreground tracking-tight">Select model</p>
                   </div>
 
                   <div className="space-y-1">
-                    {MODELS.map((model) => {
-                      const Icon = model.icon;
+                    {MODEL_CATALOG.map((model) => {
+                      const Icon = MODEL_ICON_MAP[model.iconKey] || Zap;
                       const isSelected = model.id === selectedModel;
                       return (
                         <button
@@ -437,7 +389,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="absolute right-0 top-12 min-w-[13rem] rounded-2xl border border-[#E5E5E5] dark:border-white/[0.12] bg-white dark:bg-[#151517] p-1.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.86)] z-50 origin-top-right will-change-transform"
+                  className="absolute right-0 top-12 min-w-[13rem] rounded-2xl border border-[#E5E5E5] dark:border-white/[0.14] bg-white/[0.98] dark:bg-[#151517]/[0.98] backdrop-blur-md p-1.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.26)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.9)] z-50 origin-top-right will-change-transform"
                 >
                   <button
                     type="button"

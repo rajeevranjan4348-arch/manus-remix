@@ -124,6 +124,9 @@ export function saveSettings(updates: Partial<UserSettings>): UserSettings {
     // Also sync selected model if updated
     if (updates.defaultModel) {
       localStorage.setItem('selected_manus_model', updates.defaultModel);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('manus_model_changed', { detail: { modelId: updates.defaultModel } }));
+      }
     }
 
     // Also sync default mode if updated

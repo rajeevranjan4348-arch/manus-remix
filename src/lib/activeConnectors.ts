@@ -38,6 +38,107 @@ export interface ActiveConnectorsSnapshot {
 }
 
 export const ACTIVE_CONNECTORS_UPDATED_EVENT = 'manus_connectors_updated';
+export const ENABLED_CONNECTORS_STORAGE_KEY = 'manus_enabled_connectors';
+export const DEFAULT_ENABLED_CONNECTORS: string[] = [
+  'web_search',
+  'code_sandbox',
+  'charts',
+  'gmail',
+  'calendar',
+  'drive',
+];
+
+export function getEnabledConnectorIds(): string[] {
+  if (typeof localStorage === 'undefined') {
+    return [...DEFAULT_ENABLED_CONNECTORS];
+  }
+  try {
+    const raw = localStorage.getItem(ENABLED_CONNECTORS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_ENABLED_CONNECTORS];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return Array.from(
+        new Set(
+          parsed
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim())
+        )
+      );
+    }
+  } catch {
+    // ignore corrupted storage
+  }
+  return [...DEFAULT_ENABLED_CONNECTORS];
+}
+
+export function setEnabledConnectorIds(ids: string[]): string[] {
+  const normalized = Array.from(
+    new Set(
+      ids
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
+    )
+  );
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(ENABLED_CONNECTORS_STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(ACTIVE_CONNECTORS_UPDATED_EVENT, { detail: normalized }));
+    window.dispatchEvent(new CustomEvent('manus_connectors_state_changed', { detail: normalized }));
+  }
+  return normalized;
+}
+
+export function toggleEnabledConnectorId(connectorId: string): { next: string[]; enabled: boolean } {
+  const current = getEnabledConnectorIds();
+  const willEnable = !current.includes(connectorId);
+  const next = willEnable
+    ? [...current, connectorId]
+    : current.filter((id) => id !== connectorId);
+  const persisted = setEnabledConnectorIds(next);
+  return { next: persisted, enabled: willEnable };
+}
+
+export function useEnabledConnectors() {
+  const [enabledConnectors, setEnabledState] = useState<string[]>(() => getEnabledConnectorIds());
+
+  useEffect(() => {
+    const sync = () => {
+      setEnabledState(getEnabledConnectorIds());
+    };
+    if (typeof window === 'undefined') return;
+    window.addEventListener(ACTIVE_CONNECTORS_UPDATED_EVENT, sync);
+    window.addEventListener('manus_connectors_state_changed', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(ACTIVE_CONNECTORS_UPDATED_EVENT, sync);
+      window.removeEventListener('manus_connectors_state_changed', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const setEnabledConnectors = useCallback((ids: string[]) => {
+    const next = setEnabledConnectorIds(ids);
+    setEnabledState(next);
+    return next;
+  }, []);
+
+  const toggleConnector = useCallback((connectorId: string) => {
+    const result = toggleEnabledConnectorId(connectorId);
+    setEnabledState(result.next);
+    return result;
+  }, []);
+
+  return {
+    enabledConnectors,
+    setEnabledConnectors,
+    toggleConnector,
+  };
+}
 
 /**
  * Single source of truth for Home Page connector visibility on the client.

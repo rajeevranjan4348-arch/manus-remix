@@ -230,3 +230,77 @@ export function resolveConversationDisplayTitle(
 
   return fallback;
 }
+
+const TITLE_FILLER_PREFIX_RE =
+  /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey\s+(?:deku\s+)?|hi\s+(?:deku\s+)?|hello\s+(?:deku\s+)?|tell\s+me\s+(?:about\s+)?|explain\s+(?:to\s+me\s+)?|help\s+me\s+(?:with\s+|to\s+)?|i\s+want\s+(?:you\s+)?to\s+|give\s+me\s+(?:a\s+|an\s+)?|what\s+is\s+(?:the\s+)?|what\s+are\s+(?:the\s+)?|who\s+is\s+(?:the\s+)?|how\s+do\s+i\s+|how\s+to\s+)+/i;
+
+const TITLE_STOP_END_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'but', 'for', 'of', 'in', 'on', 'at', 'to', 'with', 'about', 'from', 'by', 'as', 'is', 'are',
+]);
+
+/**
+ * Generates a clean, concise 3–6 word title from the first user prompt and assistant response.
+ * Strictly strips Markdown, internal tags, and system prompt text.
+ */
+export function generateConciseChatTitle(
+  userPrompt?: string | null,
+  assistantReply?: string | null,
+  options?: { fallback?: string; minWords?: number; maxWords?: number }
+): string {
+  const fallback = options?.fallback ?? 'New Conversation';
+  const maxWords = Math.max(3, Math.min(8, options?.maxWords ?? 6));
+
+  const cleanPrompt = sanitizeChatTitle(userPrompt, { fallback: '' });
+  const cleanReply = sanitizeChatTitle(assistantReply, { fallback: '' });
+
+  // Handle multi-part prompts (e.g. "What is 17 * 24, and what is the capital of Japan?") cleanly
+  const sourceBase = cleanPrompt || cleanReply;
+  if (!sourceBase || isLeakedSystemPrompt(sourceBase)) {
+    return fallback;
+  }
+
+  // Normalize punctuation and strip conversational filler prefixes
+  let candidate = sourceBase
+    .replace(/[?!.]+$/g, '')
+    .replace(/\s*,\s*and\s+(?:what\s+is\s+(?:the\s+)?|who\s+is\s+(?:the\s+)?|how\s+(?:do\s+i\s+|to\s+)?)/i, ' & ')
+    .replace(/\s+and\s+(?:what\s+is\s+(?:the\s+)?|who\s+is\s+(?:the\s+)?)/i, ' & ')
+    .trim();
+
+  const stripped = candidate.replace(TITLE_FILLER_PREFIX_RE, '').trim();
+  if (stripped.length >= 3) {
+    candidate = stripped;
+  }
+
+  // Clean stray markdown/punctuation while keeping math operators and ampersands readable
+  candidate = stripMarkdownFormatting(candidate)
+    .replace(/^["'`(\[]+|["'`)\],;:]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!candidate || isLeakedSystemPrompt(candidate)) {
+    return fallback;
+  }
+
+  let words = candidate.split(/\s+/).filter(Boolean);
+  if (words.length > maxWords) {
+    words = words.slice(0, maxWords);
+    while (words.length > 3 && TITLE_STOP_END_WORDS.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
+      words.pop();
+    }
+  }
+
+  let title = words.join(' ').replace(/[,:;.\-]+$/g, '').trim();
+  if (!title) return fallback;
+
+  // Capitalize first letter cleanly without mangling code/acronyms
+  if (/^[a-z]/.test(title)) {
+    title = title.charAt(0).toUpperCase() + title.slice(1);
+  }
+
+  if (title.length > 52) {
+    title = title.slice(0, 49).trimEnd() + '...';
+  }
+
+  return title;
+}
+

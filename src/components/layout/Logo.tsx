@@ -1,7 +1,23 @@
 import React from 'react';
 import { toast } from 'sonner';
 
-export function ManusLogo({ showBadge = false, onClick }: { showBadge?: boolean; onClick?: () => void }) {
+import { useSelectedModel } from '@/lib/modelCatalog';
+
+export function ManusLogo({
+  showBadge = false,
+  badgeLabel,
+  badgeTitle,
+  onClick,
+}: {
+  showBadge?: boolean;
+  badgeLabel?: string;
+  badgeTitle?: string;
+  onClick?: () => void;
+}) {
+  const { model: activeModel } = useSelectedModel();
+  const resolvedBadgeLabel = badgeLabel || activeModel.shortBadge || 'Lite';
+  const resolvedBadgeTitle = badgeTitle || activeModel.name;
+
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (onClick) {
@@ -26,8 +42,12 @@ export function ManusLogo({ showBadge = false, onClick }: { showBadge?: boolean;
       <div className="flex items-center gap-2">
         <span className="font-serif font-bold text-[#000000] dark:text-[#FFFFFF]">deku</span>
         {showBadge && (
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#F3F4F6] dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 border border-[#E5E5E5] dark:border-neutral-700">
-            Lite
+          <span
+            data-testid="response-model-badge"
+            title={resolvedBadgeTitle}
+            className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#F3F4F6] dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 border border-[#E5E5E5] dark:border-neutral-700"
+          >
+            {resolvedBadgeLabel}
           </span>
         )}
       </div>

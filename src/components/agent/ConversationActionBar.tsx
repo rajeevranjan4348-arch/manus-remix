@@ -322,7 +322,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
   return (
     <div
       data-testid="conversation-action-bar-wrapper"
-      className={cn("flex flex-col gap-1.5 select-none relative animate-in fade-in duration-200", className)}
+      className={cn("flex flex-col gap-1 select-none relative animate-in fade-in duration-200", className)}
     >
       {activeEmojiReactions.length > 0 && (
         <div
@@ -355,7 +355,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
 
       <div 
         data-testid="conversation-action-bar"
-        className="flex items-center flex-wrap gap-2.5 sm:gap-3 py-1.5 text-[#000000] dark:text-[#FFFFFF] relative"
+        className="-ml-1.5 flex items-center flex-wrap gap-1 sm:gap-1.5 py-0.5 text-[#000000] dark:text-[#FFFFFF] relative"
       >
       {!hideCopyAndShare && (
         <>

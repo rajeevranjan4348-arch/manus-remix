@@ -6,6 +6,9 @@
 .is-scroll {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+}
+.dark .is-scroll {
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 .is-scroll::-webkit-scrollbar {
@@ -13,8 +16,11 @@
   height: 6px;
 }
 .is-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.16);
   border-radius: 999px;
+}
+.dark .is-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .is-card {
@@ -29,6 +35,9 @@
 }
 .is-card:hover {
   transform: scale(1.015);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+.dark .is-card:hover {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
 .is-card:active {
@@ -36,9 +45,13 @@
 }
 
 .is-skeleton {
-  background: linear-gradient(100deg, #161616 30%, #242424 50%, #161616 70%);
+  background: linear-gradient(100deg, #e5e5e5 30%, #f3f3f3 50%, #e5e5e5 70%);
   background-size: 200% 100%;
   animation: is-shimmer 1.4s ease-in-out infinite;
+}
+.dark .is-skeleton {
+  background: linear-gradient(100deg, #161616 30%, #242424 50%, #161616 70%);
+  background-size: 200% 100%;
 }
 @keyframes is-shimmer {
   from {
@@ -52,15 +65,21 @@
 .is-progress-track {
   height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.12);
   overflow: hidden;
+}
+.dark .is-progress-track {
+  background: rgba(255, 255, 255, 0.12);
 }
 .is-progress-bar {
   height: 100%;
   width: 40%;
   border-radius: 999px;
-  background: #ffffff;
+  background: #141414;
   animation: is-progress-slide 1.6s ease-in-out infinite;
+}
+.dark .is-progress-bar {
+  background: #ffffff;
 }
 @keyframes is-progress-slide {
   0% {

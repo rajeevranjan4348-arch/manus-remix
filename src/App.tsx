@@ -605,6 +605,7 @@ function AppContent() {
         {!isWebsiteActive && !isImageStudioRoute && !isScheduledRoute && (
           <Topbar 
             onToggleSidebar={handleToggleSidebar}
+            isSidebarOpen={isSidebarOpen}
             onOpenHistory={handleOpenHistory}
             onSelectTask={handleSelectTask}
             onNewTask={handleReset}

@@ -1761,7 +1761,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
             {/* Always-Visible Quick Date Presets */}
             <div
               data-testid="history-quick-date-filters"
-              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x pb-0.5"
+              className="flex flex-wrap items-center gap-1.5 pb-0.5"
               role="group"
               aria-label="Filter sessions by date"
             >
@@ -2325,7 +2325,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                       {filteredTasks.length > 0 && (
                         <button
                           type="button"

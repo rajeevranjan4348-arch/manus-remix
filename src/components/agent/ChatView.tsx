@@ -39,7 +39,13 @@ import {
 } from '@/hooks/useComposerAttachments';
 import { StudyModeHeader } from '../study/StudyModeHeader';
 import { StudySourcePickerModal } from '../study/StudySourcePickerModal';
-import { useActiveConnectors, type ActiveConnector } from '@/lib/activeConnectors';
+import {
+  toggleConnectorEnabledOnBackend,
+  useActiveConnectors,
+  useEnabledConnectors,
+  type ActiveConnector,
+} from '@/lib/activeConnectors';
+import { resolveResponseModelBadge } from '@/lib/modelCatalog';
 import {
   buildIsolatedStudyMessagePayload,
   createInitialToolStates,
@@ -636,6 +642,7 @@ export interface AutoScrollMetrics {
   scrollHeight: number;
   clientHeight: number;
   previousScrollTop?: number;
+  previousScrollHeight?: number;
   userScrolledUp?: boolean;
   resumeThreshold?: number;
 }
@@ -652,6 +659,10 @@ export function evaluateAutoScrollState(metrics: AutoScrollMetrics): {
   const scrolledUpward =
     typeof metrics.previousScrollTop === 'number' &&
     metrics.scrollTop < metrics.previousScrollTop - 4;
+  const contentGrew =
+    typeof metrics.previousScrollHeight === 'number' &&
+    metrics.previousScrollHeight > 0 &&
+    metrics.scrollHeight > metrics.previousScrollHeight;
 
   if (isAtBottom) {
     return {
@@ -666,6 +677,17 @@ export function evaluateAutoScrollState(metrics: AutoScrollMetrics): {
     return {
       shouldAutoScroll: false,
       userScrolledUp: true,
+      distanceFromBottom,
+      isAtBottom: false,
+    };
+  }
+
+  // Keep auto-scroll pinned when newly added/streamed content expands scrollHeight
+  // before the next frame aligns scrollTop to the bottom.
+  if (contentGrew) {
+    return {
+      shouldAutoScroll: true,
+      userScrolledUp: false,
       distanceFromBottom,
       isAtBottom: false,
     };
@@ -724,7 +746,6 @@ export function ChatView({
   const [activeComposerTool, setActiveComposerTool] = useState<'create_image' | null>(null);
   const [imageAspectRatio, setImageAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3'>('1:1');
   const [isDeepResearchMode, setIsDeepResearchMode] = useState(false);
-  const [isSearchGroundingEnabled, setIsSearchGroundingEnabled] = useState(false);
   const [isStudyMode, setIsStudyMode] = useState(false);
   const [studySource, setStudySource] = useState<StudySelectedSource | null>(null);
   const [isStudySourcePickerOpen, setIsStudySourcePickerOpen] = useState(false);
@@ -768,11 +789,10 @@ export function ChatView({
     clearAttachments: clearComposerAttachments,
     restoreAttachments: restoreComposerAttachments,
   } = useComposerAttachments();
-  const [activePlugins, setActivePlugins] = useState<string[]>([]);
-
-  useEffect(() => {
-    setActivePlugins(backendActiveConnectors.map((c) => c.id));
-  }, [backendActiveConnectors]);
+  const {
+    enabledConnectors: activePlugins,
+    toggleConnector: toggleSharedConnector,
+  } = useEnabledConnectors();
 
   // Extract latest runnable HTML5 game code block from assistant replies for Game Studio Live Preview
   const latestGameHtml = React.useMemo(() => {
@@ -1203,17 +1223,23 @@ export function ChatView({
   }, []);
 
   const handleTogglePlugin = (pluginId: string) => {
-    setActivePlugins(prev => {
-      const isPresent = prev.includes(pluginId);
-      if (isPresent) {
-        setActiveConnectorTags(tags => tags.filter(t => t !== pluginId));
-        return prev.filter(p => p !== pluginId);
-      } else {
-        setActiveConnectorTags(tags => tags.includes(pluginId) ? tags : [...tags, pluginId]);
-        return [...prev, pluginId];
-      }
-    });
+    const { enabled } = toggleSharedConnector(pluginId);
+    if (!enabled) {
+      setActiveConnectorTags(tags => tags.filter(t => t !== pluginId));
+    } else {
+      setActiveConnectorTags(tags => tags.includes(pluginId) ? tags : [...tags, pluginId]);
+    }
+    void toggleConnectorEnabledOnBackend(pluginId, enabled);
   };
+
+  const handleOpenPluginsStore = React.useCallback(() => {
+    setComposerMenuNav(closeAllComposerMenusState());
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('manus_open_plugins'));
+    } else {
+      setIsConnectorsStoreOpen(true);
+    }
+  }, [setIsConnectorsStoreOpen]);
 
   const handleFileSelect = (file: File) => {
     addComposerFiles([file]);
@@ -1394,9 +1420,6 @@ export function ChatView({
         message = `[MODE:DEEP_RESEARCH]\n${message}`;
       }
 
-      if (isSearchGroundingEnabled && !isStudyMode && activeComposerTool !== 'create_image') {
-        message = `[MODE:GOOGLE_SEARCH_GROUNDING]\n${message}`;
-      }
       if (isThinkHarder) {
         message = `[Think Harder / Deep Reasoning Mode]\n${message}`;
       }
@@ -1423,11 +1446,24 @@ export function ChatView({
   const shouldAutoScrollRef = React.useRef(true);
   const userScrolledUpRef = React.useRef(false);
   const lastScrollTopRef = React.useRef(0);
+  const lastScrollHeightRef = React.useRef(0);
+  const isProgrammaticScrollRef = React.useRef(false);
+  const programmaticScrollRafRef = React.useRef<number | null>(null);
+  const scrollRafRef = React.useRef<number | null>(null);
   const [isAutoScrollPaused, setIsAutoScrollPaused] = useState(false);
   const thinkingStartRef = React.useRef<number>(Date.now());
   const thoughtDurationsRef = React.useRef<Record<string, number>>({});
 
   const pauseAutoScroll = React.useCallback(() => {
+    isProgrammaticScrollRef.current = false;
+    if (programmaticScrollRafRef.current !== null) {
+      cancelAnimationFrame(programmaticScrollRafRef.current);
+      programmaticScrollRafRef.current = null;
+    }
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
     userScrolledUpRef.current = true;
     shouldAutoScrollRef.current = false;
     setIsAutoScrollPaused(true);
@@ -1489,58 +1525,76 @@ export function ChatView({
     toast.success(`Saved conversation as PDF (${exported.filename})`);
   }, [onExport, displayMessages, prompt, taskId, status, steps, result]);
 
-  const handleTypewriterTick = React.useCallback(() => {
-    if (
-      shouldAutoScrollRef.current &&
-      !userScrolledUpRef.current &&
-      !isUserTouchingScrollerRef.current &&
-      containerRef.current &&
-      !hasActiveTextSelection(containerRef.current)
-    ) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
-      lastScrollTopRef.current = containerRef.current.scrollTop;
-    }
-  }, []);
-
-  const handleTypewriterComplete = React.useCallback((msgKey: string) => {
-    setCompletedTypewriters(prev => prev[msgKey] ? prev : { ...prev, [msgKey]: true });
-    if (
-      shouldAutoScrollRef.current &&
-      !userScrolledUpRef.current &&
-      !isUserTouchingScrollerRef.current &&
-      containerRef.current &&
-      !hasActiveTextSelection(containerRef.current)
-    ) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
-      lastScrollTopRef.current = containerRef.current.scrollTop;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleVisualImageLoaded = () => {
-      if (
-        shouldAutoScrollRef.current &&
-        !userScrolledUpRef.current &&
-        !isUserTouchingScrollerRef.current &&
-        containerRef.current &&
-        !hasActiveTextSelection(containerRef.current)
-      ) {
-        containerRef.current.scrollTop = containerRef.current.scrollHeight;
-        lastScrollTopRef.current = containerRef.current.scrollTop;
-      }
-    };
-    window.addEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
-    return () => {
-      window.removeEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
-    };
-  }, []);
-
   const lastScrollEventTimeRef = React.useRef<number>(0);
   const isUserTouchingScrollerRef = React.useRef<boolean>(false);
   const scrollerCleanupRef = React.useRef<(() => void) | null>(null);
   const taskIdRef = React.useRef<string | undefined>(taskId);
   taskIdRef.current = taskId;
+
+  const pinToBottom = React.useCallback((options?: { force?: boolean }) => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (
+      !options?.force &&
+      (!shouldAutoScrollRef.current ||
+        userScrolledUpRef.current ||
+        isUserTouchingScrollerRef.current ||
+        hasActiveTextSelection(container))
+    ) {
+      return;
+    }
+
+    isProgrammaticScrollRef.current = true;
+    container.scrollTop = container.scrollHeight;
+    lastScrollTopRef.current = container.scrollTop;
+    lastScrollHeightRef.current = container.scrollHeight;
+    if (taskIdRef.current && container.scrollTop > 0) {
+      saveScreenScrollPosition(`chat:${taskIdRef.current}`, container.scrollTop);
+    }
+
+    if (programmaticScrollRafRef.current !== null) {
+      cancelAnimationFrame(programmaticScrollRafRef.current);
+    }
+    programmaticScrollRafRef.current = requestAnimationFrame(() => {
+      programmaticScrollRafRef.current = null;
+      isProgrammaticScrollRef.current = false;
+      if (containerRef.current) {
+        lastScrollTopRef.current = containerRef.current.scrollTop;
+        lastScrollHeightRef.current = containerRef.current.scrollHeight;
+      }
+    });
+  }, []);
+
+  const schedulePinToBottom = React.useCallback((options?: { force?: boolean }) => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      pinToBottom(options);
+    });
+  }, [pinToBottom]);
+
+  const handleTypewriterTick = React.useCallback(() => {
+    pinToBottom();
+  }, [pinToBottom]);
+
+  const handleTypewriterComplete = React.useCallback((msgKey: string) => {
+    setCompletedTypewriters(prev => prev[msgKey] ? prev : { ...prev, [msgKey]: true });
+    pinToBottom();
+  }, [pinToBottom]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleVisualImageLoaded = () => {
+      pinToBottom();
+    };
+    window.addEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
+    return () => {
+      window.removeEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
+    };
+  }, [pinToBottom]);
 
   const handleConversationScroll = React.useCallback(() => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1557,15 +1611,32 @@ export function ChatView({
     if (taskIdRef.current) {
       saveScreenScrollPosition(`chat:${taskIdRef.current}`, container.scrollTop);
     }
+
+    const userDraggedUpDuringPin =
+      container.scrollTop < lastScrollTopRef.current - 4 &&
+      container.scrollHeight >= lastScrollHeightRef.current;
+
+    if (isProgrammaticScrollRef.current && !userDraggedUpDuringPin) {
+      lastScrollTopRef.current = container.scrollTop;
+      lastScrollHeightRef.current = container.scrollHeight;
+      return;
+    }
+
+    if (userDraggedUpDuringPin) {
+      isProgrammaticScrollRef.current = false;
+    }
+
     const nextState = evaluateAutoScrollState({
       scrollTop: container.scrollTop,
       scrollHeight: container.scrollHeight,
       clientHeight: container.clientHeight,
       previousScrollTop: lastScrollTopRef.current,
+      previousScrollHeight: lastScrollHeightRef.current,
       userScrolledUp: userScrolledUpRef.current,
       resumeThreshold: 64,
     });
     lastScrollTopRef.current = container.scrollTop;
+    lastScrollHeightRef.current = container.scrollHeight;
     userScrolledUpRef.current = nextState.userScrolledUp;
     shouldAutoScrollRef.current = nextState.shouldAutoScroll;
     const nextPaused = !nextState.shouldAutoScroll;
@@ -1582,11 +1653,21 @@ export function ChatView({
     }
     containerRef.current = nextEl;
     if (nextEl) {
+      lastScrollTopRef.current = nextEl.scrollTop;
+      lastScrollHeightRef.current = nextEl.scrollHeight;
+
       // Suppress scroll-born synthetic clicks inside the chat scroller so scrolling
       // messages never accidentally triggers copy/menu/approval buttons.
       const detachTapGuard = attachTapScrollDisambiguation(nextEl, {
         allowSelectors: ['input', 'textarea', 'select', '[contenteditable="true"]'],
       });
+      const onWheel = (e: WheelEvent) => {
+        if (e.deltaY < -1 && nextEl.scrollHeight > nextEl.clientHeight + 8) {
+          pauseAutoScroll();
+        } else if (e.deltaY > 1) {
+          handleConversationScroll();
+        }
+      };
       const onTouchStart = (e: TouchEvent) => {
         if (e.touches.length > 0) {
           isUserTouchingScrollerRef.current = true;
@@ -1597,7 +1678,7 @@ export function ChatView({
         if (e.touches.length > 0 && touchStartYRef.current !== null) {
           const deltaY = e.touches[0].clientY - touchStartYRef.current;
           // Swiping finger down (scrolling upward to earlier content) pauses auto-scroll immediately
-          if (deltaY > 8) {
+          if (deltaY > 8 && nextEl.scrollHeight > nextEl.clientHeight + 8) {
             pauseAutoScroll();
           } else if (deltaY < -8) {
             handleConversationScroll();
@@ -1607,20 +1688,44 @@ export function ChatView({
       const onTouchEndOrCancel = () => {
         isUserTouchingScrollerRef.current = false;
         touchStartYRef.current = null;
+        handleConversationScroll();
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        const isUpwardKey =
+          e.key === 'ArrowUp' ||
+          e.key === 'PageUp' ||
+          e.key === 'Home' ||
+          (e.key === ' ' && e.shiftKey);
+        if (isUpwardKey && nextEl.scrollHeight > nextEl.clientHeight + 8) {
+          pauseAutoScroll();
+        }
       };
 
       nextEl.addEventListener('scroll', handleConversationScroll, { passive: true });
+      nextEl.addEventListener('wheel', onWheel, { passive: true });
       nextEl.addEventListener('touchstart', onTouchStart, { passive: true });
       nextEl.addEventListener('touchmove', onTouchMove, { passive: true });
       nextEl.addEventListener('touchend', onTouchEndOrCancel, { passive: true });
       nextEl.addEventListener('touchcancel', onTouchEndOrCancel, { passive: true });
+      nextEl.addEventListener('keydown', onKeyDown);
 
       scrollerCleanupRef.current = () => {
         nextEl.removeEventListener('scroll', handleConversationScroll);
+        nextEl.removeEventListener('wheel', onWheel);
         nextEl.removeEventListener('touchstart', onTouchStart);
         nextEl.removeEventListener('touchmove', onTouchMove);
         nextEl.removeEventListener('touchend', onTouchEndOrCancel);
         nextEl.removeEventListener('touchcancel', onTouchEndOrCancel);
+        nextEl.removeEventListener('keydown', onKeyDown);
         detachTapGuard();
       };
     }
@@ -1632,24 +1737,52 @@ export function ChatView({
         scrollerCleanupRef.current();
         scrollerCleanupRef.current = null;
       }
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+      if (programmaticScrollRafRef.current !== null) {
+        cancelAnimationFrame(programmaticScrollRafRef.current);
+        programmaticScrollRafRef.current = null;
+      }
     };
   }, []);
 
-  // Restore saved scroll position when revisiting a non-streaming conversation
+  // Restore saved scroll position when revisiting a conversation, or pin to bottom for a fresh open
   useEffect(() => {
     if (!taskId || isStreamingResponse) return;
     const saved = getScreenScrollPosition(`chat:${taskId}`);
     if (typeof saved === 'number' && saved > 0 && containerRef.current) {
       requestAnimationFrame(() => {
-        if (containerRef.current && !isStreamingResponse) {
-          containerRef.current.scrollTop = saved;
-          lastScrollTopRef.current = saved;
+        const container = containerRef.current;
+        if (container && !isStreamingResponse) {
+          isProgrammaticScrollRef.current = true;
+          container.scrollTop = saved;
+          lastScrollTopRef.current = container.scrollTop;
+          lastScrollHeightRef.current = container.scrollHeight;
+          const restoredState = evaluateAutoScrollState({
+            scrollTop: container.scrollTop,
+            scrollHeight: container.scrollHeight,
+            clientHeight: container.clientHeight,
+            userScrolledUp: true,
+            resumeThreshold: 64,
+          });
+          userScrolledUpRef.current = restoredState.userScrolledUp;
+          shouldAutoScrollRef.current = restoredState.shouldAutoScroll;
+          setIsAutoScrollPaused(!restoredState.shouldAutoScroll);
+          requestAnimationFrame(() => {
+            isProgrammaticScrollRef.current = false;
+          });
         }
       });
+    } else {
+      resumeAutoScroll();
+      schedulePinToBottom({ force: true });
     }
-  }, [taskId]);
+  }, [taskId, resumeAutoScroll, schedulePinToBottom]);
 
-  // When a new user message is submitted, reset auto-scroll lock and align to bottom
+  // When a new user message is submitted, reset auto-scroll lock and align to bottom.
+  // When any other new message arrives while pinned, smoothly stay pinned to the bottom.
   const prevStreamingRef = useRef(false);
   const prevMsgCountRef = useRef(displayMessages.length);
   useEffect(() => {
@@ -1664,64 +1797,30 @@ export function ChatView({
 
     if (newTurnStarted) {
       resumeAutoScroll();
-      requestAnimationFrame(() => {
-        if (containerRef.current && shouldAutoScrollRef.current && !userScrolledUpRef.current && !isUserTouchingScrollerRef.current) {
-          containerRef.current.scrollTop = containerRef.current.scrollHeight;
-          lastScrollTopRef.current = containerRef.current.scrollTop;
-        }
-      });
+      schedulePinToBottom({ force: true });
     } else if (msgCountIncreased && shouldAutoScrollRef.current && !userScrolledUpRef.current && !isUserTouchingScrollerRef.current) {
-      requestAnimationFrame(() => {
-        if (
-          containerRef.current &&
-          shouldAutoScrollRef.current &&
-          !userScrolledUpRef.current &&
-          !isUserTouchingScrollerRef.current &&
-          !hasActiveTextSelection(containerRef.current)
-        ) {
-          containerRef.current.scrollTop = containerRef.current.scrollHeight;
-          lastScrollTopRef.current = containerRef.current.scrollTop;
-        }
-      });
+      schedulePinToBottom();
     }
     prevStreamingRef.current = isStreamingResponse;
-  }, [isStreamingResponse, displayMessages, resumeAutoScroll]);
+  }, [isStreamingResponse, displayMessages, resumeAutoScroll, schedulePinToBottom]);
 
-  // Keep scroll position at the bottom during active streaming token/step updates ONLY if user hasn't scrolled up, touched scroller, or selected text.
-  // Coalesce frame updates via requestAnimationFrame for 60/120fps smoothness without double synchronous reflows.
-  const scrollRafRef = useRef<number | null>(null);
+  // Keep scroll position pinned to the bottom whenever messages, typing indicator, or streamed
+  // content grows — ONLY while the user hasn't manually scrolled up, touched the scroller, or selected text.
+  const lastDisplayMessage = displayMessages[displayMessages.length - 1];
+  const lastMessageScrollKey = lastDisplayMessage
+    ? `${lastDisplayMessage.id ?? ''}:${String(lastDisplayMessage.content ?? '').length}:${lastDisplayMessage.status ?? ''}`
+    : '';
   useEffect(() => {
     if (
-      isStreamingResponse &&
       shouldAutoScrollRef.current &&
       !userScrolledUpRef.current &&
       !isUserTouchingScrollerRef.current &&
       containerRef.current &&
       !hasActiveTextSelection(containerRef.current)
     ) {
-      if (scrollRafRef.current === null) {
-        scrollRafRef.current = requestAnimationFrame(() => {
-          scrollRafRef.current = null;
-          if (
-            containerRef.current &&
-            shouldAutoScrollRef.current &&
-            !userScrolledUpRef.current &&
-            !isUserTouchingScrollerRef.current &&
-            !hasActiveTextSelection(containerRef.current)
-          ) {
-            containerRef.current.scrollTop = containerRef.current.scrollHeight;
-            lastScrollTopRef.current = containerRef.current.scrollTop;
-          }
-        });
-      }
+      schedulePinToBottom();
     }
-    return () => {
-      if (scrollRafRef.current !== null) {
-        cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = null;
-      }
-    };
-  }, [messages, steps, result, isStreamingResponse]);
+  }, [displayMessages.length, lastMessageScrollKey, steps, result, isStreamingResponse, isAssistantWorking, schedulePinToBottom]);
 
   // Initial animation on outer wrapper (skipped in ultra-lite or reduced-motion mode)
   useEffect(() => {
@@ -1884,12 +1983,12 @@ export function ChatView({
               }
             }}
             className={cn(
-              "flex justify-end group relative px-4 sm:px-20",
+              "w-full max-w-3xl mx-auto px-4 sm:px-6 flex justify-end group relative",
               userSpringState === 'enter'
                 ? "chat-message-enter chat-message-user-enter"
                 : "chat-message-spring-settled",
-              isGroupedWithPrev ? "mt-0.5" : "mt-2",
-              isGroupedWithNext ? "mb-0.5" : "mb-2"
+              isGroupedWithPrev ? "mt-1" : "mt-3",
+              isGroupedWithNext ? "mb-0" : "mb-1.5"
             )}
           >
             <div className="relative flex items-center gap-1.5 max-w-[85%] sm:max-w-[75%]">
@@ -1997,7 +2096,7 @@ export function ChatView({
             </div>
           </div>
           {memoryUpdate && (
-            <div className="max-w-3xl mx-auto px-4 sm:px-20 -mt-0.5 mb-2 flex justify-start">
+            <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 mt-0.5 mb-1.5 flex justify-start">
               <MemoryUpdatedIndicator memoryUpdate={memoryUpdate} />
             </div>
           )}
@@ -2048,15 +2147,6 @@ export function ChatView({
       const assistantBubbleKey = `assistant:${msgKey}`;
       const assistantSpringState = resolveBubbleSpringState(settledBubbleIdsRef.current, assistantBubbleKey);
       const isStreamingAssistant = isStreamingResponse && isLatestAssistant;
-      // The reaction toolbar (copy / like / dislike / speaker) only belongs on
-      // a finished reply - while the assistant is still streaming the actions
-      // would act on a half-written message.
-      const isAssistantReplyInProgress =
-        isLatestAssistant && (isStreamingResponse || isAssistantWorking);
-      const hasFinishedReplying =
-        Boolean(cleanedContent.trim()) &&
-        !isAssistantReplyInProgress &&
-        (!shouldAnimate || isCompleted);
       const enableAiPartStagger = isStreamingAssistant || assistantSpringState === 'enter';
 
       let nextAiPartIndex = 0;
@@ -2076,7 +2166,6 @@ export function ChatView({
           key={msg.id || index}
           data-testid={`ai-message-${msgKey}`}
           data-message="assistant"
-          data-reply-complete={hasFinishedReplying ? 'true' : 'false'}
           data-bubble-spring={assistantSpringState}
           data-ai-streaming-stagger={enableAiPartStagger ? 'active' : 'settled'}
           data-grouped-with-prev={isGroupedWithPrev ? 'true' : 'false'}
@@ -2092,20 +2181,29 @@ export function ChatView({
             }
           }}
           className={cn(
-            "group/ai-message relative flex gap-4 max-w-3xl mx-auto px-4 sm:px-20",
+            "w-full max-w-3xl mx-auto px-4 sm:px-6 group/ai-message relative flex",
             assistantSpringState === 'enter'
               ? "chat-message-enter chat-message-assistant-enter"
               : "chat-message-spring-settled",
-            isGroupedWithPrev ? "mt-1" : "mt-3",
-            isGroupedWithNext ? "mb-1" : "mb-3"
+            isGroupedWithPrev ? "mt-1" : "mt-1.5",
+            isGroupedWithNext ? "mb-0" : "mb-1.5"
           )}
         >
-          <div className="chat-bubble-hover-assistant flex-1 space-y-3 min-w-0 -mx-2.5 px-2.5 py-1.5 -my-1.5 rounded-2xl">
-            {!isGroupedWithPrev && (
-              <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
-                <ManusLogo showBadge={true} />
-              </div>
-            )}
+          <div className="chat-bubble-hover-assistant flex-1 space-y-2 min-w-0 -mx-2.5 px-2.5 py-1 -my-1 rounded-2xl">
+            {!isGroupedWithPrev && (() => {
+              const badgeInfo = resolveResponseModelBadge(
+                msg.executionMetadata || msg.metadata?.responseModel
+              );
+              return (
+                <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
+                  <ManusLogo
+                    showBadge={true}
+                    badgeLabel={badgeInfo.label}
+                    badgeTitle={badgeInfo.title}
+                  />
+                </div>
+              );
+            })()}
 
             {cleanedContent ? (
               <>
@@ -2343,8 +2441,8 @@ export function ChatView({
               );
             })()}
 
-            {hasFinishedReplying ? (
-              <div {...partStagger('action-bar', 'pt-0.5')}>
+            {cleanedContent ? (
+              <div {...partStagger('action-bar')}>
                 <ConversationActionBar 
                   content={cleanedContent}
                   messageId={msgKey}
@@ -2554,14 +2652,7 @@ export function ChatView({
         data-testid={`message-group-${group.role}`}
         data-message-group={group.role}
         data-group-size={group.messages.length}
-        className={cn(
-          "flex flex-col",
-          group.messages.length > 1
-            ? group.role === 'user'
-              ? "gap-0.5 my-1.5"
-              : "gap-1 my-2"
-            : ""
-        )}
+        className="flex flex-col"
       >
         {group.messages.map((item) =>
           renderMessageItem(item.index, item.message, startIdx, item.meta)
@@ -2593,14 +2684,14 @@ export function ChatView({
       : false;
 
     return (
-      <div className="px-4 sm:px-20 space-y-3 pb-52 sm:pb-56 pt-2">
+      <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 space-y-2.5 pb-48 sm:pb-52 pt-1">
         {shouldShowThinkingIndicator && (
           <div
             data-testid="chat-thinking-indicator"
             data-reasoning-pulse={isComplexMultiStepReasoning ? 'true' : 'false'}
             role="status"
             aria-label={isComplexMultiStepReasoning ? 'AI is reasoning through multiple steps' : 'AI is thinking'}
-            className="chat-thinking-row max-w-3xl mx-auto w-full"
+            className="chat-thinking-row w-full"
           >
             <span
               className={cn(
@@ -2618,6 +2709,23 @@ export function ChatView({
           </div>
         )}
 
+        {(isAssistantWorking || isStreamingResponse) && (
+          <div
+            data-testid="chat-ai-typing-indicator"
+            role="status"
+            aria-live="polite"
+            aria-label="AI is typing"
+            className="w-full flex items-center gap-2 pt-0.5 text-xs text-muted-foreground/85 select-none animate-in fade-in duration-150"
+          >
+            <span className="inline-flex items-center gap-1" aria-hidden="true">
+              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-foreground/60" />
+              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-foreground/60" />
+              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-foreground/60" />
+            </span>
+            <span className="font-medium tracking-tight">AI is typing...</span>
+          </div>
+        )}
+
       {/* Final Result */}
       {(() => {
         const hasChart = Boolean(
@@ -2629,9 +2737,8 @@ export function ChatView({
         if (!result || (!hasChart && !hasFiles)) return null;
 
         return (
-          <div className="flex gap-4 max-w-3xl mx-auto my-4 animate-in fade-in slide-in-from-bottom-3 duration-300">
-            <div className="w-8 shrink-0" />
-            <div className="flex-1 min-w-0">
+          <div className="w-full my-2 animate-in fade-in slide-in-from-bottom-3 duration-300">
+            <div className="w-full min-w-0">
               <div className="border border-border/70 dark:border-white/[0.10] rounded-2xl bg-white dark:bg-card overflow-hidden shadow-sm dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] hover:shadow-md transition-shadow p-5">
                 {hasChart && (
                   <div
@@ -2678,7 +2785,7 @@ export function ChatView({
 
       {/* Error State Card */}
       {status === 'error' && !isAssistantWorking && (
-        <div className="flex gap-4 max-w-3xl mx-auto my-3 animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <div className="flex gap-3 w-full my-2 animate-in fade-in slide-in-from-bottom-2 duration-300">
           <div className="w-8 shrink-0 flex items-start pt-1">
             <div className="w-8 h-8 rounded-full bg-destructive/10 text-destructive flex items-center justify-center">
               <AlertCircle size={16} />
@@ -2725,6 +2832,7 @@ export function ChatView({
 
   const virtuosoContext = React.useMemo(() => ({
     isAssistantWorking,
+    isStreamingResponse,
     status,
     result,
     chartData,
@@ -2732,6 +2840,7 @@ export function ChatView({
     activities,
   }), [
     isAssistantWorking,
+    isStreamingResponse,
     status,
     result,
     chartData,
@@ -2786,20 +2895,12 @@ export function ChatView({
       )}
 
       {/* Virtualized Chat Area Container */}
-      <div
-        className="flex-1 min-h-0 relative overflow-hidden"
-        onWheel={(e) => {
-          if (e.deltaY < 0) {
-            pauseAutoScroll();
-          } else if (e.deltaY > 0 && containerRef.current) {
-            handleConversationScroll();
-          }
-        }}
-      >
+      <div className="flex-1 min-h-0 relative overflow-hidden">
         <div
           ref={handleScrollerRef}
           data-testid="virtuoso-scroller"
           data-virtuoso-scroller="true"
+          data-autoscroll-paused={isAutoScrollPaused ? 'true' : 'false'}
           className="h-full w-full overflow-y-auto relative touch-pan-y custom-scrollbar overscroll-contain pt-2"
         >
           {renderedMessageGroups}
@@ -2812,7 +2913,7 @@ export function ChatView({
         className="absolute bottom-0 inset-x-0 px-4 pb-3 pt-7 flex flex-col items-center gap-2 z-30 bg-gradient-to-t from-manus-cream via-manus-cream/95 to-transparent dark:from-background dark:via-background/95 dark:to-transparent pointer-events-none"
         style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
       >
-        {(isThinkHarder || activeComposerTool === 'create_image' || isDeepResearchMode || isStudyMode || isSearchGroundingEnabled) && (
+        {(isThinkHarder || activeComposerTool === 'create_image' || isDeepResearchMode || isStudyMode) && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
             {activeComposerTool === 'create_image' && (
               <div className="manus-tag-pop inline-flex items-center gap-2 px-3 py-1 bg-sky-600 text-white rounded-full text-xs font-semibold shadow-md">
@@ -2869,24 +2970,6 @@ export function ChatView({
                   className="p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
                   title="Disable Deep research"
                   aria-label="Disable Deep research"
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            )}
-            {isSearchGroundingEnabled && (
-              <div
-                data-testid="google-search-grounding-chip"
-                className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 text-white rounded-full text-xs font-semibold shadow-md"
-              >
-                <Globe size={14} />
-                <span>Google Search</span>
-                <button
-                  type="button"
-                  onClick={() => setIsSearchGroundingEnabled(false)}
-                  className="p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
-                  title="Disable Google Search Grounding"
-                  aria-label="Disable Google Search Grounding"
                 >
                   <X size={12} />
                 </button>
@@ -3153,7 +3236,7 @@ export function ChatView({
                   connectedPlugins={backendActiveConnectors}
                   activeConnectorTags={activeConnectorTags}
                   onSelectPlugin={handleSelectPlusPlugin}
-                  onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
+                  onOpenPluginStore={handleOpenPluginsStore}
                   onOpenVoiceCall={handleOpenLiveVoice}
                 >
                   <button 
@@ -3176,7 +3259,7 @@ export function ChatView({
                   activeConnectors={activePlugins}
                   activeConnectorRecords={backendActiveConnectors}
                   onToggleConnector={handleTogglePlugin}
-                  onOpenStore={() => setIsConnectorsStoreOpen(true)}
+                  onOpenStore={handleOpenPluginsStore}
                   onOpenConfigModal={(id) => setSelectedConfigConnectorId(id)}
                   onBack={
                     hasPreviousComposerMenu(composerMenuNav)
@@ -3190,38 +3273,6 @@ export function ChatView({
                   />
                 </ConnectorsPopupMenu>
               </div>
-
-              <button
-                type="button"
-                data-testid="google-search-grounding-toggle"
-                aria-pressed={isSearchGroundingEnabled}
-                aria-label="Toggle Google Search Grounding"
-                title={
-                  isSearchGroundingEnabled
-                    ? 'Google Search Grounding enabled — fetching live web results'
-                    : 'Enable Google Search Grounding for real-time web results'
-                }
-                onClick={() => {
-                  setIsSearchGroundingEnabled((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      setIsStudyMode(false);
-                      toast.info('Google Search Grounding enabled');
-                    } else {
-                      toast.info('Google Search Grounding disabled');
-                    }
-                    return next;
-                  });
-                }}
-                className={cn(
-                  'manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full border transition-colors flex items-center justify-center shadow-2xs cursor-pointer active:scale-95 shrink-0',
-                  isSearchGroundingEnabled
-                    ? 'border-emerald-500/60 bg-emerald-600 text-white hover:bg-emerald-500'
-                    : 'border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-[#000000] dark:text-[#FFFFFF]'
-                )}
-              >
-                <Globe size={16} className="shrink-0" />
-              </button>
 
               {/* Selected Connector Tags */}
               {activeConnectorTags.length > 0 && (

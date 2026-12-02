@@ -46,7 +46,12 @@ import {
   cleanChatTitle,
   StoredMessage,
 } from '@/lib/chatDatabase';
-import { deriveChatTitleFromMessages } from '@/lib/chatTitle';
+import { deriveChatTitleFromMessages, generateConciseChatTitle } from '@/lib/chatTitle';
+import {
+  getSelectedModelId,
+  resolveAgentModelForSelection,
+  useSelectedModel,
+} from '@/lib/modelCatalog';
 import {
   cacheVisitedTaskSession,
   getCachedTaskSession,
@@ -648,30 +653,12 @@ export function useAgentTask() {
     return () => window.removeEventListener('manus_mode_changed', handleModeChanged);
   }, [taskStatus]);
 
-  // Resolve the active model once. Kept out of the agent memo so that the
-  // provider integration can be loaded from an effect instead of during render
-  // (React is free to invoke a memo body more than once).
-  const activeModelId = useMemo(() => {
-    let selectedModelId = 'gemini-3.8-flash';
-    try {
-      if (typeof localStorage !== 'undefined') {
-        selectedModelId = localStorage.getItem('selected_manus_model') || 'gemini-3.8-flash';
-      }
-    } catch {}
-    const modelMap: Record<string, string> = {
-      'deku-1.6-lite': 'google/gemini-3.1-flash-lite',
-      'deku-1.6-max': 'google/gemini-3.1-pro-preview',
-      'manus-1.6-lite': 'google/gemini-3.1-flash-lite',
-      'manus-1.6-max': 'google/gemini-3.1-pro-preview',
-      'gemini-3.1-pro-preview': 'google/gemini-3.1-pro-preview',
-      'gemini-3.8-flash': 'google/gemini-3.8-flash',
-      'gemini-3.1-flash-lite': 'google/gemini-3.1-flash-lite',
-      'gemini-flash-latest': 'google/gemini-flash-latest',
-      'gemini-2.5-flash': 'google/gemini-3.8-flash',
-      'claude-3.5-sonnet': 'anthropic/claude-3.5-sonnet',
-    };
-    return modelMap[selectedModelId] || 'google/gemini-3.8-flash';
-  }, []);
+  // Reactive active model from unified model catalog (stays 100% in sync with Header & Settings).
+  const { modelId: selectedCatalogModelId } = useSelectedModel();
+  const activeModelId = useMemo(
+    () => resolveAgentModelForSelection(selectedCatalogModelId),
+    [selectedCatalogModelId]
+  );
 
   // Provider integration is a network side effect - it must not run during render.
   useEffect(() => {
@@ -727,7 +714,7 @@ export function useAgentTask() {
     7. For code and technical tasks, explain the solution and important edge cases, prefer working code over pseudocode when requested, preserve existing constraints, and distinguish verified behavior from untested suggestions.
     8. For data, charts, and analysis, validate inputs and calculations. Do not present illustrative or estimated values as real; label examples and estimates explicitly.
     9. Match the user's language and requested level of detail. Follow explicit format constraints. Do not force reports, tool calls, charts, emojis, or long explanations into a simple conversational answer.
-    10. Before sending, silently check: Did I answer the latest question? Are claims supported? Did I follow constraints? Is the response complete, non-duplicative, and safe? Fix any obvious issue before finalizing.
+    10. Before sending, silently check: Did I answer EVERY part and sub-question in the latest user message (including all calculations, factual questions, and requests combined in one prompt)? Are claims supported? Did I follow constraints? Is the response complete, non-duplicative, and safe? Fix any obvious omission before finalizing.
     11. Do not reveal private chain-of-thought or internal deliberation, including <think> blocks. For complex questions, provide a concise explanation, key assumptions, calculations, evidence, and conclusions instead.
     12. When the request is ambiguous but still answerable, choose the most likely interpretation and briefly state it. When interpretations would lead to materially different actions, ask a concise clarifying question.
 
@@ -949,16 +936,29 @@ export function useAgentTask() {
         status: 'success',
       }).catch(err => console.warn('Failed to save assistant response to DB:', err));
 
+      const assistantMessagesCount = nextMessages.filter((m: any) => m?.role === 'assistant').length;
+      const firstUserMessage = nextMessages.find((m: any) => m?.role === 'user')?.content || activeTask?.prompt || '';
+      const shouldRefineTitle = assistantMessagesCount === 1 && typeof firstUserMessage === 'string' && firstUserMessage.trim().length > 0;
+      const conciseTitle = shouldRefineTitle
+        ? generateConciseChatTitle(firstUserMessage, cleanedText, { maxWords: 6 })
+        : '';
+
       Promise.resolve((blink.db as any).tasks.update(activeId, {
         status: 'completed',
+        ...(conciseTitle ? { title: conciseTitle } : {}),
         result: JSON.stringify(finalResult),
         steps: JSON.stringify(completedSteps),
       })).catch(e => console.error('Failed to update task in DB:', e));
 
       updateConversation(activeId, {
         status: 'completed',
+        ...(conciseTitle ? { title: conciseTitle } : {}),
         result: finalResult,
         steps: completedSteps,
+      }).then(() => {
+        if (conciseTitle && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('manus_tasks_updated'));
+        }
       }).catch(() => {});
 
       taskTagger.processTaskTags(activeId, activeTask?.prompt || cleanedText, cleanedText).catch(() => {});
@@ -1168,12 +1168,18 @@ export function useAgentTask() {
       historyToSend.push({ role: 'user', content: promptText });
     }
 
+    const liveMode = currentTaskRef.current?.options?.mode === 'work' ? 'work' : 'chat';
+    const liveFormat = currentTaskRef.current?.options?.format;
+    const liveModel = resolveAgentModelForSelection(getSelectedModelId());
     const response = createAutonomousStreamResponse(
       {
         requestId: activeStreamRequestIdRef.current || `req_direct_${Date.now()}_${reqId}`,
         messages: historyToSend,
+        mode: liveMode,
+        outputFormat: liveFormat,
+        model: liveModel,
       },
-      (agent as any)?.config
+      { ...(agent as any)?.config, model: liveModel }
     );
     if (!response.body) return;
 
@@ -1760,6 +1766,9 @@ export function useAgentTask() {
     setActiveStreamContext({
       requestId: streamReqId,
       taskId: activeId,
+      mode: currentTaskRef.current?.options?.mode === 'work' ? 'work' : 'chat',
+      outputFormat: currentTaskRef.current?.options?.format,
+      model: resolveAgentModelForSelection(getSelectedModelId()),
       messages: nextHistory
         .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
         .map(m => ({ role: m.role, content: m.content.trim() })),
@@ -1991,6 +2000,9 @@ export function useAgentTask() {
     setActiveStreamContext({
       requestId: streamReqId,
       taskId: activeId,
+      mode: currentTaskRef.current?.options?.mode === 'work' ? 'work' : 'chat',
+      outputFormat: currentTaskRef.current?.options?.format,
+      model: resolveAgentModelForSelection(getSelectedModelId()),
       messages: branch.updatedMessages
         .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
         .map((m) => ({ role: m.role, content: m.content.trim() })),
@@ -2163,6 +2175,9 @@ export function useAgentTask() {
     setActiveStreamContext({
       requestId: streamReqId,
       taskId: newTaskId,
+      mode: options.mode === 'work' ? 'work' : 'chat',
+      outputFormat: options.format,
+      model: resolveAgentModelForSelection(getSelectedModelId()),
       messages: [{ role: 'user', content: userMessageContent.trim() }],
     });
 
@@ -2259,8 +2274,9 @@ export function useAgentTask() {
     // Persist initial task in background so IndexedDB or auth latency never delays AI streaming start
     void persistInitialTask();
 
-    const isChatMode = options.mode === 'chat';
-    const isSimple = isChatMode || isSimpleConversationalPrompt(prompt) || (!options.fileData && !options.url && options.format === 'report' && !options.intent);
+    const isWorkMode = options.mode === 'work';
+    const isChatMode = !isWorkMode && options.mode === 'chat';
+    const isSimple = !isWorkMode && (isChatMode || isSimpleConversationalPrompt(prompt) || (!options.fileData && !options.url && !options.intent));
 
     let enhancedPrompt = prompt;
     let initialSteps: Step[] = [];
@@ -2268,7 +2284,25 @@ export function useAgentTask() {
     if (isSimple) {
       initialSteps = createInitialWorkflowSteps(isImageFile);
     } else {
-      initialSteps.push({ id: '1', label: 'Analyzing Request', status: 'running', trace: ['Parsing intent...', `Output: ${options.format}`, `Chart: ${options.chartType || 'auto'}`] });
+      const normalizedWorkFormat = String(options.format || 'report').toLowerCase();
+      const formatLabel = normalizedWorkFormat === 'graph'
+        ? 'Graph & Data Visualization'
+        : normalizedWorkFormat === 'slides'
+          ? 'Presentation Slides'
+          : normalizedWorkFormat === 'website'
+            ? 'Web Application'
+            : 'Structured Report';
+
+      initialSteps.push({
+        id: '1',
+        label: isWorkMode ? `Planning Work Deliverable (${formatLabel})` : 'Analyzing Request',
+        status: 'running',
+        trace: [
+          isWorkMode ? `Mode: Work (${formatLabel})` : 'Parsing intent...',
+          `Output: ${options.format || 'report'}`,
+          `Chart: ${options.chartType || 'auto'}`,
+        ],
+      });
 
       if (options.fileData) {
         if (isImageFile) {
@@ -2308,6 +2342,26 @@ export function useAgentTask() {
           { id: '5', label: 'Generating Analysis', status: 'pending', trace: [] },
         );
         enhancedPrompt = `${prompt}\n\nURL to research: ${options.url}\n\nPlease:\n1. Search and fetch information from this URL\n2. Extract key facts, data points, and trends\n3. Structure the findings clearly\n4. If relevant, create CSV data from the information\n5. Provide ${options.format} output with analysis`;
+      } else if (isWorkMode) {
+        if (normalizedWorkFormat === 'graph') {
+          initialSteps.push(
+            { id: '2', label: 'Gathering & Structuring Dataset', status: 'pending', trace: [] },
+            { id: '3', label: 'Building Chart Configuration', status: 'pending', trace: [] },
+            { id: '4', label: 'Compiling Visual Analysis', status: 'pending', trace: [] },
+          );
+        } else if (normalizedWorkFormat === 'slides') {
+          initialSteps.push(
+            { id: '2', label: 'Structuring Slide Outline', status: 'pending', trace: [] },
+            { id: '3', label: 'Drafting Slide Content & Takeaways', status: 'pending', trace: [] },
+            { id: '4', label: 'Finalizing Presentation Deck', status: 'pending', trace: [] },
+          );
+        } else {
+          initialSteps.push(
+            { id: '2', label: 'Synthesizing Key Findings', status: 'pending', trace: [] },
+            { id: '3', label: 'Structuring Executive Deliverable', status: 'pending', trace: [] },
+            { id: '4', label: 'Verifying Completeness & Output', status: 'pending', trace: [] },
+          );
+        }
       } else {
         initialSteps.push(
           { id: '2', label: 'Gathering Context', status: 'pending', trace: [] },

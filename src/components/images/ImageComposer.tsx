@@ -141,7 +141,7 @@ export const ImageComposer = React.memo(function ImageComposer({
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
       <div className="pointer-events-auto mx-auto w-full max-w-3xl px-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)]">
-        <div className="rounded-[26px] border border-white/10 bg-[#141414]/95 shadow-[0_20px_54px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-colors focus-within:border-white/20">
+        <div className="rounded-[26px] border border-border/80 dark:border-white/10 bg-white/95 dark:bg-[#141414]/95 shadow-[0_16px_44px_rgba(0,0,0,0.14)] dark:shadow-[0_20px_54px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-colors focus-within:border-foreground/30 dark:focus-within:border-white/20">
           {/* Aspect ratio + quality chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-0.5 pt-2.5 [scrollbar-width:none]">
             {ASPECT_RATIOS.map((ratio) => (
@@ -152,14 +152,14 @@ export const ImageComposer = React.memo(function ImageComposer({
                 className={cn(
                   'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-all active:scale-95 cursor-pointer',
                   ratio === aspectRatio
-                    ? 'bg-white text-black shadow-xs'
-                    : 'bg-white/10 text-neutral-400 hover:bg-white/15 hover:text-white'
+                    ? 'bg-neutral-950 text-white dark:bg-white dark:text-black shadow-xs'
+                    : 'bg-black/[0.06] text-neutral-600 hover:bg-black/10 hover:text-neutral-950 dark:bg-white/10 dark:text-neutral-400 dark:hover:bg-white/15 dark:hover:text-white'
                 )}
               >
                 {ratio}
               </button>
             ))}
-            <div className="mx-1 h-4 w-px shrink-0 bg-white/15" aria-hidden="true" />
+            <div className="mx-1 h-4 w-px shrink-0 bg-border dark:bg-white/15" aria-hidden="true" />
             {IMAGE_SIZES.map((size) => (
               <button
                 key={size}
@@ -168,8 +168,8 @@ export const ImageComposer = React.memo(function ImageComposer({
                 className={cn(
                   'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-all active:scale-95 cursor-pointer',
                   size === imageSize
-                    ? 'bg-white text-black shadow-xs'
-                    : 'bg-white/10 text-neutral-400 hover:bg-white/15 hover:text-white'
+                    ? 'bg-neutral-950 text-white dark:bg-white dark:text-black shadow-xs'
+                    : 'bg-black/[0.06] text-neutral-600 hover:bg-black/10 hover:text-neutral-950 dark:bg-white/10 dark:text-neutral-400 dark:hover:bg-white/15 dark:hover:text-white'
                 )}
               >
                 {size}
@@ -183,7 +183,7 @@ export const ImageComposer = React.memo(function ImageComposer({
               {references.map((ref) => (
                 <div
                   key={ref.id}
-                  className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white/10"
+                  className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-border dark:border-white/10"
                 >
                   <img src={ref.dataUrl} alt="" className="h-full w-full object-cover" />
                   <button
@@ -202,7 +202,7 @@ export const ImageComposer = React.memo(function ImageComposer({
           {/* Input row */}
           <div className="flex items-end gap-1.5 p-2.5">
             <label
-              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-neutral-600 dark:text-neutral-400 transition-colors hover:bg-black/[0.06] dark:hover:bg-white/10 hover:text-neutral-950 dark:hover:text-white"
               title="Add reference images"
             >
               <ImagePlus className="h-5 w-5" />
@@ -228,7 +228,7 @@ export const ImageComposer = React.memo(function ImageComposer({
               enterKeyHint="send"
               autoComplete="off"
               aria-label="Image prompt"
-              className="min-w-0 flex-1 bg-transparent py-2 text-[15px] text-white outline-none placeholder:text-neutral-500"
+              className="min-w-0 flex-1 bg-transparent py-2 text-[15px] text-foreground outline-none placeholder:text-muted-foreground"
             />
 
             <button
@@ -236,10 +236,10 @@ export const ImageComposer = React.memo(function ImageComposer({
               onClick={handleMicClick}
               aria-label={listening ? 'Stop voice input' : 'Start voice input'}
               className={cn(
-                'flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors',
+                'flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer',
                 listening
-                  ? 'bg-red-500/20 text-red-400'
-                  : 'text-neutral-400 hover:bg-white/10 hover:text-white'
+                  ? 'bg-red-500/20 text-red-500 dark:text-red-400'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-black/[0.06] dark:hover:bg-white/10 hover:text-neutral-950 dark:hover:text-white'
               )}
             >
               {listening ? <Square className="h-4.5 w-4.5" /> : <Mic className="h-5 w-5" />}
@@ -250,7 +250,7 @@ export const ImageComposer = React.memo(function ImageComposer({
               onClick={onGenerate}
               disabled={isGenerating}
               aria-label="Generate image"
-              className="is-generate-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.18)] hover:bg-neutral-100 disabled:opacity-70 cursor-pointer"
+              className="is-generate-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-950 text-white dark:bg-white dark:text-black shadow-sm hover:opacity-90 disabled:opacity-70 cursor-pointer"
             >
               {isGenerating ? (
                 <Loader2 className="h-5 w-5 animate-spin" />

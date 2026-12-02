@@ -22,7 +22,7 @@ export function ImageStudio() {
   };
 
   return (
-    <div className="h-full w-full bg-black">
+    <div className="h-full w-full bg-manus-cream dark:bg-background text-foreground transition-colors">
       <Routes>
         <Route
           index

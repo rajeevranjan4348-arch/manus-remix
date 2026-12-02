@@ -68,7 +68,12 @@ import {
   buildAttachmentsMessagePayload,
   useComposerAttachments,
 } from '@/hooks/useComposerAttachments';
-import { useActiveConnectors, toggleConnectorEnabledOnBackend, type ActiveConnector } from '@/lib/activeConnectors';
+import {
+  useActiveConnectors,
+  useEnabledConnectors,
+  toggleConnectorEnabledOnBackend,
+  type ActiveConnector,
+} from '@/lib/activeConnectors';
 import { StudySourcePickerModal } from '@/components/study/StudySourcePickerModal';
 import {
   buildIsolatedStudyMessagePayload,
@@ -376,11 +381,10 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     activeConnectors: backendActiveConnectors,
     activeStudyConnectors,
   } = useActiveConnectors();
-  const [activePlugins, setActivePlugins] = useState<string[]>([]);
-
-  React.useEffect(() => {
-    setActivePlugins(backendActiveConnectors.map((c) => c.id));
-  }, [backendActiveConnectors]);
+  const {
+    enabledConnectors: activePlugins,
+    toggleConnector: toggleSharedConnector,
+  } = useEnabledConnectors();
 
   const handleSelectHomeTool = React.useCallback((toolId: ChatToolId) => {
     setToolStates((prev) => ({
@@ -527,13 +531,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
   const homeComposerBlockRef = React.useRef<HTMLDivElement>(null);
   const [homeTopOffset, setHomeTopOffset] = React.useState(0);
 
-  // Height of the home composition (hero + composer card + Chat/Work switch +
-  // action chips) in Chat mode. It is the reference for the vertical centring:
-  // the Work-mode action chips wrap onto a second row, which makes the block
-  // taller. Measuring against the Chat-mode reference keeps the offset - and
-  // therefore the composer card - pinned while the rest of the block grows.
-  const chatContentHeightRef = React.useRef<number | null>(null);
-
   const recomputeHomeTopOffset = React.useCallback(() => {
     const container = containerRef.current;
     const composition = homeCompositionRef.current;
@@ -542,24 +539,16 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     const padTop = parseFloat(containerStyle.paddingTop) || 0;
     const padBottom = parseFloat(containerStyle.paddingBottom) || 0;
     const stageHeight = Math.max(0, container.clientHeight - padTop - padBottom);
-    const wrapperStyle = window.getComputedStyle(composition);
-    const wrapperPadTop = parseFloat(wrapperStyle.paddingTop) || 0;
     const composerBlock = homeComposerBlockRef.current;
-    const blockOffsetTop = composerBlock ? composerBlock.offsetTop : 0;
-    const blockHeight = composerBlock ? composerBlock.offsetHeight : composition.offsetHeight;
-    // Everything from the top of the composition down to the end of the
-    // composer block, without the block's own padding.
-    const contentHeight = (blockOffsetTop - wrapperPadTop) + blockHeight;
-    if (chatWorkMode === 'chat' && contentHeight > 0) {
-      chatContentHeightRef.current = contentHeight;
-    }
-    const baseContentHeight = chatContentHeightRef.current ?? contentHeight;
-    const next = Math.max(
-      0,
-      Math.round((stageHeight - baseContentHeight) / 2 - wrapperPadTop),
-    );
+    // The stable part of the composition is everything up to and including the
+    // composer block (hero + composer + Chat/Work switch + action chips). The
+    // Work-mode gallery below it is mode-dependent and is excluded on purpose.
+    const compositionHeight = composerBlock
+      ? composerBlock.offsetTop + composerBlock.offsetHeight
+      : composition.offsetHeight;
+    const next = Math.max(0, Math.round((stageHeight - compositionHeight) / 2));
     setHomeTopOffset((prev) => (prev === next ? prev : next));
-  }, [chatWorkMode]);
+  }, []);
 
   React.useLayoutEffect(() => {
     recomputeHomeTopOffset();
@@ -702,17 +691,22 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
   };
 
   const handleTogglePlugin = (pluginId: string) => {
-    setActivePlugins(prev => {
-      const isPresent = prev.includes(pluginId);
-      if (isPresent) {
-        setActiveConnectorTags(tags => tags.filter(t => t !== pluginId));
-        return prev.filter(p => p !== pluginId);
-      } else {
-        setActiveConnectorTags(tags => tags.includes(pluginId) ? tags : [...tags, pluginId]);
-        return [...prev, pluginId];
-      }
-    });
+    const { enabled } = toggleSharedConnector(pluginId);
+    if (!enabled) {
+      setActiveConnectorTags(tags => tags.filter(t => t !== pluginId));
+    } else {
+      setActiveConnectorTags(tags => tags.includes(pluginId) ? tags : [...tags, pluginId]);
+    }
   };
+
+  const handleOpenPluginsStore = React.useCallback(() => {
+    setComposerMenuNav(closeAllComposerMenusState());
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('manus_open_plugins'));
+    } else {
+      setIsConnectorsStoreOpen(true);
+    }
+  }, [setIsConnectorsStoreOpen]);
 
   React.useEffect(() => {
     if (hasPlayedHomeEntrance || getActivePerformanceProfile() === 'ultra-lite' || prefersReducedMotion) {
@@ -887,28 +881,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     }
     onPersonalityChange?.(mode);
   };
-
-  // Two-way mode sync: another surface (the header) can change the mode, and
-  // this screen follows it. The ref guard keeps the event from bouncing back.
-  const chatWorkModeRef = React.useRef<PersonalityMode>(chatWorkMode);
-  React.useEffect(() => {
-    chatWorkModeRef.current = chatWorkMode;
-  }, [chatWorkMode]);
-
-  React.useEffect(() => {
-    const handleExternalModeChange = (event: Event) => {
-      const detail = (event as CustomEvent).detail as PersonalityMode | undefined;
-      const mode: PersonalityMode = detail === 'work' ? 'work' : 'chat';
-      if (chatWorkModeRef.current === mode) return;
-      chatWorkModeRef.current = mode;
-      setChatWorkMode(mode);
-      try {
-        localStorage.setItem('manus_chat_work_mode', mode);
-      } catch {}
-    };
-    window.addEventListener('manus_mode_changed', handleExternalModeChange);
-    return () => window.removeEventListener('manus_mode_changed', handleExternalModeChange);
-  }, []);
 
   const startTapGuardRef = useRef(createActionTapGuard(450));
 
@@ -1132,7 +1104,11 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     let taskPrompt = isWritingAssistant ? buildWritingAssistantPrompt(effectivePrompt) : effectivePrompt;
 
     const options: any = { 
-      format: isWritingAssistant ? 'chat' : selectedFormat || 'report',
+      format: isWritingAssistant
+        ? 'chat'
+        : chatWorkMode === 'work'
+          ? (selectedFormat || 'report')
+          : (selectedFormat || 'chat'),
       chartType: selectedChart || 'auto',
       intent: activeIntent?.label,
       thinkHarder: isThinkHarder,
@@ -1232,10 +1208,9 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
   return (
     <div
       ref={containerRef}
-      data-testid="home-scroll-container"
       data-pull-refreshing={isPullRefreshing ? 'true' : 'false'}
       style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
-      className="relative w-full h-full min-h-0 overflow-x-hidden overflow-y-auto overscroll-y-contain flex flex-col items-center px-4 sm:px-6 bg-manus-cream dark:bg-background"
+      className="relative w-full h-full overflow-y-auto overscroll-y-contain touch-pan-y flex flex-col items-center px-4 py-6 sm:px-6 md:py-10 bg-manus-cream dark:bg-background"
     >
       {showPullIndicator && (
         <div
@@ -1280,7 +1255,7 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
             : {}),
         }}
         className={cn(
-          'mx-auto my-auto w-full max-w-4xl min-w-0 space-y-4 sm:space-y-6 relative will-change-transform pt-6 md:pt-10',
+          'relative w-full max-w-4xl space-y-5 sm:space-y-7 will-change-transform',
           !pullToRefresh.active && 'transition-transform duration-200 ease-out motion-reduce:transition-none'
         )}
       >
@@ -1505,8 +1480,9 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
                     connectedPlugins={backendActiveConnectors}
                     activeConnectorTags={activeConnectorTags}
                     onSelectPlugin={handleSelectPlusPlugin}
-                    onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
+                    onOpenPluginStore={handleOpenPluginsStore}
                     onOpenVoiceCall={handleOpenLiveVoice}
+                    popoverSideOffset={chatWorkMode === 'work' ? 18 : 10}
                   >
                     <button 
                       type="button"
@@ -1528,12 +1504,14 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
                     }
                     activeConnectors={activePlugins}
                     activeConnectorRecords={backendActiveConnectors}
-                      onToggleConnector={(id) => {
-                      handleTogglePlugin(id);
+                    onlyActive={true}
+                    sideOffset={chatWorkMode === 'work' ? 18 : 10}
+                    onToggleConnector={(id) => {
                       const currentlyEnabled = activePlugins.includes(id);
+                      handleTogglePlugin(id);
                       void toggleConnectorEnabledOnBackend(id, !currentlyEnabled);
                     }}
-                    onOpenStore={() => setIsConnectorsStoreOpen(true)}
+                    onOpenStore={handleOpenPluginsStore}
                     onOpenConfigModal={(id) => setSelectedConfigConnectorId(id)}
                     onBack={
                       hasPreviousComposerMenu(composerMenuNav)
@@ -1768,27 +1746,13 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
               </div>
             )}
 
-            {/* Chat / Work mode switch - one persistent pill slides with a transform.
-                A Framer Motion layoutId used to remount the pill on every switch,
-                which flashed and made the whole home layout jump. */}
+            {/* Chat / Work mode switch centered in the middle with spring-gliding active pill */}
             <div className="flex justify-center w-full px-2">
-              <div
-                data-testid="home-mode-switcher"
-                className="relative inline-grid grid-cols-2 items-center p-1 rounded-full border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] select-none max-w-full"
+              <div 
+                className="relative inline-flex items-center p-1 rounded-full border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] select-none max-w-full"
                 role="radiogroup"
                 aria-label="Agent personality mode"
               >
-                <span
-                  data-testid="home-mode-active-pill"
-                  aria-hidden="true"
-                  // The slide is driven by an inline transform: Tailwind has no
-                  // translate3d() utility, so a class-only version would never
-                  // be emitted and the pill would stay on the first tab.
-                  style={{
-                    transform: chatWorkMode === 'work' ? 'translate3d(100%, 0, 0)' : 'translate3d(0%, 0, 0)',
-                  }}
-                  className="absolute left-1 top-1 bottom-1 w-[calc(50%-0.25rem)] rounded-full bg-[#000000] dark:bg-[#FFFFFF] shadow-sm transition-transform duration-[220ms] ease-in-out motion-reduce:transition-none will-change-transform"
-                />
                 {CHAT_WORK_MODES.map((mode) => {
                   const Icon = mode.icon;
                   const active = chatWorkMode === mode.id;
@@ -1797,8 +1761,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
                       key={mode.id}
                       type="button"
                       role="radio"
-                      data-testid={`home-mode-btn-${mode.id}`}
-                      data-active={active ? 'true' : 'false'}
                       onClick={() => handleChatWorkMode(mode.id)}
                       title={mode.desc}
                       aria-checked={active}
@@ -1809,6 +1771,14 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
                           : "text-[#000000]/80 dark:text-[#FFFFFF]/80 hover:text-[#000000] dark:hover:text-[#FFFFFF]"
                       )}
                     >
+                      {active && (
+                        <motion.span
+                          layoutId="home-mode-active-pill"
+                          transition={prefersReducedMotion ? { duration: 0.01 } : WORKSPACE_MODE_PILL_SPRING}
+                          className="absolute inset-0 -z-10 rounded-full bg-[#000000] dark:bg-[#FFFFFF] shadow-sm"
+                          aria-hidden="true"
+                        />
+                      )}
                       <Icon size={16} strokeWidth={2.2} className="manus-icon-spring shrink-0" />
                       <span className="shrink-0 leading-none">{mode.label}</span>
                     </button>
@@ -1819,7 +1789,7 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
 
             {/* Work actions plus the writing shortcut in Chat mode */}
             <>
-              <div data-testid="home-action-chips" className="flex min-w-0 w-full box-border flex-wrap items-center justify-center gap-2 sm:gap-2.5 max-w-full px-2 sm:px-4 py-1.5">
+              <div className="flex min-w-0 w-full box-border items-center justify-start sm:justify-center gap-2 sm:gap-2.5 overflow-x-auto overscroll-x-contain scroll-px-2 no-scrollbar px-2 sm:px-4 py-1.5 whitespace-nowrap">
                 {ACTION_CHIPS.filter((chip) => chatWorkMode === 'work' || chip.label === 'Write for me').map((chip, chipIdx) => (
                   <button
                     key={chip.label}
@@ -1909,21 +1879,11 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
           </div>
         </div>
 
-        {/* Building agent features (Output formats and Chart gallery) shown ONLY in Work mode.
-            The Work block gets extra breathing room at the bottom so the last
-            card is never flush against the safe area. */}
-        <div
-          data-testid="work-mode-gallery-wrap"
-          className={cn(
-            'w-full max-w-4xl mx-auto empty:hidden',
-            chatWorkMode === 'work' ? "pt-5 pb-14 sm:pt-8 sm:pb-16" : "py-6 sm:py-8"
-          )}
-        >
+        {/* Building agent features (Output formats and Chart gallery) shown ONLY in Work mode */}
         <AnimatePresence initial={false}>
           {chatWorkMode === 'work' && activeIntent?.label !== 'Writing assistant' && (
             <motion.div
               key="work-mode-gallery"
-              data-testid="work-mode-gallery"
               variants={prefersReducedMotion ? WORKSPACE_REDUCED_MOTION_VARIANTS : WORKSPACE_SECTION_REVEAL_VARIANTS}
               initial="hidden"
               animate="visible"
@@ -1965,7 +1925,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
             </motion.div>
           )}
         </AnimatePresence>
-        </div>
       </div>
 
       {/* Google Drive Picker Modal */}

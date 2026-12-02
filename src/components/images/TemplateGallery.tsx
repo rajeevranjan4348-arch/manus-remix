@@ -34,17 +34,17 @@ export function TemplateGallery({ onBack, onOpenTemplate, onComposeDraft }: Temp
   };
 
   return (
-    <div className="is-screen-enter relative flex h-full flex-col bg-black">
-      <header className="relative z-10 flex h-14 shrink-0 items-center border-b border-white/[0.06] bg-black/80 px-2 backdrop-blur-md">
+    <div className="is-screen-enter relative flex h-full flex-col bg-manus-cream dark:bg-background text-foreground transition-colors">
+      <header className="relative z-10 flex h-14 shrink-0 items-center border-b border-border/60 dark:border-white/[0.06] bg-manus-cream/85 dark:bg-background/85 px-2 backdrop-blur-md">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-all hover:bg-white/10 active:scale-95 cursor-pointer"
+          className="flex h-11 w-11 items-center justify-center rounded-full text-foreground transition-all hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 cursor-pointer"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold tracking-tight text-white">
+        <h1 className="font-sans absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold tracking-tight text-foreground">
           Images
         </h1>
       </header>
@@ -52,12 +52,12 @@ export function TemplateGallery({ onBack, onOpenTemplate, onComposeDraft }: Temp
       <div className="is-scroll flex-1 overflow-y-auto overscroll-contain px-3 pb-48 pt-1">
         <div className="mb-4 flex items-end justify-between px-1">
           <div>
-            <h2 className="text-2xl font-bold tracking-tight text-white">Explore styles</h2>
-            <p className="mt-1 text-sm text-neutral-400">
+            <h2 className="font-sans text-2xl font-bold tracking-tight text-foreground">Explore styles</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
               Pick a creative style or describe anything you imagine.
             </p>
           </div>
-          <Sparkles className="mb-1 h-5 w-5 shrink-0 text-neutral-500" aria-hidden="true" />
+          <Sparkles className="mb-1 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
         </div>
 
         <div className="columns-2 gap-3 md:columns-3 xl:columns-4">

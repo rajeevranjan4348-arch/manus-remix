@@ -579,7 +579,15 @@
 .manus-markdown h4 { @apply text-base sm:text-lg font-bold mb-2.5 mt-5; }
 
 .manus-markdown p {
-  @apply mb-4 leading-[1.68];
+  @apply mb-3.5 leading-[1.68];
+}
+
+.manus-markdown > *:first-child {
+  margin-top: 0;
+}
+
+.manus-markdown > *:last-child {
+  margin-bottom: 0;
 }
 
 .manus-markdown strong {
@@ -1998,7 +2006,15 @@ html {
 [data-view-density="compact"] [data-message="user"],
 [data-view-density="compact"] [data-message="assistant"] {
   margin-top: var(--density-message-py);
-  margin-bottom: var(--density-message-py);
+  margin-bottom: 0.25rem;
+}
+
+[data-view-density="compact"] [data-message][data-grouped-with-prev="true"] {
+  margin-top: 0.25rem;
+}
+
+[data-view-density="compact"] [data-message][data-grouped-with-next="true"] {
+  margin-bottom: 0;
 }
 
 [data-view-density="compact"] [data-testid="user-message-bubble"] {

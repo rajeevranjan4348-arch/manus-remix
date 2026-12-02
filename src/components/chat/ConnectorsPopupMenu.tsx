@@ -26,6 +26,7 @@ export interface ConnectorsPopupMenuProps {
   activeConnectors: string[];
   activeConnectorRecords?: ActiveConnector[];
   onlyActive?: boolean;
+  sideOffset?: number;
   onToggleConnector: (id: string) => void;
   onOpenStore: () => void;
   onOpenConfigModal?: (connectorId: string) => void;
@@ -43,6 +44,7 @@ export function ConnectorsPopupMenu({
   activeConnectors,
   activeConnectorRecords,
   onlyActive = false,
+  sideOffset = 10,
   onToggleConnector,
   onOpenStore,
   onOpenConfigModal,
@@ -72,12 +74,22 @@ export function ConnectorsPopupMenu({
       (item) => !BUILTIN_FEATURE_IDS.has(item.id.toLowerCase())
     );
     if (!onlyActive) return pureCatalog;
-    const activeIds = new Set(verifiedActiveRecords.map((r) => r.id.toLowerCase()));
+    const activeIds = new Set<string>([
+      ...activeConnectors.map((id) => id.toLowerCase()),
+      ...verifiedActiveRecords.map((r) => r.id.toLowerCase()),
+    ]);
     return pureCatalog.filter((item) => {
       const normalized = item.id.toLowerCase().replace(/^google_/, '');
       return activeIds.has(item.id.toLowerCase()) || activeIds.has(normalized);
     });
-  }, [onlyActive, verifiedActiveRecords]);
+  }, [onlyActive, activeConnectors, verifiedActiveRecords]);
+
+  const handleOpenStoreClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onOpenChange(false);
+    onOpenStore();
+  };
 
   return (
     <Popover open={isOpen} onOpenChange={onOpenChange}>
@@ -93,7 +105,7 @@ export function ConnectorsPopupMenu({
       <PopoverContent
         side="top"
         align="start"
-        sideOffset={10}
+        sideOffset={sideOffset}
         collisionPadding={12}
         avoidCollisions={true}
         sticky="always"
@@ -112,7 +124,7 @@ export function ConnectorsPopupMenu({
           e.stopPropagation();
         }}
         data-testid="connectors-popup-menu"
-        className="w-[min(18.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-2 rounded-[28px] border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-2xl overflow-hidden z-[80]"
+        className="w-[min(20.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-2 rounded-[28px] border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-2xl overflow-hidden z-[80]"
       >
         <div className="px-2.5 py-2 border-b border-[#E0E0E0] dark:border-[#333333] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -132,20 +144,16 @@ export function ConnectorsPopupMenu({
                 <ArrowLeft size={18} strokeWidth={2.1} className="deku-icon-back" />
               </button>
             )}
-            <span className="font-bold text-sm text-[#000000] dark:text-[#FFFFFF] flex items-center gap-1.5 truncate">
+            <span className="font-bold text-sm text-[#000000] dark:text-[#FFFFFF] flex items-center gap-1.5 whitespace-nowrap">
               <Plug size={18} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
-              <span className="truncate">{onlyActive ? 'Active Connectors' : 'Connectors'}</span>
+              <span>{onlyActive ? 'Active Connectors' : 'Connectors'}</span>
             </span>
           </div>
           <button
             type="button"
             data-testid="connectors-manage-button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onOpenStore();
-            }}
-            className="text-[11px] font-semibold text-[#000000] dark:text-[#FFFFFF] hover:underline cursor-pointer shrink-0 px-1.5 py-0.5 rounded-md"
+            onClick={handleOpenStoreClick}
+            className="text-[11px] font-semibold text-[#000000] dark:text-[#FFFFFF] hover:underline cursor-pointer shrink-0 px-1.5 py-0.5 rounded-md whitespace-nowrap"
           >
             Manage +
           </button>
@@ -166,7 +174,7 @@ export function ConnectorsPopupMenu({
             </div>
           ) : (
             visibleItems.map((item) => {
-              const isEnabled = onlyActive ? true : activeConnectors.includes(item.id);
+              const isEnabled = activeConnectors.includes(item.id) || verifiedActiveRecords.some((r) => r.id.toLowerCase() === item.id.toLowerCase());
               const Icon = item.icon;
 
               return (
@@ -248,10 +256,7 @@ export function ConnectorsPopupMenu({
           <button
             type="button"
             data-testid="open-connectors-store-button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenStore();
-            }}
+            onClick={handleOpenStoreClick}
             className="group w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-[#F2F2F2] dark:bg-[#111111] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] transition-colors cursor-pointer"
           >
             <Layers size={16} className="deku-icon-interactive" />

@@ -1970,6 +1970,8 @@ function geminiApiPlugin(): Plugin {
                   messages: inputMessages,
                   systemInstruction: body.systemInstruction,
                   model: body.model || 'gemini-3-flash-preview',
+                  mode: body.mode === 'work' ? 'work' : 'chat',
+                  outputFormat: typeof body.outputFormat === 'string' ? body.outputFormat.trim().slice(0, 32) : undefined,
                   thinkHarder: Boolean(body.thinkHarder),
                   videoSearchContext: sanitizeVideoSearchQueryContext(body.videoSearchContext),
                   signal: abortController.signal,

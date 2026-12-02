@@ -88,8 +88,8 @@ function IconAction({
       title={label}
       aria-label={label}
       className={cn(
-        'flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-2.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/20 active:scale-95',
-        danger && 'text-red-300 hover:bg-red-500/20'
+        'flex h-8 items-center gap-1.5 rounded-full bg-black/5 dark:bg-white/10 px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-black/10 dark:hover:bg-white/20 active:scale-95 cursor-pointer',
+        danger && 'text-red-600 dark:text-red-300 hover:bg-red-500/15 dark:hover:bg-red-500/20'
       )}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -360,17 +360,17 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
   const errorResults = results.filter((item) => item.status === 'error');
 
   return (
-    <div className="is-screen-enter relative flex h-full flex-col bg-black">
-      <header className="relative z-10 flex h-14 shrink-0 items-center px-2">
+    <div className="is-screen-enter relative flex h-full flex-col bg-manus-cream dark:bg-background text-foreground transition-colors">
+      <header className="relative z-10 flex h-14 shrink-0 items-center border-b border-border/60 dark:border-white/[0.06] bg-manus-cream/85 dark:bg-background/85 px-2 backdrop-blur-md">
         <button
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 active:scale-95"
+          className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 cursor-pointer"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold text-white">
+        <h1 className="font-sans absolute left-1/2 -translate-x-1/2 text-[17px] font-semibold text-foreground">
           Images
         </h1>
         <div className="ml-auto flex items-center gap-1.5 pr-2">
@@ -379,11 +379,11 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
               'h-2 w-2 rounded-full',
               engineStatus === 'online' && 'bg-emerald-500',
               engineStatus === 'offline' && 'bg-red-500',
-              engineStatus === 'checking' && 'animate-pulse bg-neutral-500'
+              engineStatus === 'checking' && 'animate-pulse bg-muted-foreground'
             )}
             aria-hidden="true"
           />
-          <span className="text-[11px] text-neutral-500">
+          <span className="text-[11px] text-muted-foreground">
             {engineStatus === 'online' ? 'Engine ready' : engineStatus === 'offline' ? 'Engine offline' : 'Checking'}
           </span>
         </div>
@@ -391,21 +391,21 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
 
       <div className="is-scroll flex-1 overflow-y-auto overscroll-contain px-3 pb-52 pt-1">
         <div className="px-1">
-          <h2 className="text-2xl font-bold tracking-tight text-white">Create an image</h2>
-          <p className="mt-1 text-sm text-neutral-400">
+          <h2 className="font-sans text-2xl font-bold tracking-tight text-foreground">Create an image</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
             Start from an example, or attach a reference and describe your idea.
           </p>
         </div>
 
         {activeTemplate && (
-          <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white">
+          <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-black/5 dark:bg-white/10 px-3 py-1.5 text-xs text-foreground">
             <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Style: {activeTemplate.name}</span>
             <button
               type="button"
               onClick={() => setActiveTemplateId(null)}
               aria-label="Clear style"
-              className="rounded-full p-0.5 text-neutral-400 transition-colors hover:text-white"
+              className="rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -413,13 +413,13 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
         )}
 
         {engineStatus === 'offline' && (
-          <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Image engine unreachable. Generation is paused until the connection is restored.</span>
             <button
               type="button"
               onClick={recheckEngine}
-              className="ml-auto shrink-0 font-semibold underline"
+              className="ml-auto shrink-0 font-semibold underline cursor-pointer"
             >
               Retry
             </button>
@@ -451,12 +451,12 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
         {/* In-flight generations */}
         {pendingResults.length > 0 && (
           <section className="mt-6">
-            <h3 className="mb-2 px-1 text-sm font-semibold text-neutral-300">Generating</h3>
+            <h3 className="font-sans mb-2 px-1 text-sm font-semibold text-foreground/85">Generating</h3>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
               {pendingResults.map((item) => (
                 <div
                   key={item.id}
-                  className="relative overflow-hidden rounded-2xl border border-white/10 bg-neutral-950"
+                  className="relative overflow-hidden rounded-2xl border border-border dark:border-white/10 bg-card dark:bg-neutral-950"
                   style={{ aspectRatio: aspectCss(item.aspectRatio) }}
                 >
                   <div className="is-skeleton absolute inset-0" aria-hidden="true" />
@@ -464,7 +464,7 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
                     type="button"
                     onClick={() => abortRef.current?.abort()}
                     aria-label="Cancel generation"
-                    className="absolute right-2 top-2 rounded-full bg-black/70 p-1.5 text-white transition-transform active:scale-90"
+                    className="absolute right-2 top-2 rounded-full bg-black/70 p-1.5 text-white transition-transform active:scale-90 cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -472,7 +472,7 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
                     <div className="is-progress-track">
                       <div className="is-progress-bar" />
                     </div>
-                    <p className="mt-2 text-xs text-neutral-300">
+                    <p className="mt-2 text-xs text-foreground/85">
                       {PROGRESS_STAGES[progressIndex]}...
                     </p>
                   </div>
@@ -485,17 +485,17 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
         {/* Failed generations with retry */}
         {errorResults.length > 0 && (
           <section className="mt-6">
-            <h3 className="mb-2 px-1 text-sm font-semibold text-neutral-300">Failed</h3>
+            <h3 className="font-sans mb-2 px-1 text-sm font-semibold text-foreground/85">Failed</h3>
             <div className="space-y-2">
               {errorResults.map((item) => (
                 <div
                   key={item.id}
                   className="flex items-center gap-3 rounded-2xl border border-red-500/25 bg-red-500/5 px-3 py-3"
                 >
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs text-neutral-300">{item.prompt}</p>
-                    <p className="mt-0.5 text-[11px] text-red-300">{item.error}</p>
+                    <p className="truncate text-xs text-foreground">{item.prompt}</p>
+                    <p className="mt-0.5 text-[11px] text-red-600 dark:text-red-300">{item.error}</p>
                   </div>
                   <button
                     type="button"
@@ -506,7 +506,7 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
                         imageSize: item.imageSize,
                       })
                     }
-                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3 text-[11px] font-semibold text-black active:scale-95"
+                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-foreground px-3 text-[11px] font-semibold text-background active:scale-95 cursor-pointer"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     <span>Retry</span>
@@ -515,7 +515,7 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
                     type="button"
                     onClick={() => setResults((prev) => prev.filter((r) => r.id !== item.id))}
                     aria-label="Dismiss"
-                    className="shrink-0 rounded-full p-1.5 text-neutral-500 transition-colors hover:text-white"
+                    className="shrink-0 rounded-full p-1.5 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -528,15 +528,15 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
         {/* Session results */}
         {doneResults.length > 0 && (
           <section className="mt-6">
-            <h3 className="mb-2 px-1 text-sm font-semibold text-neutral-300">Your creations</h3>
+            <h3 className="font-sans mb-2 px-1 text-sm font-semibold text-foreground/85">Your creations</h3>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
               {doneResults.map((item) => (
                 <div
                   key={item.id}
-                  className="is-fade-up overflow-hidden rounded-2xl border border-white/10 bg-neutral-950"
+                  className="is-fade-up overflow-hidden rounded-2xl border border-border dark:border-white/10 bg-card dark:bg-neutral-950"
                 >
                   <div
-                    className="relative w-full bg-neutral-900"
+                    className="relative w-full bg-muted dark:bg-neutral-900"
                     style={{ aspectRatio: aspectCss(item.aspectRatio) }}
                   >
                     {item.imageDataUrl && (
@@ -549,7 +549,7 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
                     )}
                   </div>
                   <div className="p-2.5">
-                    <p className="line-clamp-2 text-[11px] leading-snug text-neutral-400">
+                    <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
                       {item.prompt}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -597,14 +597,14 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
         {/* Dedicated image history (separate from chat history) */}
         {history.length > 0 && (
           <section className="mt-6">
-            <h3 className="mb-2 px-1 text-sm font-semibold text-neutral-300">Recent creations</h3>
+            <h3 className="font-sans mb-2 px-1 text-sm font-semibold text-foreground/85">Recent creations</h3>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
               {history.map((record) => (
                 <div key={record.id} className="relative overflow-hidden rounded-xl">
                   <button
                     type="button"
                     onClick={() => handleUseAsReference(record.imageDataUrl)}
-                    className="is-card block w-full overflow-hidden rounded-xl bg-neutral-900"
+                    className="is-card block w-full overflow-hidden rounded-xl bg-muted dark:bg-neutral-900"
                     style={{ aspectRatio: aspectCss(record.aspectRatio) }}
                     aria-label="Use as reference"
                   >

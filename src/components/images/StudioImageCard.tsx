@@ -40,8 +40,8 @@ export const StudioImageCard = React.memo(function StudioImageCard({
       onClick={onClick}
       aria-label={label || alt}
       className={cn(
-        'is-card group relative block w-full overflow-hidden rounded-2xl bg-neutral-900 text-left ring-1 ring-inset ring-white/10 hover:ring-white/20',
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70',
+        'is-card group relative block w-full overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-900 text-left ring-1 ring-inset ring-black/10 dark:ring-white/10 hover:ring-black/20 dark:hover:ring-white/20',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70',
         aspectClass,
         className
       )}
