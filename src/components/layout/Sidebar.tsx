@@ -1088,7 +1088,15 @@ export const Sidebar = React.memo(function Sidebar({
     }
     const touch = e.touches[0];
     const now = Date.now();
-    const drawerWidth = mobileAsideRef.current?.offsetWidth || Math.min(window.innerWidth * 0.68, 290);
+    // Fallback only fires if the ref is momentarily unavailable; mirrors the
+    // 80vw mobile / ~20% desktop drawer widths (62vw on the tablet tier).
+    const drawerWidth =
+      mobileAsideRef.current?.offsetWidth ||
+      (window.innerWidth >= 1024
+        ? Math.min(window.innerWidth * 0.2, 300)
+        : window.innerWidth >= 640
+          ? Math.min(window.innerWidth * 0.62, 320)
+          : window.innerWidth * 0.8);
     sidebarSwipeStartRef.current = {
       x: touch.clientX,
       y: touch.clientY,
@@ -1635,7 +1643,7 @@ export const Sidebar = React.memo(function Sidebar({
         )}
       />
 
-      {/* Expanded Premium ChatGPT-Style Sidebar Drawer (60-70% Mobile / 17-20% Desktop) */}
+      {/* Expanded Premium ChatGPT-Style Sidebar Drawer (80% Mobile / ~20% Desktop) */}
       <aside
         ref={mobileAsideRef}
         data-testid="chatgpt-style-sidebar"
@@ -1659,7 +1667,7 @@ export const Sidebar = React.memo(function Sidebar({
             : undefined
         }
         className={cn(
-          'w-[68vw] min-w-[236px] max-w-[290px] sm:w-[62vw] sm:max-w-[300px] lg:w-[18vw] lg:min-w-[230px] lg:max-w-[264px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 gpu-accelerated overscroll-contain touch-pan-y transition-colors',
+          'w-[80vw] sm:w-[62vw] sm:max-w-[320px] lg:w-[20vw] lg:min-w-[240px] lg:max-w-[300px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 gpu-accelerated overscroll-contain touch-pan-y transition-colors',
           isDraggingDrawer
             ? 'transition-none border-black/[0.12] dark:border-white/[0.14] shadow-[10px_0_28px_rgba(0,0,0,0.42)]'
             : 'transition-[transform,opacity,box-shadow,border-color,background-color,color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
