@@ -105,6 +105,7 @@ import { fetchWorkspaceContextSummary } from '@/lib/workspaceContextService';
 import { Step } from '@/hooks/useAgentTask';
 import { AgentActivityEvent } from '@/lib/agentActivityTracker';
 import { MemoryUpdatedIndicator } from './MemoryUpdatedIndicator';
+import { TypingIndicator } from './TypingIndicator';
 import { gsap } from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -2595,27 +2596,10 @@ export function ChatView({
     return (
       <div className="px-4 sm:px-20 space-y-3 pb-52 sm:pb-56 pt-2">
         {shouldShowThinkingIndicator && (
-          <div
-            data-testid="chat-thinking-indicator"
-            data-reasoning-pulse={isComplexMultiStepReasoning ? 'true' : 'false'}
-            role="status"
-            aria-label={isComplexMultiStepReasoning ? 'AI is reasoning through multiple steps' : 'AI is thinking'}
-            className="chat-thinking-row max-w-3xl mx-auto w-full"
-          >
-            <span
-              className={cn(
-                'chat-thinking-bubble',
-                isComplexMultiStepReasoning && 'chat-thinking-bubble--reasoning'
-              )}
-              aria-hidden="true"
-            >
-              <span className="chat-thinking-dots">
-                <span />
-                <span />
-                <span />
-              </span>
-            </span>
-          </div>
+          <TypingIndicator
+            label="AI is typing..."
+            isReasoning={isComplexMultiStepReasoning}
+          />
         )}
 
       {/* Final Result */}
