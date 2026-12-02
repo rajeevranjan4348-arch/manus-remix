@@ -406,13 +406,23 @@ export async function generateStudioImage(options: StudioGenerationOptions): Pro
   }
 
   let response: Response;
+  const serializedBody = JSON.stringify(body);
   try {
     response = await fetch('/api/image-generation', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: serializedBody,
       signal: options.signal,
     });
+    const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+    if ((response.status === 404 || contentType.includes('text/html')) && !options.signal?.aborted) {
+      response = await fetch('/.netlify/functions/image-generation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: serializedBody,
+        signal: options.signal,
+      });
+    }
   } catch (err: any) {
     if (err && err.name === 'AbortError') throw err;
     throw new Error('Could not reach the image engine. Check your connection and try again.');
@@ -420,7 +430,10 @@ export async function generateStudioImage(options: StudioGenerationOptions): Pro
 
   let payload: any = null;
   try {
-    payload = await response.json();
+    const finalContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+    if (finalContentType.includes('application/json')) {
+      payload = await response.json();
+    }
   } catch {
     payload = null;
   }
@@ -435,12 +448,22 @@ export async function generateStudioImage(options: StudioGenerationOptions): Pro
 
 /** Lightweight availability probe for the connection status indicator. */
 export async function checkImageEngineHealth(): Promise<boolean> {
-  try {
-    const response = await fetch('/api/health', { cache: 'no-store' });
-    return response.ok;
-  } catch {
-    return false;
+  for (const endpoint of ['/api/image-generation', '/.netlify/functions/image-generation']) {
+    try {
+      const response = await fetch(endpoint, { cache: 'no-store', headers: { Accept: 'application/json' } });
+      const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+      if (response.ok && contentType.includes('application/json')) {
+        const data = await response.json().catch(() => null);
+        if (data && typeof data === 'object' && 'available' in data) {
+          return Boolean(data.available);
+        }
+        return true;
+      }
+    } catch {
+      // Try next endpoint
+    }
   }
+  return false;
 }
 
 /* ------------------------------------------------------------------ */

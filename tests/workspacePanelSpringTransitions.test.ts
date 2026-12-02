@@ -130,6 +130,10 @@ describe('Workspace Panel Spring-Based Open/Close Transitions', () => {
     const sidebarSrc = readSource('src/components/layout/Sidebar.tsx');
     expect(sidebarSrc).toContain('workspace-drawer-spring-left');
     expect(sidebarSrc).toContain('data-spring-transition="true"');
+    expect(sidebarSrc).toContain('data-framer-spring="true"');
+    expect(sidebarSrc).toContain('WORKSPACE_LEFT_SHEET_SPRING_VARIANTS');
+    expect(sidebarSrc).toContain('<motion.aside');
+    expect(sidebarSrc).toContain('useReducedMotion()');
 
     const cssSrc = readSource('src/index.css');
     const motionSrc = readSource('src/manus-motion.css');

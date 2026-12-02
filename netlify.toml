@@ -7,156 +7,187 @@
   from = "/api/auth/session"
   to = "/.netlify/functions/auth-session"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/image-generation"
   to = "/.netlify/functions/image-generation"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/capabilities/*"
   to = "/.netlify/functions/capabilities"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/gemini/image"
   to = "/.netlify/functions/image-generation"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/gemini/*"
   to = "/.netlify/functions/agent"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/ai/*"
   to = "/.netlify/functions/agent"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/agent/status"
   to = "/.netlify/functions/agent-status"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/health"
   to = "/.netlify/functions/health"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/web-search"
   to = "/.netlify/functions/web-search"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/visual-search"
   to = "/.netlify/functions/web-search"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/realtime*"
   to = "/.netlify/functions/realtime"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/rtie/*"
   to = "/.netlify/functions/realtime"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/permissions/*"
   to = "/.netlify/functions/permissions"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/checkpoints/*"
   to = "/.netlify/functions/checkpoints"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/workspace/integrations"
   to = "/.netlify/functions/workspace-integrations"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/connectors"
   to = "/.netlify/functions/connectors"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/connectors/*"
   to = "/.netlify/functions/connectors"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/study/*"
   to = "/.netlify/functions/study"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/attachments/*"
   to = "/.netlify/functions/attachments"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/geocode"
   to = "/.netlify/functions/geocode"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/sandbox/*"
   to = "/.netlify/functions/sandbox"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/browser/*"
   to = "/.netlify/functions/browser"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/tasks/*"
   to = "/.netlify/functions/tasks"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/multi-agent/*"
   to = "/.netlify/functions/multi-agent"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/skills/*"
   to = "/.netlify/functions/skills"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/scheduler/*"
   to = "/.netlify/functions/scheduler"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/rag/*"
   to = "/.netlify/functions/rag"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/webhooks/*"
   to = "/.netlify/functions/webhooks"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/mcp/*"
   to = "/.netlify/functions/mcp"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/sync/*"
   to = "/.netlify/functions/sync"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/transcribe"
   to = "/.netlify/functions/transcribe"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/*"

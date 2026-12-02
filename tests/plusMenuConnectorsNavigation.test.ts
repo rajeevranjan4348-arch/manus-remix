@@ -129,7 +129,11 @@ describe('PlusMenu & Connectors Strict Component Separation', () => {
     expect(connectorsSrc).toContain('PLUS_MENU_FEATURES.map((feature) => feature.id.toLowerCase())');
     expect(connectorsSrc).toContain('!BUILTIN_FEATURE_IDS.has(');
 
-    // Dedicated Back button and event propagation protection
+    // Dedicated Back button, PopoverAnchor (no colliding PopoverTrigger), and transition-safe outside-tap guard
+    expect(connectorsSrc).toContain('PopoverAnchor');
+    expect(connectorsSrc).not.toContain('PopoverTrigger');
+    expect(connectorsSrc).toContain('onPointerDownOutside');
+    expect(connectorsSrc).toContain('onInteractOutside');
     expect(connectorsSrc).toContain('data-testid="connectors-popup-back-button"');
     expect(connectorsSrc).toContain('e.stopPropagation()');
   });
@@ -154,8 +158,8 @@ describe('PlusMenu & Connectors Strict Component Separation', () => {
       // No racy setTimeout navigation hacks
       expect(src).not.toContain('setTimeout(() => setIsConnectorsMenuOpen(true)');
 
-      // ConnectorsPopupMenu must NEVER receive tool props
-      const connectorsTagMatch = src.match(/<ConnectorsPopupMenu[\s\S]*?\/>/);
+      // ConnectorsPopupMenu must NEVER receive tool props and must display full Connectors list
+      const connectorsTagMatch = src.match(/<ConnectorsPopupMenu[\s\S]*?<\/ConnectorsPopupMenu>/);
       expect(connectorsTagMatch).not.toBeNull();
       const connectorsTag = connectorsTagMatch![0];
       expect(connectorsTag).not.toContain('onSelectTool');
@@ -163,6 +167,7 @@ describe('PlusMenu & Connectors Strict Component Separation', () => {
       expect(connectorsTag).not.toContain('thinkingEnabled');
       expect(connectorsTag).not.toContain('deepResearchEnabled');
       expect(connectorsTag).not.toContain('studyModeEnabled');
+      expect(connectorsTag).not.toContain('onlyActive={true}');
       expect(connectorsTag).toContain('onBack=');
     }
   });

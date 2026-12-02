@@ -269,8 +269,7 @@ function AppContent() {
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
       (window as any).requestIdleCallback(() => configureHighQualityTTS());
     } else {
-      const timer = setTimeout(() => configureHighQualityTTS(), 250);
-      return () => clearTimeout(timer);
+      setTimeout(() => configureHighQualityTTS(), 250);
     }
   }, []);
 
@@ -505,6 +504,10 @@ function AppContent() {
     }
   }, [startBuilding, startTask, navigate]);
 
+  const handleSelectTask = useCallback((id: string) => {
+    navigate(`/task/${id}`);
+  }, [navigate]);
+
   const handleReset = useCallback(() => {
     setActivePanel(null);
     resetBuilder();
@@ -541,29 +544,6 @@ function AppContent() {
     openWorkspacePanel('analytics');
   }, [openWorkspacePanel]);
 
-  // Stable identities so React.memo children (Topbar, HistoryPanel) are not
-  // re-rendered on every streamed token.
-  const handleSelectTask = useCallback((id: string) => {
-    navigate(`/task/${id}`);
-  }, [navigate]);
-
-  const handleNavigateHome = useCallback(() => {
-    navigate('/');
-  }, [navigate]);
-
-  const handleNavigateSettings = useCallback(() => {
-    navigate('/settings');
-  }, [navigate]);
-
-  const handleHistorySelectTask = useCallback((id: string) => {
-    setActivePanel(null);
-    navigate(`/task/${id}`);
-  }, [navigate]);
-
-  const handleRunPromptInChat = useCallback((prompt: string) => {
-    void handleStartTask(prompt);
-  }, [handleStartTask]);
-
   const activeTaskInfo = useMemo(() => ({
     taskId: agentTask.taskId,
     prompt: agentTask.currentTask?.prompt,
@@ -587,7 +567,10 @@ function AppContent() {
   const hasSentMessage = !isHomePage || isWebsiteActive || Boolean(agentTask.currentTask) || agentTask.messages.length > 0 || agentTask.isLoading;
 
   return (
-    <div className="flex h-[100dvh] h-[var(--app-viewport-height,100dvh)] w-full max-w-full bg-background overflow-hidden">
+    <div
+      style={{ height: 'var(--app-viewport-height, 100dvh)' }}
+      className="flex h-[100dvh] w-full max-w-full bg-background overflow-hidden"
+    >
       <Sidebar 
         isOpen={isSidebarOpen} 
         onToggle={handleToggleSidebar} 
@@ -602,7 +585,7 @@ function AppContent() {
         isSettingsActive={isSettingsOpen || location.pathname.startsWith('/settings')}
         activeTaskId={location.pathname.startsWith('/task/') ? location.pathname.split('/')[2] : undefined}
       />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
         {gmpQuotaExceeded && (
           <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
             <span>
@@ -630,9 +613,9 @@ function AppContent() {
             showNewTask={hasSentMessage}
           />
         )}
-        <main className="flex-1 overflow-hidden relative transition-colors duration-150 ease-out">
+        <main className="flex-1 min-h-0 overflow-hidden relative transition-colors duration-150 ease-out">
           {isWebsiteActive ? (
-            <div className="w-full h-full manus-transition-enter gpu-accelerated">
+            <div className="w-full h-full min-h-0 manus-transition-enter">
               <Suspense fallback={<RouteLoadingFallback />}>
                 <WebsiteBuilderView
                   websiteName={websiteTask?.websiteName || 'Website'}
@@ -647,7 +630,7 @@ function AppContent() {
           ) : (
             <div
               key={location.pathname.startsWith('/task/') ? '/task' : location.pathname}
-              className="w-full h-full manus-transition-enter gpu-accelerated"
+              className="w-full h-full min-h-0 manus-transition-enter"
             >
               <ErrorBoundary>
                 <Suspense fallback={<RouteLoadingFallback />}>
@@ -665,31 +648,31 @@ function AppContent() {
                     <Route 
                       path="/settings" 
                       element={
-                        <SettingsModal isOpen={true} onClose={handleNavigateHome} onBack={handleNavigateHome} />
+                        <SettingsModal isOpen={true} onClose={() => navigate('/')} onBack={() => navigate('/')} />
                       } 
                     />
                     <Route 
                       path="/settings/voice" 
                       element={
-                        <AndroidVoiceSettings onBack={handleNavigateSettings} />
+                        <AndroidVoiceSettings onBack={() => navigate('/settings')} />
                       } 
                     />
                     <Route 
                       path="/settings/connectors" 
                       element={
-                        <AndroidConnectorsSettings onBack={handleNavigateSettings} />
+                        <AndroidConnectorsSettings onBack={() => navigate('/settings')} />
                       } 
                     />
                     <Route 
                       path="/chat" 
                       element={
-                        <MyAIChat onBack={handleNavigateHome} />
-                      }
+                        <MyAIChat onBack={() => navigate('/')} />
+                      } 
                     />
-                    <Route
-                      path="/my-ai"
+                    <Route 
+                      path="/my-ai" 
                       element={
-                        <MyAIChat onBack={handleNavigateHome} />
+                        <MyAIChat onBack={() => navigate('/')} />
                       } 
                     />
                     <Route
@@ -705,7 +688,7 @@ function AppContent() {
                       element={
                         <ScheduledTasksPage
                           onOpenSidebar={handleToggleSidebar}
-                          onRunPromptInChat={handleRunPromptInChat}
+                          onRunPromptInChat={(prompt) => void handleStartTask(prompt)}
                         />
                       }
                     />
@@ -725,7 +708,10 @@ function AppContent() {
             isOpen={isHistoryOpen} 
             onClose={closeWorkspacePanel}
             initialTab={historyInitialTab}
-            onSelectTask={handleHistorySelectTask}
+            onSelectTask={(id) => {
+              setActivePanel(null);
+              navigate(`/task/${id}`);
+            }}
           />
         </Suspense>
       )}

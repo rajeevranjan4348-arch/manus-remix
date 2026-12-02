@@ -136,7 +136,12 @@ export function formatModelDisplayName(modelId?: string | null): string | null {
 
   const normalized = withoutNamespace.toLowerCase();
   const knownAliases: Record<string, string> = {
+    'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+    'gemini-4-neon': 'Gemini 4 Neon',
+    'gemini-4-carbon': 'Gemini 4 Carbon',
     'gemini-3-flash-preview': 'Gemini 3 Flash Preview',
+    'gemini-3.1-flash-lite-preview': 'Gemini 3.1 Flash Lite',
+    'gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite',
     'gemini-3.1-pro-preview': 'Gemini 3.1 Pro Preview',
     'gemini-2.5-flash': 'Gemini 2.5 Flash',
     'gemini-2.5-pro': 'Gemini 2.5 Pro',

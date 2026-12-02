@@ -144,7 +144,6 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'general');
   const [isExporting, setIsExporting] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [showAndroidView, setShowAndroidView] = useState(false);
   const [micStatus, setMicStatus] = useState<PermissionState>('prompt');
   const [cameraStatus, setCameraStatus] = useState<PermissionState>('prompt');
   const [showMicHelpModal, setShowMicHelpModal] = useState(false);
@@ -210,10 +209,11 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     return () => window.removeEventListener('manus_open_settings', handleOpenSettingsEvent);
   }, []);
 
-  // Close on Escape key
+  // Close on Escape key only while modal is open
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape') {
         onClose();
       }
     };
@@ -321,10 +321,6 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     { id: 'about', label: 'About', icon: Info },
   ];
 
-  // if (showAndroidView) {
-  //   return <AndroidGeneralSettings onBack={() => setShowAndroidView(false)} isOpen={isOpen} />;
-  // }
-
   return (
     <AnimatePresence>
       {isOpen && (
@@ -375,20 +371,13 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
               </h2>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                onClick={() => setShowAndroidView(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
-                title="Switch to Android 15 Edge-to-Edge Settings View"
-              >
-                <Smartphone size={14} />
-                <span>Android 15 View</span>
-              </button>
               <button 
+                type="button"
                 onClick={onClose}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
                 aria-label="Close"
               >
-                <X size={16} />
+                <X size={18} className="deku-icon-interactive" />
               </button>
             </div>
           </div>
@@ -426,7 +415,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       aria-hidden="true"
                     />
                   )}
-                  <Icon size={14} className="relative z-10 shrink-0" />
+                  <Icon size={17} className="relative z-10 shrink-0 deku-icon-interactive" />
                   <span className="relative z-10">{tab.label}</span>
                 </motion.button>
               );
@@ -463,7 +452,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                               : "border-border/60 hover:border-border text-muted-foreground hover:text-foreground bg-card/50"
                           )}
                         >
-                          <Icon size={14} />
+                          <Icon size={16} className="shrink-0 deku-icon-interactive" />
                           <span>{item.label}</span>
                         </button>
                       );
@@ -495,7 +484,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                               ))}
                             </span>
                             <span className="flex-1">{combo.label}</span>
-                            {selected && <Check size={14} className="text-foreground" />}
+                            {selected && <Check size={13} className="text-foreground" />}
                           </button>
                         );
                       })}
@@ -545,7 +534,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                               <p className="text-xs font-medium leading-tight text-foreground">{option.label}</p>
                               <p className="text-[10px] text-muted-foreground truncate">{option.description}</p>
                             </div>
-                            {isSelected && <Check size={14} className="text-foreground shrink-0" />}
+                            {isSelected && <Check size={13} className="text-foreground shrink-0" />}
                           </button>
                         );
                       })}
@@ -807,7 +796,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                         onClick={() => setActiveTab('connectors')}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border/70 hover:bg-muted text-xs font-medium transition-colors cursor-pointer shrink-0"
                       >
-                        <Github size={14} />
+                        <Github size={13} />
                         <span>Browse Repositories</span>
                       </button>
                     </div>
@@ -1317,7 +1306,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                     <div>
                       <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
                         Voice Input Language (Voice-to-Text)
-                        <Globe size={14} className="text-muted-foreground" />
+                        <Globe size={13} className="text-muted-foreground" />
                       </p>
                       <p className="text-[11px] text-muted-foreground">
                         Select your preferred spoken language for dictating prompts and voice messaging
@@ -1800,12 +1789,12 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       disabled={isExporting}
                       className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-border/80 hover:border-foreground/30 text-xs font-medium text-foreground bg-muted/30 hover:bg-muted/60 transition-colors cursor-pointer"
                     >
-                      <Download size={14} className="text-muted-foreground" />
+                      <Download size={13} className="text-muted-foreground" />
                       <span>Export Backup</span>
                     </button>
 
                     <label className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-border/80 hover:border-foreground/30 text-xs font-medium text-foreground bg-muted/30 hover:bg-muted/60 transition-colors cursor-pointer">
-                      <Upload size={14} className="text-muted-foreground" />
+                      <Upload size={13} className="text-muted-foreground" />
                       <span>Restore Backup</span>
                       <input
                         type="file"

@@ -3400,6 +3400,10 @@ select,
   transition-timing-function: var(--manus-spring-panel, var(--manus-motion-ease, cubic-bezier(0.22, 1.14, 0.36, 1)));
 }
 
+.workspace-drawer-spring-left[data-framer-spring="true"] {
+  animation: none;
+}
+
 .workspace-sheet-spring-left[data-state="closed"] {
   animation: workspace-sheet-spring-out-left 115ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }

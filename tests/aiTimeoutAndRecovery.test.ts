@@ -24,7 +24,7 @@ describe('AI Response Timeout & Production-Grade Stream Reliability', () => {
     it('normalizes legacy and deprecated aliases into a bounded 3-model active Gemini waterfall', () => {
       const models1 = resolveCandidateModels('gemini-flash-latest');
       expect(models1).toEqual([
-        'gemini-2.5-flash',
+        'gemini-4-hydrogen',
         'gemini-3-flash-preview',
         'gemini-3.1-flash-lite-preview',
       ]);

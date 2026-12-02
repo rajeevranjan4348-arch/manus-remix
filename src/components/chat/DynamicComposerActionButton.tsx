@@ -220,7 +220,7 @@ export function DynamicComposerActionButton({
             : 'opacity-0 scale-75 pointer-events-none'
         )}
       >
-        <LiveVoiceWaveformIcon size={20} />
+        <LiveVoiceWaveformIcon size={21} className="deku-icon-interactive" />
       </span>
 
       {/* Send Upward-Arrow Icon (text or attachment ready state) */}
@@ -234,7 +234,7 @@ export function DynamicComposerActionButton({
         )}
       >
         <ArrowUp
-          size={18}
+          size={20}
           strokeWidth={2.5}
           className="font-bold shrink-0 transition-transform duration-150 ease-out group-hover:-translate-y-0.5"
         />
@@ -250,7 +250,7 @@ export function DynamicComposerActionButton({
             : 'opacity-0 scale-75 pointer-events-none'
         )}
       >
-        <Square size={14} fill="currentColor" className="shrink-0" />
+        <Square size={14} fill="currentColor" strokeWidth={2.4} className="shrink-0" />
       </span>
     </button>
   );

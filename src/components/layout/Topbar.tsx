@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Check, Sparkles, Zap, Brain, Cpu, FileText, FileCode, Braces } from 'lucide-react';
+import { Check, Sparkles, Zap, Brain, Cpu, MessageSquare, Briefcase, FileText, FileCode, Braces } from 'lucide-react';
 import { ChevronDown, PanelLeft, Settings as Settings2, SquarePen, MoreVertical, History } from 'pulsoicon-react';
 import { RobotHead } from 'robot-heads';
 import { toast } from 'sonner';
@@ -53,6 +53,14 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
     } catch {}
     return 'manus-1.6-lite';
   });
+  const [activeMode, setActiveMode] = useState<'chat' | 'work'>(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem('manus_chat_work_mode') === 'work' ? 'work' : 'chat';
+      }
+    } catch {}
+    return 'chat';
+  });
   const [isOpen, setIsOpen] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [robotSettings, setRobotSettings] = useState(() => getSettings());
@@ -77,7 +85,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
   }, []);
 
   useEffect(() => {
-    if (robotSettings.robotPaused) return;
+    if (isAtHome || robotSettings.robotPaused) return;
     let stepIndex = 0;
     let timerId: number;
 
@@ -92,19 +100,25 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
     scheduleNextExpression();
     return () => window.clearTimeout(timerId);
-  }, [robotSettings.robotPaused]);
+  }, [isAtHome, robotSettings.robotPaused]);
 
   useEffect(() => {
+    if (!showOverflowMenu) return;
     function handlePointerOutside(event: PointerEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setShowOverflowMenu(false);
       }
     }
-    if (showOverflowMenu) {
-      document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setShowOverflowMenu(false);
+      }
     }
+    document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('pointerdown', handlePointerOutside);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [showOverflowMenu]);
 
@@ -124,10 +138,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
           if (state === 'searching') setGenerationText('Searching...');
           else if (state === 'working') setGenerationText('Building...');
           else setGenerationText('Deku is typing...');
-        } else {
-          // Every non-busy state (idle, happy, error, listening, sleeping) has to
-          // clear the indicator. Listing only a subset left it on screen for the
-          // whole dictation session.
+        } else if (['idle', 'happy', 'error'].includes(state)) {
           setIsGenerating(false);
         }
       }
@@ -140,13 +151,22 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       }
     };
 
+    const handleModeChanged = (e: Event) => {
+      const nextMode = (e as CustomEvent).detail;
+      if (nextMode === 'chat' || nextMode === 'work') {
+        setActiveMode((prev) => (prev === nextMode ? prev : nextMode));
+      }
+    };
+
     window.addEventListener('manus_settings_updated', handleSettingsUpdate);
     window.addEventListener('manus_robot_state_change', handleRobotStateChange);
     window.addEventListener('manus_agent_generating', handleGeneratingEvent);
+    window.addEventListener('manus_mode_changed', handleModeChanged);
     return () => {
       window.removeEventListener('manus_settings_updated', handleSettingsUpdate);
       window.removeEventListener('manus_robot_state_change', handleRobotStateChange);
       window.removeEventListener('manus_agent_generating', handleGeneratingEvent);
+      window.removeEventListener('manus_mode_changed', handleModeChanged);
     };
   }, []);
 
@@ -157,8 +177,17 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
     document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
-    return () => document.removeEventListener('pointerdown', handlePointerOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen]);
 
   const handleRobotTap = () => {
@@ -180,18 +209,18 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
   const currentModel = MODELS.find(m => m.id === selectedModel) || MODELS[0];
 
-  // NOTE: Chat/Work mode switching is owned exclusively by the Home screen
-  // (`manus_chat_work_mode` + `handleChatWorkMode` in src/pages/Home.tsx).
-  // Do not reintroduce a parallel mode toggle here — duplicate owners of the
-  // same persisted flag caused desynced active-tab state and composer jumps.
-
   const handleSelectModel = (id: string, name: string) => {
     setSelectedModel(id);
-    try {
-      localStorage.setItem('selected_manus_model', id);
-    } catch {}
+    localStorage.setItem('selected_manus_model', id);
     setIsOpen(false);
     toast.success(`Switched to ${name}`);
+  };
+
+  const handleToggleMode = (mode: 'chat' | 'work') => {
+    setActiveMode(mode);
+    localStorage.setItem('manus_chat_work_mode', mode);
+    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
+    toast.success(`Switched to ${mode === 'chat' ? 'Chat Mode 💬' : 'Work Mode 💼'}`);
   };
 
   const ActiveModelIcon = currentModel.icon;
@@ -213,7 +242,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             title="Open sidebar"
             aria-label="Open sidebar"
           >
-            <PanelLeft size={22} strokeWidth={2.5} />
+            <PanelLeft size={22} strokeWidth={2.4} />
           </button>
         )}
       </div>
@@ -229,9 +258,9 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             className="flex items-center gap-2 bg-[#FFFFFF] dark:bg-[#141414] border border-[#E4E4E4] dark:border-white/[0.12] hover:border-[#000000]/40 dark:hover:border-white/30 px-3.5 py-1.5 rounded-full shadow-xs hover:shadow-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:-translate-y-[0.5px] active:scale-[0.98] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer text-[#000000] dark:text-[#FFFFFF] group whitespace-nowrap"
             title="Select AI Model"
           >
-            <ActiveModelIcon size={14} strokeWidth={2.3} className="shrink-0 text-foreground/80 transition-transform duration-150 group-hover:scale-105" />
+            <ActiveModelIcon size={16} strokeWidth={2.2} className="deku-icon-interactive shrink-0 text-foreground/80" />
             <span className="text-sm font-semibold tracking-tight">{currentModel.name}</span>
-            <ChevronDown size={16} strokeWidth={2.5} className={`text-[#777777] dark:text-[#AAAAAA] transition-transform duration-200 ease-out ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown size={16} strokeWidth={2.2} data-open={isOpen ? 'true' : 'false'} className="deku-icon-chevron text-[#777777] dark:text-[#AAAAAA]" />
           </button>
 
           {/* Subtle Typing Indicator Chip */}
@@ -279,7 +308,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                           }`}
                         >
                           <div className={`p-2 rounded-lg shrink-0 transition-colors duration-150 ${isSelected ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground group-hover:text-foreground'}`}>
-                            <Icon size={18} strokeWidth={2.3} className="manus-icon-spring" />
+                            <Icon size={17} strokeWidth={2.3} className="manus-icon-spring" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-1.5">
@@ -291,7 +320,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                             <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">{model.desc}</p>
                           </div>
                           {isSelected && (
-                            <Check size={16} className="manus-tag-pop text-primary shrink-0 self-center ml-1" />
+                            <Check size={16} strokeWidth={2.5} className="manus-tag-pop text-primary shrink-0 self-center ml-1" />
                           )}
                         </button>
                       );
@@ -339,23 +368,6 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       <div className="flex items-center gap-2 z-20 shrink-0">
         {isChatPage && (
           <>
-          {onExport && (
-            <button
-              type="button"
-              data-testid="topbar-save-as-pdf-button"
-              onClick={() => {
-                setShowOverflowMenu(false);
-                onExport('pdf');
-              }}
-              className="manus-touch-target h-11 sm:h-9 px-3 rounded-full flex items-center justify-center gap-1.5 bg-white dark:bg-[#171719] text-foreground border border-[#E4E4E4] dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95 text-xs font-semibold"
-              title="Save as PDF"
-              aria-label="Save as PDF"
-            >
-              <FileText size={16} className="shrink-0" />
-              <span className="hidden sm:inline">Save as PDF</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => {
@@ -368,11 +380,11 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                 window.location.href = '/';
               }
             }}
-            className="manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white dark:bg-[#171719] text-foreground border border-[#E4E4E4] dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
+            className="manus-touch-target group h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white dark:bg-[#171719] text-foreground border border-[#E4E4E4] dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
             title="New chat"
             aria-label="New chat"
           >
-            <SquarePen size={18} strokeWidth={2.25} />
+            <SquarePen size={20} strokeWidth={2.1} className="deku-icon-interactive" />
           </button>
 
           <div className="relative" ref={menuRef}>
@@ -387,12 +399,12 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                 preloadSettingsModal();
               }}
               onClick={() => setShowOverflowMenu(prev => !prev)}
-              className="manus-touch-target h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white dark:bg-[#171719] text-foreground border border-[#E4E4E4] dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
+              className="manus-touch-target group h-11 w-11 sm:h-9 sm:w-9 rounded-full flex items-center justify-center bg-white dark:bg-[#171719] text-foreground border border-[#E4E4E4] dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95"
               title="Chat options"
               aria-label="Chat options"
               aria-expanded={showOverflowMenu}
             >
-              <MoreVertical size={18} strokeWidth={2.25} />
+              <MoreVertical size={20} strokeWidth={2.1} className="deku-icon-interactive" />
             </button>
 
             <AnimatePresence>
@@ -415,9 +427,9 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                         window.location.href = '/';
                       }
                     }}
-                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
+                    className="group w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                   >
-                    <SquarePen size={16} />
+                    <SquarePen size={17} className="deku-icon-interactive shrink-0" />
                     <span>New chat</span>
                   </button>
 
@@ -432,10 +444,10 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                           setShowOverflowMenu(false);
                           onExport('pdf');
                         }}
-                        className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
+                        className="group w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
-                          <FileText size={16} />
+                          <FileText size={16} className="deku-icon-interactive shrink-0" />
                           <span>Export as PDF</span>
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground">.pdf</span>
@@ -446,10 +458,10 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                           setShowOverflowMenu(false);
                           onExport('markdown');
                         }}
-                        className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
+                        className="group w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
-                          <FileCode size={16} />
+                          <FileCode size={16} className="deku-icon-interactive shrink-0" />
                           <span>Export as Markdown</span>
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground">.md</span>
@@ -460,10 +472,10 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                           setShowOverflowMenu(false);
                           onExport('json');
                         }}
-                        className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
+                        className="group w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
-                          <Braces size={16} />
+                          <Braces size={16} className="deku-icon-interactive shrink-0" />
                           <span>Export as JSON</span>
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground">.json</span>
@@ -478,9 +490,9 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                         setShowOverflowMenu(false);
                         onOpenHistory();
                       }}
-                      className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
+                      className="group w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                     >
-                      <History size={16} />
+                      <History size={17} className="deku-icon-interactive shrink-0" />
                       <span>Chat history</span>
                     </button>
                   )}
@@ -492,9 +504,9 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                         setShowOverflowMenu(false);
                         onOpenSettings();
                       }}
-                      className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
+                      className="group w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                     >
-                      <Settings2 size={16} />
+                      <Settings2 size={17} className="deku-icon-gear shrink-0" />
                       <span>Settings</span>
                     </button>
                   )}

@@ -2002,11 +2002,19 @@ function geminiApiPlugin(): Plugin {
                 if (!clientAborted && !res.writableEnded) {
                   const durationMs = Math.max(1, Date.now() - streamStartedAt);
                   const finalExecutionMetadata = sanitizeExecutionMetadata(capturedExecutionMetadata);
-                  streamCircuitBreaker.recordSuccess();
-                  console.info(`[AI Stream] reqId=${requestId} status=completed durationMs=${durationMs}`);
-                  safeWrite(`data: ${JSON.stringify({ type: 'finish', finishReason: 'stop', requestId, durationMs, executionMetadata: finalExecutionMetadata, ...(capturedUsage ? { usage: capturedUsage } : {}) })}\n\n`);
-                  safeWrite('data: [DONE]\n\n');
-                  res.end();
+                  if (!hasEmittedDeltas) {
+                    const emptyMsg = 'No response received from the AI service. Please try again.';
+                    safeWrite(`data: ${JSON.stringify({ type: 'error', error: emptyMsg, requestId })}\n\n`);
+                    safeWrite(`data: ${JSON.stringify({ type: 'finish', finishReason: 'error', error: emptyMsg, requestId, durationMs, executionMetadata: finalExecutionMetadata })}\n\n`);
+                    safeWrite('data: [DONE]\n\n');
+                    res.end();
+                  } else {
+                    streamCircuitBreaker.recordSuccess();
+                    console.info(`[AI Stream] reqId=${requestId} status=completed durationMs=${durationMs}`);
+                    safeWrite(`data: ${JSON.stringify({ type: 'finish', finishReason: 'stop', requestId, durationMs, executionMetadata: finalExecutionMetadata, ...(capturedUsage ? { usage: capturedUsage } : {}) })}\n\n`);
+                    safeWrite('data: [DONE]\n\n');
+                    res.end();
+                  }
                 }
               } catch (streamErr: any) {
                 if (!clientAborted && !hasEmittedDeltas) {

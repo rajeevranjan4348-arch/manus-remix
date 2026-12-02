@@ -1,8 +1,8 @@
 import React from 'react';
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
-  PopoverTrigger,
 } from '@/components/ui/popover';
 import {
   ArrowLeft,
@@ -49,6 +49,14 @@ export function ConnectorsPopupMenu({
   onBack,
   children,
 }: ConnectorsPopupMenuProps) {
+  const openedAtRef = React.useRef<number>(0);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      openedAtRef.current = Date.now();
+    }
+  }, [isOpen]);
+
   const verifiedActiveRecords = React.useMemo(
     () =>
       (activeConnectorRecords || []).filter((record) => {
@@ -74,13 +82,13 @@ export function ConnectorsPopupMenu({
   return (
     <Popover open={isOpen} onOpenChange={onOpenChange}>
       {children ? (
-        <PopoverTrigger asChild>
+        <PopoverAnchor asChild>
           {children}
-        </PopoverTrigger>
+        </PopoverAnchor>
       ) : (
-        <PopoverTrigger asChild>
+        <PopoverAnchor asChild>
           <span className="inline-block w-0 h-0 opacity-0 pointer-events-none" aria-hidden="true" />
-        </PopoverTrigger>
+        </PopoverAnchor>
       )}
       <PopoverContent
         side="top"
@@ -90,6 +98,19 @@ export function ConnectorsPopupMenu({
         avoidCollisions={true}
         sticky="always"
         onOpenAutoFocus={(e) => e.preventDefault()}
+        onPointerDownOutside={(e) => {
+          if (Date.now() - openedAtRef.current < 160) {
+            e.preventDefault();
+          }
+        }}
+        onInteractOutside={(e) => {
+          if (Date.now() - openedAtRef.current < 160) {
+            e.preventDefault();
+          }
+        }}
+        onEscapeKeyDown={(e) => {
+          e.stopPropagation();
+        }}
         data-testid="connectors-popup-menu"
         className="w-[min(18.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-2 rounded-[28px] border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF] dark:bg-[#171717] text-[#000000] dark:text-[#FFFFFF] shadow-2xl overflow-hidden z-[80]"
       >
@@ -100,18 +121,19 @@ export function ConnectorsPopupMenu({
                 type="button"
                 data-testid="connectors-popup-back-button"
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   onBack();
                 }}
-                className="manus-touch-target w-7 h-7 rounded-full flex items-center justify-center text-[#555555] dark:text-[#B5B5B5] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-colors cursor-pointer shrink-0"
+                className="group manus-touch-target w-8 h-8 rounded-full flex items-center justify-center text-[#555555] dark:text-[#B5B5B5] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-colors cursor-pointer shrink-0"
                 title="Back"
                 aria-label="Back"
               >
-                <ArrowLeft size={16} />
+                <ArrowLeft size={18} strokeWidth={2.1} className="deku-icon-back" />
               </button>
             )}
             <span className="font-bold text-sm text-[#000000] dark:text-[#FFFFFF] flex items-center gap-1.5 truncate">
-              <Plug size={16} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+              <Plug size={18} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
               <span className="truncate">{onlyActive ? 'Active Connectors' : 'Connectors'}</span>
             </span>
           </div>
@@ -119,6 +141,7 @@ export function ConnectorsPopupMenu({
             type="button"
             data-testid="connectors-manage-button"
             onClick={(e) => {
+              e.preventDefault();
               e.stopPropagation();
               onOpenStore();
             }}
@@ -171,7 +194,7 @@ export function ConnectorsPopupMenu({
                         item.iconBg
                       )}
                     >
-                      <Icon size={16} />
+                      <Icon size={18} />
                     </div>
                     <div className="flex flex-col min-w-0">
                       <span className="font-semibold text-xs tracking-tight truncate">{item.name}</span>
@@ -190,11 +213,11 @@ export function ConnectorsPopupMenu({
                           onOpenChange(false);
                           onOpenConfigModal(item.id);
                         }}
-                        className="p-1 text-[#777777] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] rounded-lg transition-colors cursor-pointer"
+                        className="group/gear p-1.5 text-[#777777] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] rounded-lg transition-colors cursor-pointer"
                         title={`Configure ${item.name}`}
                         aria-label={`Configure ${item.name}`}
                       >
-                        <Settings size={14} />
+                        <Settings size={16} className="deku-icon-gear" />
                       </button>
                     )}
                     <button
@@ -211,7 +234,7 @@ export function ConnectorsPopupMenu({
                           : 'border-[#E0E0E0] dark:border-[#333333]'
                       )}
                     >
-                      {isEnabled && <Check size={12} />}
+                      {isEnabled && <Check size={12} strokeWidth={3} className="deku-icon-pop" />}
                     </button>
                   </div>
                 </div>
@@ -229,9 +252,9 @@ export function ConnectorsPopupMenu({
               e.stopPropagation();
               onOpenStore();
             }}
-            className="w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-[#F2F2F2] dark:bg-[#111111] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] transition-colors cursor-pointer"
+            className="group w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-[#F2F2F2] dark:bg-[#111111] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] transition-colors cursor-pointer"
           >
-            <Layers size={14} />
+            <Layers size={16} className="deku-icon-interactive" />
             <span>Open Connectors Store</span>
           </button>
         </div>

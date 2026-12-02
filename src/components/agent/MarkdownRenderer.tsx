@@ -734,6 +734,9 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     if (displayedLengthRef.current >= processedContent.length) {
       setIsTyping(false);
       setInLeadIn(false);
+      if (animateTypewriter && !isStreaming && processedContent.length > 0) {
+        onCompleteRef.current?.();
+      }
       return;
     }
 
@@ -786,7 +789,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         animationRef.current = null;
       }
     };
-  }, [processedContent, animateTypewriter]);
+  }, [processedContent, animateTypewriter, isStreaming]);
 
   // Trigger completion effect when typewriter animation completes
   useEffect(() => {

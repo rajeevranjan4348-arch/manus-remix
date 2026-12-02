@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
   Dialog, 
   DialogContent, 
@@ -240,7 +240,14 @@ export function ConnectorsStorePanel({
   const [workspaceConnected, setWorkspaceConnected] = useState(!!getAccessToken());
   const [userEmail, setUserEmail] = useState<string | null>(getCurrentUser()?.email || null);
   const { activeConnectors: backendActiveConnectors } = useActiveConnectors();
-  const connectedIdsSet = new Set(backendActiveConnectors.map((c) => c.id.toLowerCase()));
+  const connectedIdsSet = useMemo(
+    () => new Set(backendActiveConnectors.map((c) => c.id.toLowerCase())),
+    [backendActiveConnectors]
+  );
+  const catalogById = useMemo(
+    () => new Map(CONNECTOR_CATALOG.map((item) => [item.id, item])),
+    []
+  );
   
   // Local state for enabled connectors
   const [enabledConnectors, setEnabledConnectors] = useState<string[]>(() => {
@@ -313,26 +320,28 @@ export function ConnectorsStorePanel({
     toast.info('Disconnected from Google Workspace');
   };
 
-  const isItemConnected = (item: ConnectorItem): boolean => {
+  const isItemConnected = useCallback((item: ConnectorItem): boolean => {
     if (connectedIdsSet.has(item.id.toLowerCase())) return true;
     if (item.isWorkspaceAuth) return workspaceConnected && enabledConnectors.includes(item.id);
     return enabledConnectors.includes(item.id);
-  };
+  }, [connectedIdsSet, workspaceConnected, enabledConnectors]);
 
-  const filteredCatalog = CONNECTOR_CATALOG.filter((c) => {
+  const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      c.name.toLowerCase().includes(q) ||
-      c.desc.toLowerCase().includes(q) ||
-      (c.permissions || []).some((p) => p.toLowerCase().includes(q));
-    if (!matchesSearch) return false;
-    if (selectedCategory === 'installed') return enabledConnectors.includes(c.id);
-    if (selectedCategory === 'connected') return isItemConnected(c);
-    if (selectedCategory === 'workspace') return c.category === 'workspace';
-    if (selectedCategory === 'agent') return c.category === 'agent';
-    return true;
-  });
+    return CONNECTOR_CATALOG.filter((c) => {
+      const matchesSearch =
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        c.desc.toLowerCase().includes(q) ||
+        (c.permissions || []).some((p) => p.toLowerCase().includes(q));
+      if (!matchesSearch) return false;
+      if (selectedCategory === 'installed') return enabledConnectors.includes(c.id);
+      if (selectedCategory === 'connected') return isItemConnected(c);
+      if (selectedCategory === 'workspace') return c.category === 'workspace';
+      if (selectedCategory === 'agent') return c.category === 'agent';
+      return true;
+    });
+  }, [searchQuery, selectedCategory, enabledConnectors, isItemConnected]);
 
   const CATEGORY_TABS: Array<{ id: typeof selectedCategory; label: string }> = [
     { id: 'all', label: 'All' },
@@ -359,15 +368,15 @@ export function ConnectorsStorePanel({
                   onClose();
                 }
               }}
-              className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 active:scale-95 transition-all shrink-0 cursor-pointer"
+              className="group manus-touch-target min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 active:scale-95 transition-all shrink-0 cursor-pointer"
               title="Back"
               aria-label="Back"
             >
-              <ArrowLeft size={18} />
+              <ArrowLeft size={20} className="deku-icon-back" />
             </button>
             <div className="min-w-0 flex-1">
               <DialogTitle className="text-sm sm:text-lg font-bold flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <Plug className="text-primary shrink-0" size={18} />
+                <Plug className="text-primary shrink-0" size={20} />
                 <span className="truncate">
                   {initialSection === 'plugins' ? 'Plugins' : 'Connectors & Plugins'}
                 </span>
@@ -384,11 +393,11 @@ export function ConnectorsStorePanel({
           {workspaceConnected ? (
             <div className="flex items-center justify-between sm:justify-start gap-2 px-3 py-1.5 rounded-xl bg-[#F2F2F2] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] text-xs font-medium w-full sm:w-auto max-w-full min-w-0">
               <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck size={14} className="shrink-0" />
+                <ShieldCheck size={16} className="shrink-0" />
                 <span className="truncate max-w-[180px]">{userEmail || 'Google Connected'}</span>
               </div>
-              <button onClick={handleDisconnectGoogleWorkspace} className="p-1 hover:bg-[#E0E0E0] dark:hover:bg-[#333333] rounded-md shrink-0" title="Disconnect Google" aria-label="Disconnect Google">
-                <LogOut size={12} />
+              <button onClick={handleDisconnectGoogleWorkspace} className="p-1 hover:bg-[#E0E0E0] dark:hover:bg-[#333333] rounded-md shrink-0 cursor-pointer" title="Disconnect Google" aria-label="Disconnect Google">
+                <LogOut size={15} />
               </button>
             </div>
           ) : (
@@ -398,9 +407,9 @@ export function ConnectorsStorePanel({
               className="gsi-material-button inline-flex items-center justify-center gap-2 px-3 py-2 sm:py-1.5 rounded-xl bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] font-semibold text-xs hover:opacity-90 transition-opacity cursor-pointer shadow-xs w-full sm:w-auto max-w-full min-w-0 shrink-0"
             >
               {isConnectingGoogle ? (
-                <RefreshCw size={14} className="animate-spin shrink-0" />
+                <RefreshCw size={15} className="animate-spin shrink-0" />
               ) : (
-                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-3.5 h-3.5 shrink-0">
+                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-4 h-4 shrink-0">
                   <path fill="currentColor" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
                   <path fill="currentColor" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
                   <path fill="currentColor" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
@@ -418,14 +427,14 @@ export function ConnectorsStorePanel({
           <div className="space-y-2 min-w-0 max-w-full">
             <div className="flex items-center justify-between min-w-0">
               <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 min-w-0">
-                <Layers size={14} className="text-primary shrink-0" />
+                <Layers size={16} className="text-primary shrink-0" />
                 <span className="truncate">Active & Installed Connectors ({enabledConnectors.length})</span>
               </h3>
             </div>
 
             <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 pb-1 pt-1 min-w-0 max-w-full">
               {enabledConnectors.map((id) => {
-                const item = CONNECTOR_CATALOG.find(c => c.id === id);
+                const item = catalogById.get(id);
                 if (!item) return null;
                 const Icon = item.icon;
                 return (
@@ -436,7 +445,7 @@ export function ConnectorsStorePanel({
                     title={`Click to disable ${item.name}`}
                   >
                     <div className={cn("w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center font-bold shadow-2xs group-hover:scale-105 transition-transform shrink-0", item.iconBg)}>
-                      <Icon size={18} />
+                      <Icon size={20} />
                     </div>
                     <span className="text-[10px] font-semibold text-foreground truncate w-full">{item.name}</span>
                   </div>
@@ -509,7 +518,7 @@ export function ConnectorsStorePanel({
                   >
                     <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
                       <div className={cn("w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-2xs mt-0.5", item.iconBg)}>
-                        <Icon size={18} />
+                        <Icon size={20} />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap min-w-0">
@@ -567,12 +576,12 @@ export function ConnectorsStorePanel({
                         >
                           {isEnabled ? (
                             <>
-                              <Check size={14} className="shrink-0" />
+                              <Check size={15} strokeWidth={2.4} className="deku-icon-pop shrink-0" />
                               <span>Enabled</span>
                             </>
                           ) : (
                             <>
-                              <Plus size={14} className="shrink-0" />
+                              <Plus size={15} className="shrink-0" />
                               <span>Install</span>
                             </>
                           )}
@@ -590,7 +599,7 @@ export function ConnectorsStorePanel({
         {/* Search Bar at Bottom */}
         <div className="p-3 sm:p-4 border-t border-border/60 bg-muted/20 shrink-0 min-w-0 max-w-full">
           <div className="relative max-w-2xl mx-auto min-w-0">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={18} />
             <input
               type="text"
               placeholder="Search connectors, plugins, or workspace tools..."

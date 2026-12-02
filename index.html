@@ -2,6 +2,142 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // Earliest possible ResizeObserver loop prevention:
+      // Wraps ResizeObserver via composition (avoiding native WebIDL class extends quirks) and
+      // flushes coalesced notifications in a fresh macrotask (setTimeout 0), outside
+      // Chromium's "Update the rendering" ResizeObserver delivery phase.
+      (function () {
+        var isResizeObserverNoise = function (msg) {
+          var text = typeof msg === 'string' ? msg : String(msg || '');
+          return (
+            text.indexOf('ResizeObserver loop completed with undelivered notifications') !== -1 ||
+            text.indexOf('ResizeObserver loop limit exceeded') !== -1
+          );
+        };
+
+        try {
+          window.addEventListener(
+            'error',
+            function (event) {
+              var msg = event && (event.message || (event.error && event.error.message));
+              if (isResizeObserverNoise(msg)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+              }
+            },
+            true
+          );
+
+          var prevOnError = window.onerror;
+          window.onerror = function (message, source, lineno, colno, error) {
+            if (isResizeObserverNoise(message) || isResizeObserverNoise(error && error.message)) {
+              return true;
+            }
+            if (typeof prevOnError === 'function') {
+              return prevOnError.apply(this, arguments);
+            }
+            return false;
+          };
+        } catch (_) {}
+
+        try {
+          if (typeof window !== 'undefined' && typeof window.ResizeObserver === 'function') {
+            var NativeResizeObserver = window.ResizeObserver;
+            if (!NativeResizeObserver.__dekuSafeWrapped) {
+              function SafeResizeObserver(callback) {
+                if (!(this instanceof SafeResizeObserver)) {
+                  throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator.");
+                }
+                if (typeof callback !== 'function') {
+                  throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
+                }
+                var self = this;
+                var timerId = null;
+                var disconnected = false;
+                var pendingByTarget = new Map();
+
+                var flush = function () {
+                  timerId = null;
+                  if (disconnected || pendingByTarget.size === 0) return;
+                  var batch = [];
+                  pendingByTarget.forEach(function (entry) {
+                    batch.push(entry);
+                  });
+                  pendingByTarget.clear();
+                  try {
+                    callback(batch, self);
+                  } catch (err) {
+                    if (!isResizeObserverNoise(err && err.message)) {
+                      throw err;
+                    }
+                  }
+                };
+
+                var nativeObserver = new NativeResizeObserver(function (entries) {
+                  if (disconnected) return;
+                  for (var i = 0; i < entries.length; i++) {
+                    var entry = entries[i];
+                    if (entry && entry.target) {
+                      pendingByTarget.set(entry.target, entry);
+                    }
+                  }
+                  if (timerId !== null) return;
+                  timerId = window.setTimeout(flush, 0);
+                });
+
+                this._nativeObserver = nativeObserver;
+                this._markActive = function () {
+                  disconnected = false;
+                };
+                this._removeTarget = function (target) {
+                  pendingByTarget.delete(target);
+                };
+                this._cleanup = function () {
+                  disconnected = true;
+                  pendingByTarget.clear();
+                  if (timerId !== null) {
+                    window.clearTimeout(timerId);
+                    timerId = null;
+                  }
+                };
+              }
+
+              SafeResizeObserver.prototype.observe = function (target, options) {
+                this._markActive();
+                return this._nativeObserver.observe(target, options);
+              };
+
+              SafeResizeObserver.prototype.unobserve = function (target) {
+                this._removeTarget(target);
+                return this._nativeObserver.unobserve(target);
+              };
+
+              SafeResizeObserver.prototype.disconnect = function () {
+                this._cleanup();
+                return this._nativeObserver.disconnect();
+              };
+
+              SafeResizeObserver.__dekuSafeWrapped = true;
+              try {
+                window.ResizeObserver = SafeResizeObserver;
+              } catch (_) {
+                Object.defineProperty(window, 'ResizeObserver', {
+                  value: SafeResizeObserver,
+                  writable: true,
+                  configurable: true,
+                });
+              }
+              if (typeof globalThis !== 'undefined' && globalThis !== window) {
+                try {
+                  globalThis.ResizeObserver = SafeResizeObserver;
+                } catch (_) {}
+              }
+            }
+          }
+        } catch (_) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

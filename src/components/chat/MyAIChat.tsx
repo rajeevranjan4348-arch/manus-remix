@@ -1046,7 +1046,9 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                           Edited
                         </span>
                       )}
-                      {msg.role === 'assistant' && msg.content && (
+                      {msg.role === 'assistant' &&
+                        Boolean(msg.content?.trim()) &&
+                        !(isGenerating && index === messages.length - 1) && (
                         <div className="pl-3 flex items-center gap-1">
                           <ConversationActionBar
                             messageId={`myai-msg-${index}`}

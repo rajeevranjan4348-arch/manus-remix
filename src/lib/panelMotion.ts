@@ -91,6 +91,33 @@ export const WORKSPACE_RIGHT_SHEET_SPRING_VARIANTS: Variants = {
   },
 };
 
+export const WORKSPACE_LEFT_SHEET_SPRING_VARIANTS: Variants = {
+  hidden: {
+    x: '-100%',
+    opacity: 0,
+    transition: {
+      ...WORKSPACE_SHEET_SPRING_CLOSE,
+      opacity: { duration: 0.14, ease: [0.4, 0, 1, 1] },
+    },
+  },
+  visible: {
+    x: 0,
+    opacity: 1,
+    transition: {
+      ...WORKSPACE_SHEET_SPRING_OPEN,
+      opacity: { duration: 0.09, ease: [0.16, 1, 0.3, 1] },
+    },
+  },
+  exit: {
+    x: '-100%',
+    opacity: 0,
+    transition: {
+      ...WORKSPACE_SHEET_SPRING_CLOSE,
+      opacity: { duration: 0.14, ease: [0.4, 0, 1, 1] },
+    },
+  },
+};
+
 export const WORKSPACE_REDUCED_MOTION_VARIANTS: Variants = {
   hidden: {
     opacity: 0,

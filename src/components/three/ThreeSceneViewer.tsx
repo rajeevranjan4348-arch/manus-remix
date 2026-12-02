@@ -575,9 +575,16 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
       requestRender();
     };
 
+    let resizeRafId: number | null = null;
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => handleResize())
+        ? new ResizeObserver(() => {
+            if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+            resizeRafId = requestAnimationFrame(() => {
+              resizeRafId = null;
+              if (!isDisposed) handleResize();
+            });
+          })
         : null;
     resizeObserver?.observe(mountEl);
     window.addEventListener('resize', handleResize);
@@ -620,6 +627,7 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
     return () => {
       isDisposed = true;
       cancelAnimationFrame(frameId);
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
       clearTimeout(frameId);
       window.removeEventListener('resize', handleResize);
       resizeObserver?.disconnect();

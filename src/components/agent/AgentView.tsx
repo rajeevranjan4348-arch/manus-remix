@@ -278,7 +278,7 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                       <MarkdownRenderer 
                         content={result.content || 'Processing analysis...'} 
                       />
-                      {result.content && (
+                      {status === 'completed' && Boolean(result.content?.trim()) && (
                         <div className="pt-4 border-t border-border/40 mt-4">
                           <ConversationActionBar content={result.content} />
                         </div>

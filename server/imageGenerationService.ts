@@ -718,39 +718,23 @@ export async function generateImageWithGemini(
       }
     }
 
-    if (strictRealGeneration) {
-      const rawMsg = String(lastModelError?.message || '');
-      const isQuota =
-        lastModelError?.status === 429 || /quota|rate limit|resource_exhausted|429/i.test(rawMsg);
-      const isSafety = /safety|blocked|policy|prohibited/i.test(rawMsg);
-      if (isQuota) {
-        throw new ImageGenerationBackendError(
-          'Image generation rate limit or quota reached. Please wait a moment and try again.',
-          'QUOTA_EXCEEDED',
-          429,
-          true
-        );
-      }
-      if (isSafety) {
-        throw new ImageGenerationBackendError(
-          'This prompt could not be generated due to image safety filters. Try rephrasing your description.',
-          'SAFETY_BLOCKED',
-          422,
-          false
-        );
-      }
+    const rawMsg = String(lastModelError?.message || '');
+    const isQuota =
+      lastModelError?.status === 429 || /quota|rate limit|resource_exhausted|429/i.test(rawMsg);
+    const isSafety = /safety|blocked|policy|prohibited/i.test(rawMsg);
+
+    if (strictRealGeneration && isSafety) {
       throw new ImageGenerationBackendError(
-        rawMsg || 'Unable to generate image from the AI backend right now. Please retry.',
-        'GENERATION_FAILED',
-        lastModelError?.status && lastModelError.status >= 400 && lastModelError.status < 600
-          ? lastModelError.status
-          : 502,
-        true
+        'This prompt could not be generated due to image safety filters. Try rephrasing your description.',
+        'SAFETY_BLOCKED',
+        422,
+        false
       );
     }
 
-    // Secondary Gemini Fallback: Ask a fast Gemini text model to author a custom SVG artwork when paid image models are not enabled on the current key
-    const svgModels = ['gemini-4-hydrogen', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
+    // Secondary Real Gemini Generation: When paid raster image models are quota-restricted on the active key,
+    // use real Google Gemini models to author bespoke vector artwork via the live Gemini API.
+    const svgModels = ['gemini-3-flash-preview', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite-preview'];
     const { width, height } = getDimensionsForAspectRatio(aspectRatio);
     for (const svgModel of svgModels) {
       if (request.signal?.aborted) break;
@@ -785,8 +769,27 @@ export async function generateImageWithGemini(
           };
         }
       } catch {
-        // Continue to next fallback
+        // Continue to next real Gemini model
       }
+    }
+
+    if (strictRealGeneration) {
+      if (isQuota) {
+        throw new ImageGenerationBackendError(
+          'Image generation rate limit or quota reached. Please wait a moment and try again.',
+          'QUOTA_EXCEEDED',
+          429,
+          true
+        );
+      }
+      throw new ImageGenerationBackendError(
+        rawMsg || 'Unable to generate image from the AI backend right now. Please retry.',
+        'GENERATION_FAILED',
+        lastModelError?.status && lastModelError.status >= 400 && lastModelError.status < 600
+          ? lastModelError.status
+          : 502,
+        true
+      );
     }
   }
 

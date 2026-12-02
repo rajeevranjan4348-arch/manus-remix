@@ -14,6 +14,7 @@ if (import.meta.env.VITE_SENTRY_DSN) {
       .then((Sentry: any) => {
         Sentry.init({
           dsn,
+        ignoreErrors: [/ResizeObserver loop/i],
         integrations: Sentry.browserTracingIntegration ? [Sentry.browserTracingIntegration()] : [],
         tracesSampleRate: 0.1,
         sendDefaultPii: false,

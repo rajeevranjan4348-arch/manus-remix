@@ -661,17 +661,29 @@ class ToolRegistryService {
         const aspectRatio = String(args.aspectRatio || '1:1').trim();
         const imageSize = String(args.imageSize || '1K').trim();
 
-        const res = await fetch('/api/image-generation', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: context.signal,
-          body: JSON.stringify({
-            prompt,
-            aspectRatio,
-            imageSize,
-            taskId: context.taskId,
-          }),
+        const payloadStr = JSON.stringify({
+          prompt,
+          aspectRatio,
+          imageSize,
+          taskId: context.taskId,
         });
+
+        let res = await fetch('/api/image-generation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          signal: context.signal,
+          body: payloadStr,
+        });
+
+        const contentType = (res.headers?.get?.('content-type') || '').toLowerCase();
+        if ((res.status === 404 || contentType.includes('text/html')) && !context.signal?.aborted) {
+          res = await fetch('/.netlify/functions/image-generation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            signal: context.signal,
+            body: payloadStr,
+          });
+        }
 
         if (!res.ok) {
           const errPayload = await res.json().catch(() => ({}));

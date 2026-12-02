@@ -103,22 +103,27 @@ describe('AI Message Hover Reactions (Thumbs Up/Down)', () => {
 
     expect(actionBarSource).toContain('data-testid="action-bar-copy"');
     expect(actionBarSource).toContain('data-testid="action-bar-like"');
-    expect(actionBarSource).toContain('data-testid="action-bar-heart"');
     expect(actionBarSource).toContain('data-testid="action-bar-dislike"');
+    expect(actionBarSource).toContain('data-testid="action-bar-speaker"');
+    expect(actionBarSource).toContain('data-testid="action-bar-share"');
+    expect(actionBarSource).toContain('data-testid="action-bar-more"');
     expect(actionBarSource).toContain('animate-reaction-spring-pop');
     expect(actionBarSource).toContain('animate-reaction-icon-pop');
-    expect(actionBarSource).toContain('text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20');
+    expect(actionBarSource).toContain("solid={feedback === 'up'}");
+    expect(actionBarSource).toContain("solid={feedback === 'down'}");
 
     expect(cssSource).toContain('@keyframes reaction-spring-pop');
     expect(cssSource).toContain('@keyframes reaction-icon-spring-pop');
     expect(cssSource).toContain('cubic-bezier(0.34, 1.56, 0.64, 1)');
 
-    // Verify ChatView and MyAIChat render a single ConversationActionBar per assistant message (no duplicate MessageHoverReactions)
+    // Verify ChatView and MyAIChat render a single ConversationActionBar per assistant message only after Deku finishes replying
     expect(chatViewSource).toContain('<ConversationActionBar');
+    expect(chatViewSource).toContain('{hasFinishedReplying ? (');
     expect(chatViewSource).not.toContain('<MessageHoverReactions');
     expect(chatViewSource).toContain('group/ai-message');
 
     expect(myAiChatSource).toContain('<ConversationActionBar');
+    expect(myAiChatSource).toContain('!(isGenerating && index === messages.length - 1)');
     expect(myAiChatSource).not.toContain('<MessageHoverReactions');
     expect(myAiChatSource).toContain('group/ai-message');
   });
@@ -132,9 +137,12 @@ describe('AI Message Hover Reactions (Thumbs Up/Down)', () => {
     const chatViewSource = fs.readFileSync(chatViewPath, 'utf-8');
     const myAiChatSource = fs.readFileSync(myAiChatPath, 'utf-8');
 
+    expect(actionBarSource).toContain('data-testid="action-bar-copy"');
     expect(actionBarSource).toContain('data-testid="action-bar-like"');
-    expect(actionBarSource).toContain('data-testid="action-bar-heart"');
     expect(actionBarSource).toContain('data-testid="action-bar-dislike"');
+    expect(actionBarSource).toContain('data-testid="action-bar-speaker"');
+    expect(actionBarSource).toContain('data-testid="action-bar-share"');
+    expect(actionBarSource).toContain('data-testid="action-bar-more"');
     expect(chatViewSource).not.toContain('<BubbleReactionButtons');
     expect(myAiChatSource).not.toContain('<BubbleReactionButtons');
     expect(chatViewSource.match(/<ConversationActionBar\b/g) || []).toHaveLength(1);
@@ -255,8 +263,6 @@ describe('AI Message Emoji Reactions & Active Task State Persistence', () => {
     expect(chatViewSource).toContain('emojiReactions={messageReactions?.[msgKey] ?? extractMessageEmojiReactions(msg)}');
     expect(chatViewSource).toContain('onToggleEmojiReaction={');
 
-    expect(actionBarSource).toContain('data-testid="action-bar-emoji-picker"');
-    expect(actionBarSource).toContain('data-testid="emoji-reaction-picker"');
     expect(actionBarSource).toContain('data-testid="message-emoji-reactions"');
     expect(actionBarSource).toContain('data-testid="emoji-reaction-chip"');
 

@@ -34,14 +34,23 @@ export function D3TagBarChart({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
     const observer = new ResizeObserver((entries) => {
       const nextWidth = entries[0]?.contentRect?.width;
       if (nextWidth && nextWidth > 0) {
-        setMeasuredWidth(Math.floor(nextWidth));
+        const floored = Math.floor(nextWidth);
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          setMeasuredWidth((prev) => (prev === floored ? prev : floored));
+        });
       }
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {

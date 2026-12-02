@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   buildRealtimeTemporalSystemBlock,
   getLiveTemporalContext,
@@ -123,8 +123,11 @@ export default async (req: Request) => {
     if (!modelName || typeof modelName !== 'string') return 'gemini-3-flash-preview';
     const sanitized = modelName.slice(0, 100).replace(/[^a-zA-Z0-9_\-./:]/g, '');
     const clean = sanitized.replace(/^google\//, '').trim();
-    if (clean === 'gemini-3.8-flash' || clean === 'gemini-2.5-flash' || clean === 'gemini-3-flash' || clean === 'gemini-3.0-flash') {
+    if (clean === 'gemini-3.8-flash' || clean === 'gemini-3-flash' || clean === 'gemini-3.0-flash') {
       return 'gemini-3-flash-preview';
+    }
+    if (clean === 'gemini-2.5-flash' || clean === 'gemini-flash-latest') {
+      return 'gemini-4-hydrogen';
     }
     if (clean === 'gemini-3.1-flash-lite' || clean === 'deku-1.6-lite' || clean === 'manus-1.6-lite') {
       return 'gemini-3.1-flash-lite-preview';
@@ -825,6 +828,7 @@ export default async (req: Request) => {
                   let latestUsageMetadata: any = null;
                   let metadataEmitted = false;
                   const introFilter = createLeadingIntroStreamFilter(latestUserText);
+                  const isGemini4Model = model.startsWith('gemini-4-');
                   try {
                     const guardedStream = iterateStreamWithTimeouts(
                       () =>
@@ -833,6 +837,9 @@ export default async (req: Request) => {
                           contents,
                           config: {
                             systemInstruction: modelSystemInstruction,
+                            ...(isGemini4Model && !body.thinkHarder
+                              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                              : {}),
                             ...toolCfg,
                           },
                         }),
@@ -926,8 +933,25 @@ export default async (req: Request) => {
                     }
 
                     const classified = classifyGeminiError(err, Boolean(req.signal?.aborted));
-                    modelHandle.fail(`Model ${model} (${classified.category}); trying fallback`);
-                    geminiCircuitBreaker.recordFailure(err);
+                    const shouldFallbackToUngroundedToolConfig =
+                      hasSearchTool &&
+                      (classified.category === 'rate_limit' ||
+                        classified.category === 'tool_unsupported' ||
+                        classified.category === 'timeout' ||
+                        classified.category === 'invalid_request');
+
+                    modelHandle.fail(
+                      shouldFallbackToUngroundedToolConfig
+                        ? `Search grounding unavailable on ${model} (${classified.category}); retrying standard generation`
+                        : `Model ${model} (${classified.category}); trying fallback`
+                    );
+                    if (
+                      !shouldFallbackToUngroundedToolConfig &&
+                      classified.category !== 'model_not_found' &&
+                      classified.category !== 'cancelled'
+                    ) {
+                      geminiCircuitBreaker.recordFailure(err);
+                    }
                     recoveryTelemetry.record({
                       component: 'gemini',
                       action: 'provider_fallback',
@@ -938,6 +962,10 @@ export default async (req: Request) => {
 
                     if (classified.abortWaterfall) {
                       break modelLoop;
+                    }
+
+                    if (shouldFallbackToUngroundedToolConfig) {
+                      break; // Immediately try ungrounded `{}` on the same model
                     }
 
                     if (

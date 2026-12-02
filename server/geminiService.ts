@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   buildRealtimeTemporalSystemBlock,
   getLiveTemporalContext,
@@ -113,6 +113,9 @@ export function normalizeModel(modelName?: string): string {
     clean === 'gemini-1.5-flash'
   ) {
     return 'gemini-3-flash-preview';
+  }
+  if (clean === 'gemini-2.5-flash' || clean === 'gemini-flash-latest') {
+    return 'gemini-4-hydrogen';
   }
   if (clean === 'gemini-3.1-flash-lite' || clean === 'deku-1.6-lite' || clean === 'manus-1.6-lite') {
     return 'gemini-3.1-flash-lite-preview';
@@ -1006,6 +1009,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
           const searchQueries = new Set<string>();
 
           const introFilter = createLeadingIntroStreamFilter(latestUserText);
+          const isGemini4Model = model.startsWith('gemini-4-');
           try {
             const guardedStream = iterateStreamWithTimeouts(
               () =>
@@ -1014,6 +1018,9 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
                   contents,
                   config: {
                     systemInstruction: modelSystemInstruction,
+                    ...(isGemini4Model && !options.thinkHarder && !isComplexReasoningPrompt
+                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                      : {}),
                     ...(supportsThinkingBudget && !options.thinkHarder
                       ? { thinkingConfig: { thinkingBudget: isComplexReasoningPrompt ? 512 : 0 } }
                       : {}),
@@ -1156,16 +1163,36 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
             }
 
             const classified = classifyGeminiError(err, Boolean(options.signal?.aborted));
-            geminiCircuitBreaker.recordFailure(err);
+            const shouldFallbackToUngroundedToolConfig =
+              hasSearchTool &&
+              (classified.category === 'rate_limit' ||
+                classified.category === 'tool_unsupported' ||
+                classified.category === 'timeout' ||
+                classified.category === 'invalid_request');
+
+            if (
+              !shouldFallbackToUngroundedToolConfig &&
+              classified.category !== 'model_not_found' &&
+              classified.category !== 'cancelled'
+            ) {
+              geminiCircuitBreaker.recordFailure(err);
+            }
+
             modelHandle.fail(
               classified.category === 'auth_error'
                 ? 'Gemini API authentication failed; checking fallback provider'
-                : `Model ${model} (${classified.category}); switching`
+                : shouldFallbackToUngroundedToolConfig
+                  ? `Search grounding unavailable on ${model} (${classified.category}); retrying standard generation`
+                  : `Model ${model} (${classified.category}); switching`
             );
 
             if (classified.abortWaterfall) {
               console.warn(`[AI Model Router] Stopping Gemini waterfall (${classified.category}).`);
               break modelLoop;
+            }
+
+            if (shouldFallbackToUngroundedToolConfig) {
+              break; // Immediately try the `{}` (ungrounded) toolConfig on this same model
             }
 
             // Retry same model+config ONCE with exponential backoff if transient 429/503 and within budget

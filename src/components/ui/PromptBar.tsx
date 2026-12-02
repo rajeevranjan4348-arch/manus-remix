@@ -359,8 +359,12 @@ export const PromptBar: React.FC<PromptBarProps> = ({
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       w = rect.width;
       h = rect.height;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+      const nextWidth = Math.round(w * dpr);
+      const nextHeight = Math.round(h * dpr);
+      if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+        canvas.width = nextWidth;
+        canvas.height = nextHeight;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     const spawn = (burst: boolean) => {
@@ -427,11 +431,19 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     };
     resize();
     for (let i = 0; i < 26; i += 1) spawn(true);
-    const ro = new ResizeObserver(resize);
+    let resizeRaf: number | null = null;
+    const ro = new ResizeObserver(() => {
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        resize();
+      });
+    });
     ro.observe(canvas);
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       ro.disconnect();
       ctx.clearRect(0, 0, w, h);
     };

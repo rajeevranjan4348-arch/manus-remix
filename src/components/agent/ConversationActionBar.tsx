@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useRef, memo } from 'react';
 import { 
   Check, 
-  Heart,
-  SmilePlus,
   Volume2, 
   VolumeX, 
   RotateCcw, 
@@ -15,7 +13,6 @@ import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { speakCleanHumanVoice, stopCleanSpeech } from '@/lib/speechSynthesis';
 import {
-  EMOJI_REACTION_OPTIONS,
   MESSAGE_EMOJI_REACTIONS_EVENT,
   MessageReactionType,
   getMessageEmojiReactions,
@@ -57,12 +54,10 @@ export const ConversationActionBar = memo(function ConversationActionBar({
       ? sanitizeMessageEmojiReactions(emojiReactions)
       : getMessageEmojiReactions(resolvedId)
   );
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [poppingEmoji, setPoppingEmoji] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiPopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeEmojiReactions = isControlledEmojiReactions
@@ -98,38 +93,26 @@ export const ConversationActionBar = memo(function ConversationActionBar({
     };
   }, [resolvedId, isControlledEmojiReactions]);
 
-  // Close menu on click outside
+  // Close menu on outside pointerdown or Escape key (supports desktop & mobile touch)
   useEffect(() => {
     if (!showMenu) return;
-    const handleClickOutside = (e: MouseEvent) => {
+    const handlePointerOutside = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setShowMenu(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showMenu]);
-
-  // Close emoji picker on click outside or Escape
-  useEffect(() => {
-    if (!showEmojiPicker) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (emojiPickerRef.current && !emojiPickerRef.current.contains(e.target as Node)) {
-        setShowEmojiPicker(false);
-      }
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowEmojiPicker(false);
+        setShowMenu(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerOutside, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerOutside);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showEmojiPicker]);
+  }, [showMenu]);
 
   // Clean up speech synthesis on unmount
   useEffect(() => {
@@ -230,18 +213,6 @@ export const ConversationActionBar = memo(function ConversationActionBar({
     }
   };
 
-  const handleHeart = () => {
-    triggerSpringPop('heart');
-    triggerHapticTap();
-    const { nextReaction } = toggleMessageReaction(resolvedId, 'heart');
-    setFeedback(nextReaction);
-    if (nextReaction === 'heart') {
-      toast.success('Loved this response!');
-    } else {
-      toast.info('Reaction removed');
-    }
-  };
-
   const handleThumbsDown = () => {
     triggerSpringPop('down');
     triggerHapticTap();
@@ -272,7 +243,6 @@ export const ConversationActionBar = memo(function ConversationActionBar({
       const { nextEmojis } = toggleMessageEmojiReaction(resolvedId, emoji);
       setLocalEmojiReactions(nextEmojis);
     }
-    setShowEmojiPicker(false);
   };
 
   const handleToggleSpeech = () => {
@@ -405,7 +375,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             )}
           >
             {copied ? (
-              <Check size={18} className={cn("text-[#000000] dark:text-[#FFFFFF] animate-in zoom-in-75 duration-150", poppingReaction === 'copy' && "animate-reaction-icon-pop")} />
+              <Check size={18} className={cn("text-[#000000] dark:text-[#FFFFFF] animate-in zoom-in-75 duration-150", poppingReaction === 'copy' && "animate-reaction-icon-pop")} strokeWidth={2} />
             ) : (
               <Copy animated={false} size={18} strokeWidth={1.75} className={cn(poppingReaction === 'copy' && "animate-reaction-icon-pop")} />
             )}
@@ -436,47 +406,14 @@ export const ConversationActionBar = memo(function ConversationActionBar({
       >
         <ThumbsUp
           animated={false}
+          solid={feedback === 'up'}
           size={18} 
-          strokeWidth={feedback === 'up' ? 2.25 : 1.75} 
+          strokeWidth={feedback === 'up' ? 2.1 : 1.75} 
           className={cn(
             "transition-colors duration-200",
             poppingReaction === 'up' && "animate-reaction-icon-pop",
             feedback === 'up'
-              ? "text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20 stroke-[#000000] dark:stroke-[#FFFFFF]"
-              : "text-current"
-          )}
-        />
-      </button>
-
-      {/* 2b. Heart reaction button */}
-      <button
-        type="button"
-        onClick={handleHeart}
-        data-testid="action-bar-heart"
-        data-active={feedback === 'heart' ? 'true' : 'false'}
-        data-popping={poppingReaction === 'heart' ? 'true' : 'false'}
-        aria-pressed={feedback === 'heart'}
-        title="Love response"
-        aria-label="Love response"
-        style={{
-          transitionTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-        }}
-        className={cn(
-          "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer",
-          poppingReaction === 'heart' && "animate-reaction-spring-pop",
-          feedback === 'heart' 
-            ? "text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-white/[0.10] ring-1 ring-[#000000]/20 dark:ring-white/25" 
-            : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]"
-        )}
-      >
-        <Heart 
-          size={18} 
-          strokeWidth={feedback === 'heart' ? 2.25 : 1.75} 
-          className={cn(
-            "transition-colors duration-200",
-            poppingReaction === 'heart' && "animate-reaction-icon-pop",
-            feedback === 'heart'
-              ? "text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20 stroke-[#000000] dark:stroke-[#FFFFFF]"
+              ? "text-[#000000] dark:text-[#FFFFFF]"
               : "text-current"
           )}
         />
@@ -505,73 +442,18 @@ export const ConversationActionBar = memo(function ConversationActionBar({
       >
         <ThumbsDown
           animated={false}
+          solid={feedback === 'down'}
           size={18} 
-          strokeWidth={feedback === 'down' ? 2.25 : 1.75} 
+          strokeWidth={feedback === 'down' ? 2.1 : 1.75} 
           className={cn(
             "transition-colors duration-200",
             poppingReaction === 'down' && "animate-reaction-icon-pop",
             feedback === 'down'
-              ? "text-[#000000] dark:text-[#FFFFFF] fill-[#000000]/20 dark:fill-[#FFFFFF]/20 stroke-[#000000] dark:stroke-[#FFFFFF]"
+              ? "text-[#000000] dark:text-[#FFFFFF]"
               : "text-current"
           )}
         />
       </button>
-
-      {/* 3b. Emoji Reaction Picker trigger */}
-      <div className="relative" ref={emojiPickerRef}>
-        <button
-          type="button"
-          onClick={() => setShowEmojiPicker((prev) => !prev)}
-          data-testid="action-bar-emoji-picker"
-          aria-expanded={showEmojiPicker}
-          aria-haspopup="menu"
-          title="React with emoji"
-          aria-label="React with emoji"
-          className={cn(
-            "p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer",
-            showEmojiPicker || activeEmojiReactions.length > 0
-              ? "text-[#000000] dark:text-[#FFFFFF]"
-              : "text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF]",
-            showEmojiPicker && "bg-[#F2F2F2] dark:bg-white/[0.10]"
-          )}
-        >
-          <SmilePlus size={18} />
-        </button>
-
-        {showEmojiPicker && (
-          <div
-            data-testid="emoji-reaction-picker"
-            role="menu"
-            aria-label="Choose an emoji reaction"
-            className="absolute left-0 bottom-full mb-1.5 flex items-center gap-0.5 max-w-[calc(100vw-2rem)] overflow-x-auto rounded-full bg-[#FFFFFF]/95 dark:bg-[#1A1A1A]/95 backdrop-blur-xl border border-[#E0E0E0] dark:border-white/[0.12] shadow-[0_14px_38px_-10px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06] px-1.5 py-1 z-30 animate-in fade-in zoom-in-95 duration-100"
-          >
-            {EMOJI_REACTION_OPTIONS.map((option) => {
-              const isSelected = activeEmojiReactions.includes(option.emoji);
-              return (
-                <button
-                  key={option.emoji}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={isSelected}
-                  data-testid={`emoji-option-${option.label.toLowerCase().replace(/\s+/g, '-')}`}
-                  data-emoji={option.emoji}
-                  aria-label={option.label}
-                  title={isSelected ? `Remove ${option.label}` : option.label}
-                  onClick={() => handleToggleEmoji(option.emoji)}
-                  className={cn(
-                    "w-7 h-7 flex items-center justify-center rounded-full text-base leading-none transition-transform duration-150 hover:scale-125 active:scale-95 cursor-pointer",
-                    isSelected
-                      ? "bg-[#EFEFEF] dark:bg-white/[0.16] ring-1 ring-black/15 dark:ring-white/25"
-                      : "hover:bg-[#F4F4F4] dark:hover:bg-white/[0.08]"
-                  )}
-                >
-                  <span aria-hidden="true">{option.emoji}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
       {/* 4. Audio Speaker button (Read Aloud) */}
       <button
@@ -588,9 +470,9 @@ export const ConversationActionBar = memo(function ConversationActionBar({
         )}
       >
         {isSpeaking ? (
-          <VolumeX size={18} />
+          <VolumeX size={18} strokeWidth={1.75} />
         ) : (
-          <Volume2 size={18} />
+          <Volume2 size={18} strokeWidth={1.75} />
         )}
       </button>
 
@@ -604,19 +486,6 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer"
         >
           <Share2 animated={false} size={18} strokeWidth={1.75} />
-        </button>
-      )}
-
-      {onSaveAsPdf && (
-        <button
-          type="button"
-          onClick={onSaveAsPdf}
-          data-testid="action-bar-save-pdf"
-          title="Save as PDF"
-          aria-label="Save as PDF"
-          className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer"
-        >
-          <FileText size={18} />
         </button>
       )}
 
@@ -646,9 +515,9 @@ export const ConversationActionBar = memo(function ConversationActionBar({
                   setShowMenu(false);
                   onRegenerate();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
+                className="group w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
               >
-                <RotateCcw size={14} className="text-[#000000] dark:text-[#FFFFFF]" />
+                <RotateCcw size={16} className="deku-icon-interactive text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                 <span>Regenerate response</span>
               </button>
             )}
@@ -661,9 +530,9 @@ export const ConversationActionBar = memo(function ConversationActionBar({
                   setShowMenu(false);
                   void handleCopy();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
+                className="group w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
               >
-                <FileText size={14} className="text-[#000000] dark:text-[#FFFFFF]" />
+                <FileText size={16} className="deku-icon-interactive text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                 <span>Copy text</span>
               </button>
             )}
@@ -675,9 +544,9 @@ export const ConversationActionBar = memo(function ConversationActionBar({
                   setShowMenu(false);
                   onSaveAsPdf();
                 }}
-                className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
+                className="group w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
               >
-                <FileText size={14} className="text-[#000000] dark:text-[#FFFFFF]" />
+                <FileText size={16} className="deku-icon-interactive text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                 <span>Save as PDF</span>
               </button>
             )}
@@ -685,9 +554,9 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             <button
               type="button"
               onClick={handleDownloadTxt}
-              className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
+              className="group w-full px-3 py-2 text-left flex items-center gap-2.5 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
             >
-              <Download size={14} className="text-[#000000] dark:text-[#FFFFFF]" />
+              <Download size={16} className="deku-icon-interactive text-[#000000] dark:text-[#FFFFFF] shrink-0" />
               <span>Export as text (.txt)</span>
             </button>
           </div>

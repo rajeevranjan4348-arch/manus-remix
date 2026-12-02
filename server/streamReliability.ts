@@ -42,15 +42,16 @@ export const DEFAULT_TIMEOUT_BUDGETS: TimeoutBudgetConfig = {
  */
 export const ACTIVE_GEMINI_MODELS = [
   'gemini-3-flash-preview',
-  'gemini-2.5-flash',
+  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite-preview',
 ] as const;
 
 const MODEL_ALIAS_MAP: Record<string, string> = {
   'gemini-3.8-flash': 'gemini-3-flash-preview',
   'gemini-3-flash': 'gemini-3-flash-preview',
+  'gemini-2.5-flash': 'gemini-4-hydrogen',
   'gemini-3.1-flash-lite': 'gemini-3.1-flash-lite-preview',
-  'gemini-flash-latest': 'gemini-2.5-flash',
+  'gemini-flash-latest': 'gemini-4-hydrogen',
   'gemini-flash-lite-latest': 'gemini-3.1-flash-lite-preview',
   'deku-1.6-lite': 'gemini-3-flash-preview',
   'deku-1.6-max': 'gemini-3.1-pro-preview',

@@ -610,24 +610,96 @@ export function VoiceCallModal({
           ? `${baseSystemInstruction}\n\n${formattedMemory}`
           : baseSystemInstruction;
 
-        const response = await fetch('/api/gemini/stream', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(authHeader ? { Authorization: authHeader } : {}),
-          },
-          body: JSON.stringify({
-            messages: historyPayload,
-            systemInstruction,
-            mode: 'chat',
-            ...(voiceVideoPayload ? { videoSearchContext: voiceVideoPayload } : {}),
-          }),
-          signal: controller.signal,
+        const requestHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...(authHeader ? { Authorization: authHeader } : {}),
+        };
+        const payloadBody = JSON.stringify({
+          messages: historyPayload,
+          systemInstruction,
+          mode: 'chat',
+          ...(voiceVideoPayload ? { videoSearchContext: voiceVideoPayload } : {}),
         });
+
+        const fetchVoiceEndpoint = async (endpoint: string): Promise<Response> => {
+          const initialRes =
+            endpoint === '/api/gemini/stream'
+              ? await fetch('/api/gemini/stream', {
+                  method: 'POST',
+                  headers: requestHeaders,
+                  body: payloadBody,
+                  signal: controller.signal,
+                })
+              : await fetch(endpoint, {
+                  method: 'POST',
+                  headers: requestHeaders,
+                  body: payloadBody,
+                  signal: controller.signal,
+                });
+          if (initialRes.status === 401 && !controller.signal.aborted) {
+            const refreshedHeader = await getFirebaseAuthorizationHeader(true).catch(() => null);
+            if (refreshedHeader && refreshedHeader !== requestHeaders.Authorization) {
+              requestHeaders.Authorization = refreshedHeader;
+              resetVoiceInactivity();
+              try {
+                const retryAuthRes = await fetch(endpoint, {
+                  method: 'POST',
+                  headers: requestHeaders,
+                  body: payloadBody,
+                  signal: controller.signal,
+                });
+                try { await initialRes.body?.cancel(); } catch {}
+                return retryAuthRes;
+              } catch {
+                // Keep initial response
+              }
+            }
+          }
+          if (
+            (initialRes.status === 502 || initialRes.status === 503 || initialRes.status === 504) &&
+            !controller.signal.aborted
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            resetVoiceInactivity();
+            try {
+              const retryTransientRes = await fetch(endpoint, {
+                method: 'POST',
+                headers: requestHeaders,
+                body: payloadBody,
+                signal: controller.signal,
+              });
+              try { await initialRes.body?.cancel(); } catch {}
+              return retryTransientRes;
+            } catch {
+              // Keep initial response
+            }
+          }
+          return initialRes;
+        };
+
+        let response = await fetchVoiceEndpoint('/api/gemini/stream');
         resetVoiceInactivity();
 
+        const initialContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+        if (
+          (response.status === 404 || initialContentType.includes('text/html')) &&
+          !controller.signal.aborted
+        ) {
+          try { await response.body?.cancel(); } catch {}
+          try {
+            response = await fetchVoiceEndpoint('/.netlify/functions/agent');
+            resetVoiceInactivity();
+          } catch {
+            // Keep original response if fallback fails
+          }
+        }
+
+        const finalContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+
         if (!response.ok || !response.body) {
-          const errPayload = await response.json().catch(() => null);
+          const errPayload = finalContentType.includes('application/json')
+            ? await response.json().catch(() => null)
+            : null;
           const msg =
             errPayload?.error ||
             (response.status === 401
@@ -636,12 +708,91 @@ export function VoiceCallModal({
           throw new Error(msg);
         }
 
+        if (finalContentType.includes('text/html')) {
+          try { await response.body?.cancel(); } catch {}
+          throw new Error('Could not reach the AI voice backend. Please check your connection and tap Retry.');
+        }
+
+        if (finalContentType.includes('application/json')) {
+          const jsonPayload = await response.json().catch(() => null);
+          const directText =
+            jsonPayload?.textDelta ??
+            jsonPayload?.delta ??
+            jsonPayload?.text ??
+            jsonPayload?.content ??
+            jsonPayload?.data?.text ??
+            jsonPayload?.choices?.[0]?.message?.content ??
+            '';
+          if (typeof directText === 'string' && directText.trim()) {
+            fullReply = directText.trim();
+            setActiveCaption(fullReply);
+            isSpeakingRef.current = true;
+            setCallState('speaking');
+            sentenceQueueRef.current?.startStream();
+            sentenceQueueRef.current?.pushDelta(fullReply);
+            finalizeTurn(fullReply);
+            isProcessingRef.current = false;
+            sentenceQueueRef.current?.finishStream();
+            return;
+          }
+          throw new Error(
+            (typeof jsonPayload?.error === 'string' && jsonPayload.error.trim()) ||
+              'No response received from the AI service. Please try again.'
+          );
+        }
+
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let sseBuffer = '';
         let startedSpeakingStream = false;
 
         sentenceQueueRef.current?.startStream();
+
+        const processSseLine = (rawLine: string) => {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) return;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') return;
+
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (parsed.type === 'heartbeat' || parsed.type === 'ping' || parsed.type === 'stream-open') {
+              return;
+            }
+            const deltaChunk =
+              parsed.type === 'text-delta'
+                ? (typeof parsed.delta === 'string'
+                    ? parsed.delta
+                    : typeof parsed.textDelta === 'string'
+                      ? parsed.textDelta
+                      : null)
+                : null;
+            if (deltaChunk !== null && deltaChunk.length > 0) {
+              fullReply += deltaChunk;
+              setActiveCaption(fullReply);
+              if (!startedSpeakingStream) {
+                startedSpeakingStream = true;
+                isSpeakingRef.current = true;
+                setCallState('speaking');
+              }
+              sentenceQueueRef.current?.pushDelta(deltaChunk);
+            } else if (parsed.type === 'error' && !fullReply.trim()) {
+              throw new Error(parsed.error || 'Streaming AI response failed.');
+            } else if (
+              parsed.type === 'finish' &&
+              parsed.finishReason === 'error' &&
+              !fullReply.trim()
+            ) {
+              throw new Error(parsed.error || 'Streaming AI response failed.');
+            }
+          } catch (parseErr) {
+            if (parseErr instanceof SyntaxError) {
+              // ignore partial SSE JSON chunk
+            } else {
+              throw parseErr;
+            }
+          }
+        };
 
         while (true) {
           const { done, value } = await reader.read();
@@ -654,35 +805,15 @@ export function VoiceCallModal({
           sseBuffer = lines.pop() ?? '';
 
           for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('data: ')) continue;
-            const dataStr = line.slice(6).trim();
-            if (!dataStr || dataStr === '[DONE]') continue;
+            processSseLine(rawLine);
+          }
+        }
 
-            try {
-              const parsed = JSON.parse(dataStr);
-              if (parsed.type === 'heartbeat' || parsed.type === 'ping' || parsed.type === 'stream-open') {
-                continue;
-              }
-              if (parsed.type === 'text-delta' && typeof parsed.delta === 'string') {
-                fullReply += parsed.delta;
-                setActiveCaption(fullReply);
-                if (!startedSpeakingStream) {
-                  startedSpeakingStream = true;
-                  isSpeakingRef.current = true;
-                  setCallState('speaking');
-                }
-                sentenceQueueRef.current?.pushDelta(parsed.delta);
-              } else if (parsed.type === 'error' && !fullReply.trim()) {
-                throw new Error(parsed.error || 'Streaming AI response failed.');
-              }
-            } catch (parseErr) {
-              if (parseErr instanceof SyntaxError) {
-                // ignore partial SSE JSON chunk
-              } else {
-                throw parseErr;
-              }
-            }
+        // Flush any remaining decoder bytes and trailing SSE frame without newline
+        sseBuffer += decoder.decode();
+        if (sseBuffer.trim()) {
+          for (const trailingLine of sseBuffer.split('\n')) {
+            processSseLine(trailingLine);
           }
         }
 

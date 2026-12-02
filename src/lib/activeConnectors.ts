@@ -88,7 +88,33 @@ async function buildConnectorApiHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+// Shared module-level cache & in-flight deduplication so multiple mounted consumers
+// (Home, AttachmentMenu, ChatView, ConnectorsStorePanel) share one network fetch.
+const CONNECTORS_CACHE_TTL_MS = 5000;
+let cachedConnectorsSnapshot: ActiveConnectorsSnapshot | null = null;
+let cachedConnectorsAtMs = 0;
+let inFlightConnectorsFetch: Promise<ActiveConnectorsSnapshot> | null = null;
+const snapshotListeners = new Set<(snapshot: ActiveConnectorsSnapshot) => void>();
+let sharedEventsAttached = false;
+let coalescedRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let sharedAuthUnsubscribe: (() => void) | null = null;
+
+function publishSnapshot(snapshot: ActiveConnectorsSnapshot): void {
+  cachedConnectorsSnapshot = snapshot;
+  cachedConnectorsAtMs = Date.now();
+  snapshotListeners.forEach((listener) => {
+    try {
+      listener(snapshot);
+    } catch {}
+  });
+}
+
+function invalidateConnectorsCache(): void {
+  cachedConnectorsAtMs = 0;
+}
+
 export function notifyConnectorsChanged(): void {
+  invalidateConnectorsCache();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(ACTIVE_CONNECTORS_UPDATED_EVENT));
     window.dispatchEvent(new CustomEvent('manus_connectors_state_changed'));
@@ -129,14 +155,92 @@ export async function fetchActiveConnectorsFromBackend(signal?: AbortSignal): Pr
     (await tryEndpoint('/api/connectors/active')) ||
     (await tryEndpoint('/.netlify/functions/connectors'));
 
-  if (result) return result;
+  if (result) {
+    publishSnapshot(result);
+    return result;
+  }
 
-  return {
+  const fallback: ActiveConnectorsSnapshot = {
     checkedAt,
     source: 'backend',
     connectors: [],
     activeConnectors: [],
   };
+  publishSnapshot(fallback);
+  return fallback;
+}
+
+async function fetchSharedActiveConnectors(force = false): Promise<ActiveConnectorsSnapshot> {
+  const now = Date.now();
+  if (!force && cachedConnectorsSnapshot && now - cachedConnectorsAtMs < CONNECTORS_CACHE_TTL_MS) {
+    return cachedConnectorsSnapshot;
+  }
+  if (inFlightConnectorsFetch) {
+    return inFlightConnectorsFetch;
+  }
+  inFlightConnectorsFetch = fetchActiveConnectorsFromBackend().finally(() => {
+    inFlightConnectorsFetch = null;
+  });
+  return inFlightConnectorsFetch;
+}
+
+function scheduleCoalescedRefresh(): void {
+  invalidateConnectorsCache();
+  if (coalescedRefreshTimer !== null) {
+    clearTimeout(coalescedRefreshTimer);
+  }
+  coalescedRefreshTimer = setTimeout(() => {
+    coalescedRefreshTimer = null;
+    if (snapshotListeners.size > 0) {
+      void fetchSharedActiveConnectors(true);
+    }
+  }, 120);
+}
+
+function ensureSharedConnectorEvents(): void {
+  if (sharedEventsAttached || typeof window === 'undefined') return;
+  sharedEventsAttached = true;
+
+  const events = [
+    ACTIVE_CONNECTORS_UPDATED_EVENT,
+    'manus_connectors_state_changed',
+    'manus_workspace_auth_changed',
+    'manus_connector_token_refreshed',
+    'storage',
+  ];
+  for (const evt of events) {
+    window.addEventListener(evt, scheduleCoalescedRefresh);
+  }
+
+  const unsub = auth?.onAuthStateChanged?.(() => {
+    scheduleCoalescedRefresh();
+  });
+  if (typeof unsub === 'function') {
+    sharedAuthUnsubscribe = unsub;
+  }
+}
+
+function cleanupSharedConnectorEventsIfIdle(): void {
+  if (!sharedEventsAttached || snapshotListeners.size > 0 || typeof window === 'undefined') return;
+  sharedEventsAttached = false;
+  if (coalescedRefreshTimer !== null) {
+    clearTimeout(coalescedRefreshTimer);
+    coalescedRefreshTimer = null;
+  }
+  const events = [
+    ACTIVE_CONNECTORS_UPDATED_EVENT,
+    'manus_connectors_state_changed',
+    'manus_workspace_auth_changed',
+    'manus_connector_token_refreshed',
+    'storage',
+  ];
+  for (const evt of events) {
+    window.removeEventListener(evt, scheduleCoalescedRefresh);
+  }
+  if (sharedAuthUnsubscribe) {
+    sharedAuthUnsubscribe();
+    sharedAuthUnsubscribe = null;
+  }
 }
 
 export async function toggleConnectorEnabledOnBackend(
@@ -157,8 +261,7 @@ export async function toggleConnectorEnabledOnBackend(
     });
     if (res.ok) {
       const data = await res.json();
-      notifyConnectorsChanged();
-      return {
+      const snapshot: ActiveConnectorsSnapshot = {
         checkedAt: data.checkedAt || new Date().toISOString(),
         source: 'backend',
         connectors: Array.isArray(data.connectors) ? data.connectors : [],
@@ -166,12 +269,15 @@ export async function toggleConnectorEnabledOnBackend(
           ? data.connectors.filter(isConnectorVisibleOnHome)
           : [],
       };
+      publishSnapshot(snapshot);
+      notifyConnectorsChanged();
+      return snapshot;
     }
   } catch {
     // Fallback to clean refresh
   }
   notifyConnectorsChanged();
-  return fetchActiveConnectorsFromBackend();
+  return fetchSharedActiveConnectors(true);
 }
 
 export async function disconnectConnectorOnBackend(
@@ -189,8 +295,7 @@ export async function disconnectConnectorOnBackend(
     });
     if (res.ok) {
       const data = await res.json();
-      notifyConnectorsChanged();
-      return {
+      const snapshot: ActiveConnectorsSnapshot = {
         checkedAt: data.checkedAt || new Date().toISOString(),
         source: 'backend',
         connectors: Array.isArray(data.connectors) ? data.connectors : [],
@@ -198,66 +303,67 @@ export async function disconnectConnectorOnBackend(
           ? data.connectors.filter(isConnectorVisibleOnHome)
           : [],
       };
+      publishSnapshot(snapshot);
+      notifyConnectorsChanged();
+      return snapshot;
     }
   } catch {
     // Fallback to clean refresh
   }
   notifyConnectorsChanged();
-  return fetchActiveConnectorsFromBackend();
+  return fetchSharedActiveConnectors(true);
 }
 
 export function useActiveConnectors() {
-  const [connectors, setConnectors] = useState<ActiveConnector[]>([]);
-  const [activeConnectors, setActiveConnectors] = useState<ActiveConnector[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [checkedAt, setCheckedAt] = useState<string>('');
+  const [connectors, setConnectors] = useState<ActiveConnector[]>(
+    () => cachedConnectorsSnapshot?.connectors ?? []
+  );
+  const [activeConnectors, setActiveConnectors] = useState<ActiveConnector[]>(
+    () => cachedConnectorsSnapshot?.activeConnectors.filter(isConnectorVisibleOnHome) ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(() => cachedConnectorsSnapshot === null);
+  const [checkedAt, setCheckedAt] = useState<string>(() => cachedConnectorsSnapshot?.checkedAt ?? '');
+
+  const applySnapshot = useCallback((snapshot: ActiveConnectorsSnapshot) => {
+    setConnectors(snapshot.connectors);
+    setActiveConnectors(snapshot.activeConnectors.filter(isConnectorVisibleOnHome));
+    setCheckedAt(snapshot.checkedAt);
+    setLoading(false);
+  }, []);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const snapshot = await fetchActiveConnectorsFromBackend(signal);
+      const snapshot = await fetchSharedActiveConnectors(true);
       if (signal?.aborted) return;
-      setConnectors(snapshot.connectors);
-      setActiveConnectors(snapshot.activeConnectors.filter(isConnectorVisibleOnHome));
-      setCheckedAt(snapshot.checkedAt);
+      applySnapshot(snapshot);
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [applySnapshot]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void refresh(controller.signal);
-
-    const handleRefreshEvent = () => {
-      void refresh();
+    let active = true;
+    const listener = (snapshot: ActiveConnectorsSnapshot) => {
+      if (!active) return;
+      applySnapshot(snapshot);
     };
 
-    const events = [
-      ACTIVE_CONNECTORS_UPDATED_EVENT,
-      'manus_connectors_state_changed',
-      'manus_workspace_auth_changed',
-      'manus_connector_token_refreshed',
-      'storage',
-    ];
-    for (const evt of events) {
-      window.addEventListener(evt, handleRefreshEvent);
-    }
+    snapshotListeners.add(listener);
+    ensureSharedConnectorEvents();
 
-    const unsubscribeAuth = auth?.onAuthStateChanged?.(() => {
-      void refresh();
+    void fetchSharedActiveConnectors(false).then((snapshot) => {
+      if (active) applySnapshot(snapshot);
     });
 
     return () => {
-      controller.abort();
-      for (const evt of events) {
-        window.removeEventListener(evt, handleRefreshEvent);
-      }
-      if (typeof unsubscribeAuth === 'function') unsubscribeAuth();
+      active = false;
+      snapshotListeners.delete(listener);
+      cleanupSharedConnectorEventsIfIdle();
     };
-  }, [refresh]);
+  }, [applySnapshot]);
 
   const activeStudyConnectors = activeConnectors.filter((c) => c.supportsStudySources);
 

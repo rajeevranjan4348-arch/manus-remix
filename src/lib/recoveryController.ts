@@ -121,7 +121,18 @@ export function startRecoveryMonitoring(options: RecoveryMonitorOptions = {}): (
     }
   };
 
-  const onError = () => {
+  const onError = (event?: ErrorEvent) => {
+    const msg =
+      event?.message ||
+      (event?.error instanceof Error ? event.error.message : '') ||
+      '';
+    if (
+      msg.includes('ResizeObserver loop completed with undelivered notifications') ||
+      msg.includes('ResizeObserver loop limit exceeded')
+    ) {
+      event?.preventDefault?.();
+      return;
+    }
     log('error', 'ui-recovery', 'A browser runtime error was reported.');
   };
   const onUnhandledRejection = (event?: PromiseRejectionEvent) => {

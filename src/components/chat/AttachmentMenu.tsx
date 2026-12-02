@@ -65,49 +65,49 @@ function PluginIconBadge({ iconKey }: { iconKey: PluginIconKey }) {
   const iconClass = 'h-[18px] w-[18px] shrink-0';
   switch (iconKey) {
     case 'gmail':
-      return <Mail className={iconClass} />;
+      return <Mail className={iconClass} strokeWidth={2.1} />;
     case 'calendar':
-      return <Calendar className={iconClass} />;
+      return <Calendar className={iconClass} strokeWidth={2.1} />;
     case 'drive':
-      return <HardDrive className={iconClass} />;
+      return <HardDrive className={iconClass} strokeWidth={2.1} />;
     case 'docs':
-      return <FileText className={iconClass} />;
+      return <FileText className={iconClass} strokeWidth={2.1} />;
     case 'sheets':
-      return <FileSpreadsheet className={iconClass} />;
+      return <FileSpreadsheet className={iconClass} strokeWidth={2.1} />;
     case 'slides':
-      return <Presentation className={iconClass} />;
+      return <Presentation className={iconClass} strokeWidth={2.1} />;
     case 'tasks':
-      return <CheckSquare className={iconClass} />;
+      return <CheckSquare className={iconClass} strokeWidth={2.1} />;
     case 'forms':
-      return <FileCheck className={iconClass} />;
+      return <FileCheck className={iconClass} strokeWidth={2.1} />;
     case 'contacts':
-      return <Contact className={iconClass} />;
+      return <Contact className={iconClass} strokeWidth={2.1} />;
     case 'chat':
-      return <MessageCircle className={iconClass} />;
+      return <MessageCircle className={iconClass} strokeWidth={2.1} />;
     case 'meet':
-      return <Video className={iconClass} />;
+      return <Video className={iconClass} strokeWidth={2.1} />;
     case 'keep':
-      return <StickyNote className={iconClass} />;
+      return <StickyNote className={iconClass} strokeWidth={2.1} />;
     case 'web_search':
-      return <Globe className={iconClass} />;
+      return <Globe className={iconClass} strokeWidth={2.1} />;
     case 'code_sandbox':
-      return <Terminal className={iconClass} />;
+      return <Terminal className={iconClass} strokeWidth={2.1} />;
     case 'charts':
-      return <BarChart2 className={iconClass} />;
+      return <BarChart2 className={iconClass} strokeWidth={2.1} />;
     case 'figma':
-      return <Figma className={iconClass} />;
+      return <Figma className={iconClass} strokeWidth={2.1} />;
     case 'github':
-      return <Github className={iconClass} />;
+      return <Github className={iconClass} strokeWidth={2.1} />;
     case 'notion':
-      return <FileText className={iconClass} />;
+      return <FileText className={iconClass} strokeWidth={2.1} />;
     case 'slack':
-      return <MessageCircle className={iconClass} />;
+      return <MessageCircle className={iconClass} strokeWidth={2.1} />;
     case 'voice':
-      return <AudioLines className={iconClass} />;
+      return <AudioLines className={iconClass} strokeWidth={2.1} />;
     case '3d':
-      return <Box className={iconClass} />;
+      return <Box className={iconClass} strokeWidth={2.1} />;
     default:
-      return <Plug className={iconClass} />;
+      return <Plug className={iconClass} strokeWidth={2.1} />;
   }
 }
 
@@ -185,9 +185,16 @@ export function AttachmentMenu({
   const photosInputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const openedAtRef = useRef<number>(0);
   const [viewportMetrics, setViewportMetrics] = useState<AttachmentMenuViewportMetrics>(() =>
     readCurrentAttachmentMenuViewportMetrics()
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      openedAtRef.current = Date.now();
+    }
+  }, [isOpen]);
 
   // Subscribe to real backend connected plugins so newly installed/connected plugins appear automatically
   const { activeConnectors: liveActiveConnectors } = useActiveConnectors();
@@ -387,6 +394,19 @@ export function AttachmentMenu({
           }}
           data-testid="attachment-menu-content"
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onPointerDownOutside={(e) => {
+            if (Date.now() - openedAtRef.current < 160) {
+              e.preventDefault();
+            }
+          }}
+          onInteractOutside={(e) => {
+            if (Date.now() - openedAtRef.current < 160) {
+              e.preventDefault();
+            }
+          }}
+          onEscapeKeyDown={(e) => {
+            e.stopPropagation();
+          }}
           style={{
             maxHeight: `min(var(--radix-popover-content-available-height, ${viewportMetrics.maxHeightPx}px), ${viewportMetrics.maxHeightPx}px, calc(var(--app-viewport-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))`,
           }}
@@ -401,8 +421,8 @@ export function AttachmentMenu({
           >
             {/* SECTION 1: FEATURES — Exact 6 built-in features always at the TOP matching reference screenshot */}
             <div data-testid="plus-menu-features-section" className="flex flex-col gap-1.5">
-              <div className="px-3 pt-1 pb-1">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#777777] dark:text-[#9AA0A6]">
+              <div className="px-3.5 pt-1.5 pb-1">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#777777] dark:text-[#9AA0A6]">
                   FEATURES
                 </span>
               </div>
@@ -420,23 +440,24 @@ export function AttachmentMenu({
                     data-testid={`plus-menu-feature-${feature.id}`}
                     data-highlighted={isCreateImage ? 'true' : 'false'}
                     onClick={(e) => {
+                      e.preventDefault();
                       e.stopPropagation();
                       handleFeatureSelect(feature.id);
                     }}
                     className={cn(
-                      'w-full shrink-0 touch-manipulation flex items-center justify-between gap-3.5 px-3.5 py-3 rounded-[18px] text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
+                      'w-full shrink-0 touch-manipulation flex items-center justify-between gap-4 px-4 py-3 text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
                       isCreateImage
                         ? selected
-                          ? 'bg-[#EAEAEA] dark:bg-white/[0.16] ring-1 ring-black/10 dark:ring-white/20'
-                          : 'bg-[#F2F2F2] dark:bg-white/[0.11] hover:bg-[#EAEAEA] dark:hover:bg-white/[0.15]'
+                          ? 'rounded-full bg-[#EAEAEA] dark:bg-white/[0.16] ring-1 ring-black/10 dark:ring-white/20'
+                          : 'rounded-full bg-[#F2F2F2] dark:bg-white/[0.11] hover:bg-[#EAEAEA] dark:hover:bg-white/[0.15]'
                         : selected
-                          ? 'bg-[#F2F2F2] dark:bg-white/[0.10]'
-                          : 'hover:bg-[#F5F5F5] dark:hover:bg-white/[0.06]'
+                          ? 'rounded-[18px] bg-[#F2F2F2] dark:bg-white/[0.10]'
+                          : 'rounded-[18px] hover:bg-[#F5F5F5] dark:hover:bg-white/[0.06]'
                     )}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="flex items-center gap-4 min-w-0">
                       <ToolMenuIcon toolId={feature.id} />
-                      <span className="truncate text-[15.5px] font-semibold tracking-[-0.01em] text-[#111111] dark:text-[#F5F5F5]">
+                      <span className="truncate text-[16px] font-semibold tracking-[-0.01em] text-[#111111] dark:text-[#F5F5F5]">
                         {feature.label}
                       </span>
                     </div>
@@ -445,7 +466,7 @@ export function AttachmentMenu({
                       <span className="inline-flex h-2 w-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
                     ) : selected ? (
                       <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111] shrink-0">
-                        <Check size={12} />
+                        <Check size={12} strokeWidth={3} />
                       </span>
                     ) : null}
                   </button>
@@ -506,7 +527,7 @@ export function AttachmentMenu({
                         <span className="inline-flex items-center gap-1.5 shrink-0">
                           {isAttached ? (
                             <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111]">
-                              <Check size={12} />
+                              <Check size={12} strokeWidth={3} />
                             </span>
                           ) : (
                             <span
@@ -531,7 +552,8 @@ export function AttachmentMenu({
               {/* Voice Call Option */}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setIsOpen(false);
                   if (onOpenVoiceCall) {
                     onOpenVoiceCall();
@@ -542,7 +564,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                  <PhoneCall size={18} />
+                  <PhoneCall size={17} strokeWidth={2.2} />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Voice call</span>
@@ -553,13 +575,14 @@ export function AttachmentMenu({
               {/* Camera Option */}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   void handleCameraClick();
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <Camera size={18} />
+                  <Camera size={18} strokeWidth={2.1} className="deku-icon-interactive" />
                 </div>
                 <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Camera</span>
               </button>
@@ -567,14 +590,15 @@ export function AttachmentMenu({
               {/* Live Screen Share Option */}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setIsOpen(false);
                   setIsLiveScreenShareOpen(true);
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <MonitorUp size={18} />
+                  <MonitorUp size={18} strokeWidth={2.1} className="deku-icon-interactive" />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Live screen share</span>
@@ -586,14 +610,15 @@ export function AttachmentMenu({
               <button
                 type="button"
                 data-testid="attachment-live-transcribe-btn"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setIsOpen(false);
                   setIsLiveTranscribeOpen(true);
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <AudioLines size={18} />
+                  <AudioLines size={18} strokeWidth={2.1} className="deku-icon-interactive" />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Live transcribe</span>
@@ -604,14 +629,15 @@ export function AttachmentMenu({
               {/* Photos Option */}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setIsOpen(false);
                   setTimeout(() => photosInputRef.current?.click(), 0);
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <Image size={18} />
+                  <Image size={18} strokeWidth={2.1} className="deku-icon-interactive" />
                 </div>
                 <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Photos</span>
               </button>
@@ -619,14 +645,15 @@ export function AttachmentMenu({
               {/* Files Option */}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setIsOpen(false);
                   setTimeout(() => filesInputRef.current?.click(), 0);
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <Paperclip size={18} strokeWidth={2.25} />
+                  <Paperclip size={18} strokeWidth={2.1} className="deku-icon-interactive" />
                 </div>
                 <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Files</span>
               </button>
@@ -636,6 +663,7 @@ export function AttachmentMenu({
                 type="button"
                 data-testid="plus-menu-open-connectors-btn"
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   if (onOpenConnectors) {
                     if (controlledOpen === undefined) {
@@ -654,7 +682,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                  <Plug size={18} className="text-[#000000] dark:text-[#FFFFFF]" />
+                  <Plug size={18} strokeWidth={2.1} className="deku-icon-interactive text-[#000000] dark:text-[#FFFFFF]" />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Connectors</span>

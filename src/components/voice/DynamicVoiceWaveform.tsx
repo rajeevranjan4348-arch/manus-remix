@@ -130,13 +130,26 @@ export function DynamicVoiceWaveform({
       logicalWidth = Math.max(120, Math.round(rect.width || 240));
       logicalHeight = Math.max(24, Math.round(rect.height || 28));
       dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.round(logicalWidth * dpr);
-      canvas.height = Math.round(logicalHeight * dpr);
+      const nextWidth = Math.round(logicalWidth * dpr);
+      const nextHeight = Math.round(logicalHeight * dpr);
+      if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+        canvas.width = nextWidth;
+        canvas.height = nextHeight;
+      }
     };
 
     resizeCanvas();
+    let resizeRafId: number | null = null;
     const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resizeCanvas) : null;
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+            resizeRafId = requestAnimationFrame(() => {
+              resizeRafId = null;
+              resizeCanvas();
+            });
+          })
+        : null;
     resizeObserver?.observe(canvas);
 
     let rafId: number | null = null;
@@ -267,6 +280,9 @@ export function DynamicVoiceWaveform({
     return () => {
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
+      }
+      if (resizeRafId !== null) {
+        cancelAnimationFrame(resizeRafId);
       }
       resizeObserver?.disconnect();
     };
