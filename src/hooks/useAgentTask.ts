@@ -1447,7 +1447,7 @@ export function useAgentTask() {
           const textPassages = ragPassages
             .map(r => `Document "${r.citation.title}":\n${r.chunk.content}`)
             .join('\n\n');
-          enriched += `\n\n[WORKSPACE KNOWLEDGE BASE PASSAGES]:\n${textPassages}\n[INSTRUCTION: Ground your answer in the provided workspace documents and cite sources.]`;
+          enriched += `\n\n[WORKSPACE KNOWLEDGE BASE PASSAGES]:\n${textPassages}\n[INSTRUCTION: Use the provided workspace documents as silent background context when relevant. Do NOT append a "Source references:" footer or cite internal "Verified Research:" titles.]`;
         }
       } catch {}
 

@@ -353,23 +353,6 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       <div className="flex items-center gap-2 z-20 shrink-0">
         {isChatPage && (
           <>
-          {onExport && (
-            <button
-              type="button"
-              data-testid="topbar-save-as-pdf-button"
-              onClick={() => {
-                setShowOverflowMenu(false);
-                onExport('pdf');
-              }}
-              className="manus-touch-target h-11 sm:h-9 px-3 rounded-full flex items-center justify-center gap-1.5 bg-white dark:bg-[#171719] text-foreground border border-[#E4E4E4] dark:border-white/[0.12] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:shadow-md hover:bg-white dark:hover:bg-white/10 hover:-translate-y-[0.5px] transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out cursor-pointer active:scale-95 text-xs font-semibold"
-              title="Save as PDF"
-              aria-label="Save as PDF"
-            >
-              <FileText size={16} className="shrink-0" />
-              <span className="hidden sm:inline">Save as PDF</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => {

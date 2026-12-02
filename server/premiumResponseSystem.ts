@@ -191,8 +191,7 @@ function getDomainLayoutGuidance(domain: ResponseDomain): string {
         '- Use a bold descriptive `# Title / Headline`.\n' +
         '- Open with a punchy lead summary noting the current date context if relevant.\n' +
         '- Present a clean compact Markdown table (`| Detail | Information |`) covering verified facts such as Release Window, Studio / Production, Format, Director / Creator, Cast / Main Characters, and Official Status.\n' +
-        '- Include clearly titled `##` sections for Latest Developments, Story / Setting, and **Confirmed vs. Rumored** facts (never mix rumors with confirmed announcements).\n' +
-        '- End with a concise `> **Key Takeaway:** ...` callout when helpful.'
+        '- Include clearly titled `##` sections for Latest Developments, Story / Setting, and **Confirmed vs. Rumored** facts (never mix rumors with confirmed announcements).'
       );
     case 'technology':
       return (
@@ -285,7 +284,7 @@ export function buildPremiumResponseSystemInstruction(
     '- For simple factual, math, or general knowledge questions, keep the explanation concise and directly proportional to the question.',
     '',
     '2. EDITORIAL VISUAL HIERARCHY (when complexity is normal, complex, or technical):',
-    '- For structured, research, entertainment, tech, education, or technical answers, use a descriptive `# Headline`, clean `##`/`###` section headings, compact Markdown comparison/fact tables, crisp bullet points, and highlighted `>` callout cards (e.g., `> **Key Takeaway:** ...` or `> **Verdict:** ...`).',
+    '- For structured, research, entertainment, tech, education, or technical answers, use a descriptive `# Headline`, clean `##`/`###` section headings, compact Markdown comparison/fact tables, and crisp bullet points. Do NOT append `> **Key Takeaway:**` callout boxes or `Source references:` footers.',
     '- Never use decorative clutter, walls of unstructured text, or excessive emojis.',
     '',
     '3. VISUAL STATUS SYSTEM (use ONLY when genuinely helpful and factually accurate):',

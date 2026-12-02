@@ -66,10 +66,10 @@ describe('Deku AI Chat <-> Work Switcher, Scrolling & Overflow Fixes', () => {
     expect(home).toContain('mx-auto my-auto w-full max-w-4xl min-w-0 space-y-4 sm:space-y-6');
     expect(home).toContain('chatWorkMode === \'work\' ? "pt-5 pb-14 sm:pt-8 sm:pb-16" : "py-6 sm:py-8"');
 
-    // Work mode gallery must preserve both Choose output format and Preferred charts gallery
+    // Work mode gallery preserves Choose output format with Preferred charts gallery removed
     expect(home).toContain('data-testid="work-mode-gallery"');
     expect(home).toContain('Choose output format');
-    expect(home).toContain('Preferred charts gallery');
+    expect(home).not.toContain('Preferred charts gallery');
   });
 
   it('enforces bounded viewport height and min-h-0 flex scroll chain in App.tsx for Android keyboard & scrolling', () => {

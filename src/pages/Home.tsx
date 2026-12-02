@@ -7,10 +7,6 @@ import {
   ChartBar as BarChart3, 
   Globe, 
   Table as TableIcon,
-  ChartPie as PieChart,
-  ChartLine as LineChart,
-  ChartScatter as ScatterChart,
-  Flame,
   Link as LinkIcon,
   X,
   Gauge,
@@ -175,15 +171,6 @@ const OUTPUT_FORMATS = [
   { id: 'slides', label: 'Slides', icon: Layout, desc: 'Presentation deck' },
   { id: 'website', label: 'Website', icon: Globe, desc: 'Single page site' },
   { id: 'spreadsheet', label: 'Spreadsheet', icon: TableIcon, desc: 'Tabular data' },
-];
-
-const CHART_TYPES = [
-  { id: 'bar', label: 'Bar', icon: BarChart3 },
-  { id: 'line', label: 'Line', icon: LineChart },
-  { id: 'pie', label: 'Pie', icon: PieChart },
-  { id: 'scatter', label: 'Scatter', icon: ScatterChart },
-  { id: 'area', label: 'Area', icon: Flame },
-  { id: 'bubble', label: 'Bubble', icon: PieChart },
 ];
 
 interface HomeProps {
@@ -1916,36 +1903,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
                         <div className="font-bold text-sm tracking-tight text-foreground break-words">{format.label}</div>
                         <div className="text-xs text-muted-foreground leading-relaxed mt-0.5">{format.desc}</div>
                       </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-3.5">
-                <h3 className="font-sans text-xs font-bold text-muted-foreground uppercase tracking-widest px-1">Preferred charts gallery</h3>
-                <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-                  {CHART_TYPES.map((chart, chartIdx) => (
-                    <button
-                      key={chart.id}
-                      style={{ animationDelay: `${chartIdx * 40}ms` }}
-                      onClick={() => setSelectedChart(chart.id)}
-                      aria-pressed={selectedChart === chart.id}
-                      className={cn(
-                        "manus-card-stagger manus-hover-lift flex min-w-0 flex-col items-center justify-center gap-2 p-2.5 sm:p-4 rounded-2xl border bg-white dark:bg-card group cursor-pointer",
-                        selectedChart === chart.id 
-                          ? "border-primary shadow-md ring-1 ring-primary/15 -translate-y-0.5" 
-                          : "border-border hover:border-foreground/35 shadow-xs"
-                      )}
-                    >
-                      <div className={cn(
-                        "p-2 rounded-lg transition-colors duration-150",
-                        selectedChart === chart.id 
-                          ? "bg-primary/10 text-primary" 
-                          : "text-muted-foreground group-hover:text-foreground"
-                      )}>
-                        <chart.icon size={24} strokeWidth={2.3} className="manus-icon-spring" />
-                      </div>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground group-hover:text-foreground">{chart.label}</span>
                     </button>
                   ))}
                 </div>

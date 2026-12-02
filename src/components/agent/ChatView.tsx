@@ -1,6 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { 
-  ArrowDown,
   Mic, 
   Globe, 
   MousePointer2, 
@@ -110,7 +109,6 @@ import { gsap } from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
 import {
-  WORKSPACE_FLOATING_BUTTON_SPRING_VARIANTS,
   WORKSPACE_REDUCED_MOTION_VARIANTS,
 } from '@/lib/panelMotion';
 import { getChatViewDraft, saveChatViewDraft, clearChatViewDraft } from '@/lib/draftStorage';
@@ -1426,7 +1424,6 @@ export function ChatView({
   const userScrolledUpRef = React.useRef(false);
   const lastScrollTopRef = React.useRef(0);
   const [isAutoScrollPaused, setIsAutoScrollPaused] = useState(false);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const thinkingStartRef = React.useRef<number>(Date.now());
   const thoughtDurationsRef = React.useRef<Record<string, number>>({});
 
@@ -1434,14 +1431,12 @@ export function ChatView({
     userScrolledUpRef.current = true;
     shouldAutoScrollRef.current = false;
     setIsAutoScrollPaused(true);
-    setShowScrollToBottom(true);
   }, []);
 
   const resumeAutoScroll = React.useCallback(() => {
     userScrolledUpRef.current = false;
     shouldAutoScrollRef.current = true;
     setIsAutoScrollPaused(false);
-    setShowScrollToBottom(false);
   }, []);
 
   const displayMessages = React.useMemo(() => {
@@ -1494,28 +1489,6 @@ export function ChatView({
     toast.success(`Saved conversation as PDF (${exported.filename})`);
   }, [onExport, displayMessages, prompt, taskId, status, steps, result]);
 
-  const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'smooth') => {
-    resumeAutoScroll();
-    if (virtuosoRef.current && displayMessages.length > 0) {
-      virtuosoRef.current.scrollToIndex({
-        index: displayMessages.length - 1,
-        align: 'end',
-        behavior: behavior === 'smooth' ? 'smooth' : 'auto',
-      });
-    }
-    if (containerRef.current) {
-      try {
-        containerRef.current.scrollTo({
-          top: containerRef.current.scrollHeight,
-          behavior,
-        });
-      } catch {
-        containerRef.current.scrollTop = containerRef.current.scrollHeight;
-      }
-      lastScrollTopRef.current = containerRef.current.scrollTop;
-    }
-  }, [displayMessages.length, resumeAutoScroll]);
-
   const handleTypewriterTick = React.useCallback(() => {
     if (
       shouldAutoScrollRef.current &&
@@ -1526,7 +1499,6 @@ export function ChatView({
     ) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
       lastScrollTopRef.current = containerRef.current.scrollTop;
-      setShowScrollToBottom(false);
     }
   }, []);
 
@@ -1541,7 +1513,6 @@ export function ChatView({
     ) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
       lastScrollTopRef.current = containerRef.current.scrollTop;
-      setShowScrollToBottom(false);
     }
   }, []);
 
@@ -1557,7 +1528,6 @@ export function ChatView({
       ) {
         containerRef.current.scrollTop = containerRef.current.scrollHeight;
         lastScrollTopRef.current = containerRef.current.scrollTop;
-        setShowScrollToBottom(false);
       }
     };
     window.addEventListener('manus_visual_image_loaded', handleVisualImageLoaded);
@@ -1599,9 +1569,7 @@ export function ChatView({
     userScrolledUpRef.current = nextState.userScrolledUp;
     shouldAutoScrollRef.current = nextState.shouldAutoScroll;
     const nextPaused = !nextState.shouldAutoScroll;
-    const nextShowButton = !nextState.isAtBottom && nextState.distanceFromBottom > 120;
     setIsAutoScrollPaused(prev => (prev === nextPaused ? prev : nextPaused));
-    setShowScrollToBottom(prev => (prev === nextShowButton ? prev : nextShowButton));
   }, []);
 
   const handleScrollerRef = React.useCallback((el: HTMLElement | Window | null) => {
@@ -1821,6 +1789,18 @@ export function ChatView({
     if (/grammar\s*(?:&|and)\s*hindi/i.test(text)) {
       text = text.replace(
         /(?:^|\n)\s*>?\s*[*_~]*Grammar\s*(?:&|and)\s*Hindi\s*:?[*_~]*[^\n]*(?:\n\s*>[^\n]*)*\n*/gi,
+        '\n'
+      );
+    }
+    if (/key\s+takeaway\s*:/i.test(text)) {
+      text = text.replace(
+        /(?:^|\n)\s*>+\s*[*_~]*Key\s+Takeaway\s*:?[*_~]*[^\n]*(?:\n\s*>[^\n]*)*\n*/gi,
+        '\n'
+      );
+    }
+    if (/source\s+references?\s*:/i.test(text)) {
+      text = text.replace(
+        /(?:^|\n)\s*(?:---+\s*\n\s*)?[*_~]*Source\s+references?\s*:[^\n]*(?:\n(?![#\n>-])[^\n]*)*[*_~]*\n*/gi,
         '\n'
       );
     }
@@ -2114,19 +2094,6 @@ export function ChatView({
             {!isGroupedWithPrev && (
               <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
                 <ManusLogo showBadge={true} />
-                {isLatestAssistant && cleanedContent && (
-                  <button
-                    type="button"
-                    data-testid="save-as-pdf-button"
-                    onClick={handleSaveAsPdf}
-                    title="Save current conversation thread as PDF"
-                    aria-label="Save as PDF"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#171717] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] text-[11.5px] font-medium text-[#333333] dark:text-[#E5E5E5] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer active:scale-95 shadow-2xs"
-                  >
-                    <FileText size={14} className="shrink-0" />
-                    <span>Save as PDF</span>
-                  </button>
-                )}
               </div>
             )}
 
@@ -2835,31 +2802,6 @@ export function ChatView({
         className="absolute bottom-0 inset-x-0 px-4 pb-3 pt-7 flex flex-col items-center gap-2 z-30 bg-gradient-to-t from-manus-cream via-manus-cream/95 to-transparent dark:from-background dark:via-background/95 dark:to-transparent pointer-events-none"
         style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
       >
-        {/* Floating Scroll-to-bottom button anchored cleanly above composer so it never blocks touch targets */}
-        <div className="w-full max-w-3xl flex justify-end px-1 pointer-events-none">
-          <AnimatePresence>
-            {showScrollToBottom && (
-              <motion.button
-                key="scroll-to-bottom-fab"
-                type="button"
-                variants={prefersReducedMotion ? WORKSPACE_REDUCED_MOTION_VARIANTS : WORKSPACE_FLOATING_BUTTON_SPRING_VARIANTS}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                onClick={() => scrollToBottom('smooth')}
-                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground text-background shadow-[0_10px_28px_-6px_rgba(0,0,0,0.35)] hover:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer ring-1 ring-black/10 dark:ring-white/20"
-                title="Scroll to latest message"
-                aria-label="Scroll to latest message"
-              >
-                <ArrowDown size={14} className="shrink-0" />
-                <span className="whitespace-nowrap">{isStreamingResponse ? 'Jump to live response' : 'Scroll to bottom'}</span>
-                {isStreamingResponse && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-background/90 animate-pulse ml-0.5 shrink-0" aria-hidden="true" />
-                )}
-              </motion.button>
-            )}
-          </AnimatePresence>
-        </div>
         {(isThinkHarder || activeComposerTool === 'create_image' || isDeepResearchMode || isStudyMode || isSearchGroundingEnabled) && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
             {activeComposerTool === 'create_image' && (

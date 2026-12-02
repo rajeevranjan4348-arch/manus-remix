@@ -890,7 +890,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
         'Never invent sources, URLs, dates, headlines, or live facts. If search results are insufficient, say so.';
     } else {
       baseSystemPrompt +=
-        '\n\n[KNOWLEDGE INTEGRATION]\nWhen Workspace Knowledge Base passages or Verified Research Cache records are provided in the conversation context, ground your answer in those authoritative sources and cite them naturally when relevant.';
+        '\n\n[KNOWLEDGE INTEGRATION]\nWhen Workspace Knowledge Base passages or Verified Research Cache records are provided in the conversation context, use them as silent background context when relevant. Do NOT append a "Source references:" footer or mention internal "Verified Research:" document titles.';
     }
 
     baseSystemPrompt +=
