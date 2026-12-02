@@ -1,7 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { 
   ArrowUp,
-  ArrowDown,
   Square, 
   Plus, 
   Mic, 
@@ -550,7 +549,6 @@ export function ChatView({
   // Smart auto-follow: follow streamed output while the reader stays near the bottom.
   // If they scroll upward to read earlier messages, stop forcing the scroll position.
   const shouldAutoScrollRef = React.useRef(true);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
   const displayMessages = React.useMemo(() => {
     const list: any[] = [];
@@ -586,7 +584,6 @@ export function ChatView({
 
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'smooth') => {
     shouldAutoScrollRef.current = true;
-    setShowScrollToBottom(false);
     if (virtuosoRef.current && displayMessages.length > 0) {
       virtuosoRef.current.scrollToIndex({
         index: displayMessages.length - 1,
@@ -615,7 +612,6 @@ export function ChatView({
 
     if (justStartedStreaming) {
       shouldAutoScrollRef.current = true;
-      setShowScrollToBottom(false);
       // Use instant scrollTop so the jump happens regardless of any CSS
       // `scroll-behavior: smooth` inherited by the scroller (smooth would
       // animate across a long conversation and fight followOutput).
@@ -1121,7 +1117,6 @@ export function ChatView({
           followOutput={isStreamingResponse ? 'smooth' : false}
           atBottomStateChange={(atBottom) => {
             shouldAutoScrollRef.current = atBottom;
-            setShowScrollToBottom(!atBottom);
           }}
           itemContent={renderMessageItem}
           components={{
@@ -1267,23 +1262,6 @@ export function ChatView({
           }}
         />
       </div>
-
-      {/* Floating Scroll-to-bottom button when user scrolled up */}
-      {showScrollToBottom && (
-        <button
-          type="button"
-          onClick={() => scrollToBottom('smooth')}
-          className="absolute bottom-40 right-4 sm:right-10 z-30 flex items-center gap-2 px-4 py-2.5 rounded-full bg-foreground text-background shadow-2xl hover:scale-105 active:scale-95 transition-all text-xs font-semibold cursor-pointer animate-in fade-in slide-in-from-bottom-3 duration-200 border border-border/40 backdrop-blur-md"
-          title="Scroll to latest message"
-          aria-label="Scroll to latest message"
-        >
-          <ArrowDown size={14} className="animate-bounce" />
-          <span>{isStreamingResponse ? 'New response streaming...' : 'Scroll to bottom'}</span>
-          {isStreamingResponse && (
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping ml-0.5" />
-          )}
-        </button>
-      )}
 
       {/* Input Area - Floating Bottom */}
       {/* lg:left-16 keeps the strip clear of the collapsed sidebar rail (its bottom
