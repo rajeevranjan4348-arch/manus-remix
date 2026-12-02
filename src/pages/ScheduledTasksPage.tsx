@@ -657,7 +657,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   <Plus size={14} />
-                  Create Schedule
+                  <span>Create Schedule</span>
                 </button>
               </div>
 

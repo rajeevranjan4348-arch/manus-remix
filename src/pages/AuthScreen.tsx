@@ -284,7 +284,7 @@ export default function AuthScreen() {
               </button>
               <div className="auth-verify-divider" />
               <button className="auth-back-button" type="button" onClick={() => signOut()} disabled={busy !== null}>
-                <ArrowLeft size={16} /> Use another account
+                <ArrowLeft size={16} /> <span>Use another account</span>
               </button>
             </div>
           ) : (
@@ -364,7 +364,7 @@ export default function AuthScreen() {
               )}
 
               {mode === 'reset' && (
-                <button className="auth-back-button auth-reset-back" type="button" onClick={() => chooseMode('sign-in')}><ArrowLeft size={16} /> Back to sign in</button>
+                <button className="auth-back-button auth-reset-back" type="button" onClick={() => chooseMode('sign-in')}><ArrowLeft size={16} /> <span>Back to sign in</span></button>
               )}
             </div>
           )}

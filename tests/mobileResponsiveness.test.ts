@@ -109,9 +109,13 @@ describe('Global Mobile Responsiveness & UI Overflow Fixes', () => {
       expect(alertDialogTsx).toContain('max-h-[calc(100dvh-1rem)]');
     });
 
-    it('clamps SheetContent to 100dvh and 100vw', () => {
+    it('clamps SheetContent to the visual viewport and 100vw', () => {
       const sheetTsx = readWorkspaceFile('src/components/ui/sheet.tsx');
-      expect(sheetTsx).toContain('h-[100dvh]');
+      // The sheet tracks the visual viewport (--app-viewport-height) instead of
+      // the layout viewport (100dvh), so it no longer extends behind the
+      // on-screen keyboard on mobile.
+      expect(sheetTsx).toContain('h-[var(--app-viewport-height,100dvh)]');
+      expect(sheetTsx).toContain('max-h-[var(--app-viewport-height,100dvh)]');
       expect(sheetTsx).toContain('max-w-[100vw]');
     });
 
