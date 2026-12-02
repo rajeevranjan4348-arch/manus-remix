@@ -834,7 +834,9 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
 
   const handleChatWorkMode = (mode: PersonalityMode) => {
     setChatWorkMode(mode);
-    localStorage.setItem('manus_chat_work_mode', mode);
+    try {
+      localStorage.setItem('manus_chat_work_mode', mode);
+    } catch {}
     if (mode === 'chat') {
       setActiveIntent(null);
       setSelectedFormat(null);

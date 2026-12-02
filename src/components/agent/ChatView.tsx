@@ -2859,7 +2859,11 @@ export function ChatView({
                       type="button"
                       onClick={() => setImageAspectRatio(ratio)}
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+                        'relative rounded-full px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+                        // Invisible vertical hit-area extension: keeps the visual pill size
+                        // while lifting the touch target toward the 44px mobile standard.
+                        // Vertical-only so it can never overlap the neighboring ratio pills.
+                        'after:content-[\'\'] after:absolute after:-inset-y-2.5 after:inset-x-0',
                         imageAspectRatio === ratio ? 'bg-white text-sky-700' : 'bg-white/20 text-white hover:bg-white/30'
                       )}
                     >
@@ -2870,7 +2874,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={() => setActiveComposerTool(null)}
-                  className="p-0.5 hover:bg-white/20 rounded-full inline-flex items-center justify-center"
+                  className="relative p-0.5 hover:bg-white/20 rounded-full inline-flex items-center justify-center after:content-[''] after:absolute after:-inset-y-2.5 after:-left-0.5 after:-right-2.5"
                   title="Exit Create image mode"
                   aria-label="Exit Create image mode"
                 >
@@ -2900,7 +2904,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={() => setIsDeepResearchMode(false)}
-                  className="p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
                   title="Disable Deep research"
                   aria-label="Disable Deep research"
                 >
@@ -2918,7 +2922,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={() => setIsSearchGroundingEnabled(false)}
-                  className="p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-white/20 rounded-full ml-0.5 inline-flex items-center justify-center"
                   title="Disable Google Search Grounding"
                   aria-label="Disable Google Search Grounding"
                 >
@@ -2935,7 +2939,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={() => setIsStudyMode(false)}
-                  className="p-0.5 hover:bg-sky-500/20 rounded-full ml-0.5 inline-flex items-center justify-center"
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-sky-500/20 rounded-full ml-0.5 inline-flex items-center justify-center"
                   title="Exit Study Mode"
                   aria-label="Exit Study Mode"
                 >
