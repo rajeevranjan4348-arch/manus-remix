@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { ChevronDown, PanelLeft, Check, Sparkles, Zap, Brain, Cpu, MessageSquare, Briefcase, Settings2, SquarePen, MoreVertical, FileText, History } from 'lucide-react';
+import { ChevronDown, PanelLeft, Check, Sparkles, Zap, Brain, Cpu, Settings2, SquarePen, MoreVertical, FileText, History } from 'lucide-react';
 import { RobotHead } from 'robot-heads';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -31,9 +31,11 @@ export function Topbar({ onToggleSidebar, onOpenHistory, onNewTask, onOpenSettin
   const [selectedModel, setSelectedModel] = useState(() => {
     return localStorage.getItem('selected_manus_model') || 'manus-1.6-lite';
   });
-  const [activeMode, setActiveMode] = useState<'chat' | 'work'>(() => {
-    return localStorage.getItem('manus_chat_work_mode') === 'work' ? 'work' : 'chat';
-  });
+  // Chat/Work mode is owned by the home page composer chips
+  // (Home.tsx handleChatWorkMode → localStorage 'manus_chat_work_mode',
+  // read back on Home mount). The topbar has no mode UI, so the previously
+  // dead `activeMode` state and `handleToggleMode` function were removed
+  // here; the mode still flows to tasks through Home → handleStartTask.
   const [isOpen, setIsOpen] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [robotSettings, setRobotSettings] = useState(() => getSettings());
@@ -127,13 +129,6 @@ export function Topbar({ onToggleSidebar, onOpenHistory, onNewTask, onOpenSettin
     localStorage.setItem('selected_manus_model', id);
     setIsOpen(false);
     toast.success(`Switched to ${name}`);
-  };
-
-  const handleToggleMode = (mode: 'chat' | 'work') => {
-    setActiveMode(mode);
-    localStorage.setItem('manus_chat_work_mode', mode);
-    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
-    toast.success(`Switched to ${mode === 'chat' ? 'Chat Mode 💬' : 'Work Mode 💼'}`);
   };
 
   return (

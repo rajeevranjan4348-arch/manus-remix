@@ -508,6 +508,9 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
 
   const handleChatWorkMode = (mode: PersonalityMode) => {
     setChatWorkMode(mode);
+    // localStorage is the persistence point: the value is read on every
+    // Home mount (see chatWorkMode initializer) and consumed by
+    // useAgentTask via handleStartTask's options.mode.
     localStorage.setItem('manus_chat_work_mode', mode);
     if (mode === 'chat') {
       setActiveIntent(null);
@@ -555,8 +558,10 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
     setIsExpanded(false);
   };
 
+  const canExpandTypingArea = prompt.trim().split(/\s+/).filter(Boolean).length >= 50;
+
   return (
-    <div ref={containerRef} className="w-full h-full overflow-y-auto flex flex-col items-center p-6 md:py-10 bg-manus-cream dark:bg-background">
+    <div ref={containerRef} className="w-full h-full overflow-y-auto flex flex-col items-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:py-10 md:pb-10 bg-manus-cream dark:bg-background">
       <div className="w-full max-w-4xl space-y-6 sm:space-y-8 my-auto">
         <div className="flex flex-col items-center animate-on-load" aria-label="Manus AI robot assistant">
           <div
@@ -612,7 +617,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                 {isExtracting ? (
                   <div className="w-3 h-3 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
                 ) : (
-                  <button onClick={handleRemoveFile} className="p-0.5 hover:bg-manus-soft rounded-full transition-colors">
+                  <button onClick={handleRemoveFile} className="touch-target p-0.5 hover:bg-manus-soft rounded-full transition-colors" aria-label="Remove attached file">
                     <X size={16} strokeWidth={2.4} />
                   </button>
                 )}
@@ -626,7 +631,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             className={cn(
-              "w-full bg-white dark:bg-[#1a1b1e] rounded-[1.75rem] shadow-lg border border-slate-200/80 dark:border-border/60 px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color] duration-200 ease-out focus-within:ring-2 focus-within:ring-primary/20 relative z-[2] gpu-accelerated",
+              "w-full bg-white dark:bg-[#1a1b1e] rounded-[1.75rem] shadow-lg border border-slate-200/80 dark:border-border/60 px-3.5 py-2.5 sm:px-[1.125rem] sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color] duration-200 ease-out focus-within:ring-2 focus-within:ring-primary/20 relative z-[2] gpu-accelerated",
               isDragging && "ring-2 ring-foreground border-foreground bg-slate-50 dark:bg-slate-900/30",
               isListening && "ring-2 ring-rose-500/40 border-rose-400 dark:border-rose-500/60 shadow-lg shadow-rose-500/10"
             )}
@@ -683,7 +688,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                   <button
                     type="button"
                     onClick={() => window.dispatchEvent(new CustomEvent('manus_stop_voice_input'))}
-                    className="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-600 dark:text-rose-300 text-[10px] font-bold cursor-pointer transition-colors"
+                    className="touch-target px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-600 dark:text-rose-300 text-[10px] font-bold cursor-pointer transition-colors"
                     title="Finish speech dictation"
                   >
                     Done
@@ -801,7 +806,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                               e.stopPropagation();
                               removeConnectorTag(tagId);
                             }}
-                            className="p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full text-current/70 hover:text-current ml-0.5 shrink-0"
+                            className="touch-target p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full ml-0.5 shrink-0"
                             title="Remove connector"
                           >
                             <X size={13} strokeWidth={2.4} />
@@ -829,7 +834,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                         setActiveIntent(null);
                         setPrompt('');
                       }} 
-                      className="p-0.5 hover:bg-black/10 dark:hover:bg-white/15 rounded-full transition-colors ml-0.5 shrink-0"
+                      className="touch-target p-0.5 hover:bg-black/10 dark:hover:bg-white/15 rounded-full transition-colors ml-0.5 shrink-0"
                       title="Clear intent"
                       aria-label="Clear intent"
                     >
@@ -844,7 +849,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                     <span className="shrink-0">Deep reasoning</span>
                     <button 
                       onClick={() => setIsThinkHarder(false)} 
-                      className="p-0.5 hover:bg-purple-500/20 rounded-full transition-colors ml-0.5 shrink-0"
+                      className="touch-target p-0.5 hover:bg-purple-500/20 rounded-full transition-colors ml-0.5 shrink-0"
                       title="Remove deep reasoning"
                       aria-label="Remove deep reasoning"
                     >
@@ -854,19 +859,26 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
                 )}
               </div>
 
-              {/* Right Side: Expand (only when question has >= 50 words), Mic & Circular Send Button */}
+              {/* Right Side: Expand (visible for long prompts), Mic & Circular Send Button.
+                  The expand button always occupies its slot and is hidden with
+                  `invisible` below the 50-word threshold: mounting/unmounting it
+                  previously shifted the mic and send buttons horizontally mid-typing,
+                  causing mistaps on the neighbouring controls. */}
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
-                {prompt.trim().split(/\s+/).filter(Boolean).length >= 50 && (
-                  <button
-                    type="button"
-                    onClick={() => setIsExpanded(prev => !prev)}
-                    className="w-9 h-9 rounded-full hover:bg-slate-100 dark:hover:bg-accent transition-colors flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer animate-in fade-in zoom-in-95 duration-150 shrink-0"
-                    title={isExpanded ? "Collapse typing area" : "Expand typing area"}
-                    aria-label={isExpanded ? "Collapse typing area" : "Expand typing area"}
-                  >
-                    {isExpanded ? <Minimize2 size={18} strokeWidth={2.4} className="shrink-0" /> : <Maximize2 size={18} strokeWidth={2.4} className="shrink-0" />}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded(prev => !prev)}
+                  className={cn(
+                    "w-9 h-9 rounded-full hover:bg-slate-100 dark:hover:bg-accent transition-colors flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0",
+                    canExpandTypingArea
+                      ? "cursor-pointer animate-in fade-in zoom-in-95 duration-150"
+                      : "invisible pointer-events-none"
+                  )}
+                  title={isExpanded ? "Collapse typing area" : "Expand typing area"}
+                  aria-label={isExpanded ? "Collapse typing area" : "Expand typing area"}
+                >
+                  {isExpanded ? <Minimize2 size={18} strokeWidth={2.4} className="shrink-0" /> : <Maximize2 size={18} strokeWidth={2.4} className="shrink-0" />}
+                </button>
                 <VoiceInputButton 
                   onListeningStateChange={(listening) => {
                     setIsListening(listening);
@@ -998,7 +1010,7 @@ export function Home({ onStartTask, personality, onPersonalityChange }: HomeProp
 
         {/* Building agent features (Output formats and Chart gallery) shown ONLY in Work mode */}
         {chatWorkMode === 'work' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 animate-on-load animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 animate-in fade-in slide-in-from-bottom-4 duration-300">
             <div className="space-y-4">
               <h3 className="text-xs font-bold text-slate-500 dark:text-muted-foreground uppercase tracking-widest px-1">Choose output format</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

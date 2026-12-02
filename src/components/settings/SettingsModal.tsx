@@ -26,7 +26,6 @@ import {
   Cloud,
   Flame,
   Database as DatabaseIcon,
-  Smartphone,
   Activity
 } from 'lucide-react';
 // Removed import AndroidMainSettings
@@ -116,7 +115,9 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'general');
   const [isExporting, setIsExporting] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [showAndroidView, setShowAndroidView] = useState(false);
+  // `showAndroidView` state removed: its only consumer (the "Android 15 View"
+  // header button) was dead — the AndroidGeneralSettings branch and import it
+  // toggled were already commented out — so the button did nothing when clicked.
   const [micStatus, setMicStatus] = useState<PermissionState>('prompt');
   const [cameraStatus, setCameraStatus] = useState<PermissionState>('prompt');
   const [showMicHelpModal, setShowMicHelpModal] = useState(false);
@@ -278,20 +279,16 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     { id: 'about', label: 'About', icon: Info },
   ];
 
-  // if (showAndroidView) {
-  //   return <AndroidGeneralSettings onBack={() => setShowAndroidView(false)} isOpen={isOpen} />;
-  // }
-
   return (
     <>
-      {/* Mobile Android 15 Edge-to-Edge Main Settings */}
-      {/* <div className="sm:hidden fixed inset-0 z-50">
-        <AndroidGeneralSettings onBack={onClose} isOpen={isOpen} />
-      </div> */}
-
-      {/* Desktop Responsive Settings Dialog */}
+      {/* Responsive Settings Dialog.
+          Previously `hidden sm:flex`, which made the settings modal render
+          nothing at all on phones (<640px): every Settings entry point
+          (topbar, sidebar, keyboard shortcut) appeared dead on mobile.
+          The inner layout is already mobile-aware (column stack with a
+          horizontally scrollable tab nav). */}
       <div 
-        className="hidden sm:flex fixed inset-0 z-50 items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150"
+        className="flex fixed inset-0 z-50 items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
@@ -310,14 +307,12 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
               </h2>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowAndroidView(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                title="Switch to Android 15 Edge-to-Edge Settings View"
-              >
-                <Smartphone size={14} />
-                <span>Android 15 View</span>
-              </button>
+              {/* "Android 15 View" button removed from the header: its consumer
+                  branch (`if (showAndroidView) return <AndroidGeneralSettings .../>`)
+                  and the AndroidGeneralSettings import are gone, so clicking it
+                  only set state nothing reads — a dead control that did nothing.
+                  The dedicated Android-style screens remain reachable via their
+                  routes (/settings/voice, /settings/connectors). */}
               <button 
                 onClick={onClose}
                 className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"

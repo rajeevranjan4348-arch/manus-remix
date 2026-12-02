@@ -793,7 +793,7 @@ export function VoiceCallModal({ isOpen, onClose, onSendMessageToChat }: VoiceCa
   if (!isOpen) return null;
 
   const modalContent = (
-    <div className="fixed inset-0 z-[100] h-screen h-[100dvh] min-h-0 w-full min-w-0 max-w-full bg-[#0B0C0E] text-white flex flex-col justify-between overflow-hidden select-none font-sans animate-in fade-in duration-200 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+    <div className="fixed inset-0 z-[100] h-app min-h-0 w-full min-w-0 max-w-full bg-[#0B0C0E] text-white flex flex-col justify-between overflow-hidden select-none font-sans animate-in fade-in duration-200 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       
       {/* Top Header Bar */}
       <div className="h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between shrink-0 z-20 min-w-0 w-full">

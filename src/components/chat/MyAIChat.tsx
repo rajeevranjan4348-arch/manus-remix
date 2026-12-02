@@ -314,7 +314,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const showWelcome = messages.length === 0;
 
   return (
-    <div className="h-screen h-[100dvh] flex flex-col overflow-hidden bg-background text-foreground antialiased selection:bg-neutral-800 selection:text-white font-sans">
+    <div className="h-app flex flex-col overflow-hidden bg-background text-foreground antialiased selection:bg-neutral-800 selection:text-white font-sans">
       {/* Header */}
       <header className="min-h-[54px] max-h-[54px] flex items-center justify-between px-4 border-b border-border bg-background z-10 shrink-0">
         <div className="flex items-center gap-2">
@@ -322,7 +322,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
             <button
               onClick={onBack}
               aria-label="Back"
-              className="p-1 -ml-1 text-muted-foreground hover:text-foreground rounded-full transition-colors cursor-pointer"
+              className="touch-target p-1 -ml-1 text-muted-foreground hover:text-foreground rounded-full transition-colors cursor-pointer"
             >
               <ArrowLeft size={18} />
             </button>
@@ -339,7 +339,9 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       </header>
 
       {/* Main chat area */}
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth flex flex-col">
+      {/* No scroll-smooth here: programmatic scrollToBottom() calls must jump
+          instantly on new messages; smooth made the view lag behind sends. */}
+      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col">
         {showWelcome ? (
           <section className="min-h-full flex flex-col items-center justify-center p-6 text-center m-auto animate-in fade-in duration-300">
             <div className="text-[64px] mb-3 select-none">🤖</div>
@@ -382,7 +384,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       </main>
 
       {/* Composer Area */}
-      <div className="shrink-0 px-3.5 py-2.5 pb-[max(12px,env(safe-area-inset-bottom,12px))] bg-background">
+      <div className="shrink-0 px-3.5 py-2.5 pt-[max(10px,env(safe-area-inset-top,0px))] pb-[max(12px,env(safe-area-inset-bottom,12px))] bg-background">
         <form
           onSubmit={handleSubmit}
           className="max-w-[760px] mx-auto flex items-end gap-2.5 border border-border rounded-[24px] px-3.5 py-2 shadow-xs bg-background focus-within:ring-1 focus-within:ring-foreground/20"

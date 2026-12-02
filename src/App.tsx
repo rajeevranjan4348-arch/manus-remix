@@ -137,9 +137,23 @@ function AppContent() {
   }, []);
 
 
-  // Global keyboard shortcuts (Ctrl+H: History, Ctrl+, : Settings)
+  // Global keyboard shortcuts (Ctrl+H: History, Ctrl+, / Ctrl+P: Settings)
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't hijack these keys while the user is typing: focus in an
+      // editable field must keep its native behavior (e.g. macOS Cmd+P to
+      // print the document being edited, or a textarea that legitimately
+      // handles modifier combos).
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
         e.preventDefault();
         setHistoryInitialTab('sessions');
@@ -208,12 +222,16 @@ function AppContent() {
 
   const isWebsiteActive = websiteTask !== null;
   const isHomePage = location.pathname === '/';
+  // /chat and /my-ai render MyAIChat, which ships its own full-screen header
+  // and back button. Rendering the app Topbar above it produced a duplicated
+  // toolbar and squeezed the page's 100dvh layout inside the remaining space.
+  const isStandaloneChatRoute = location.pathname === '/chat' || location.pathname === '/my-ai';
   const hasSentMessage = !isHomePage || isWebsiteActive || Boolean(agentTask.currentTask) || agentTask.messages.length > 0 || agentTask.isLoading;
 
 
 
   return (
-    <div className="flex h-screen w-full max-w-full bg-background overflow-hidden">
+    <div className="flex h-app w-full max-w-full bg-background overflow-hidden">
       <Sidebar 
         isOpen={isSidebarOpen} 
         onToggle={() => setIsSidebarOpen(!isSidebarOpen)} 
@@ -223,7 +241,7 @@ function AppContent() {
         activeTaskId={location.pathname.startsWith('/task/') ? location.pathname.split('/')[2] : undefined}
       />
       <div className="flex-1 flex flex-col min-w-0">
-        {!isWebsiteActive && (
+        {!isWebsiteActive && !isStandaloneChatRoute && (
           <Topbar 
             onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
             onOpenHistory={() => {
