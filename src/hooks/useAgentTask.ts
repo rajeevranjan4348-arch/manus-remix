@@ -568,10 +568,17 @@ export function useAgentTask() {
   const finalizeRequestTurnRef = useRef<((reqId: number, explicitActiveId?: string | null, explicitText?: string, rawResponse?: any) => boolean) | null>(null);
   useEffect(() => {
     let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastWatchdogResetAt = 0;
 
     const resetWatchdog = () => {
-      if (watchdogTimer) clearTimeout(watchdogTimer);
       if (taskStatus !== 'running') return;
+      // A token stream can emit hundreds of deltas per second. Re-arming a 50s
+      // timer on every one of them is pure churn, so the watchdog is re-armed at
+      // most once every 5 seconds. The stall is still caught within 50s + 5s.
+      const now = Date.now();
+      if (watchdogTimer && now - lastWatchdogResetAt < 5000) return;
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      lastWatchdogResetAt = now;
       watchdogTimer = setTimeout(() => {
         const reqId = activeRequestIdRef.current;
         const activeId = currentTaskIdRef.current || taskId;
@@ -641,8 +648,10 @@ export function useAgentTask() {
     return () => window.removeEventListener('manus_mode_changed', handleModeChanged);
   }, [taskStatus]);
 
-  // Define the agent
-  const agent = useMemo(() => {
+  // Resolve the active model once. Kept out of the agent memo so that the
+  // provider integration can be loaded from an effect instead of during render
+  // (React is free to invoke a memo body more than once).
+  const activeModelId = useMemo(() => {
     let selectedModelId = 'gemini-3.8-flash';
     try {
       if (typeof localStorage !== 'undefined') {
@@ -661,8 +670,17 @@ export function useAgentTask() {
       'gemini-2.5-flash': 'google/gemini-3.8-flash',
       'claude-3.5-sonnet': 'anthropic/claude-3.5-sonnet',
     };
-    const activeModel = modelMap[selectedModelId] || 'google/gemini-3.8-flash';
-    void loadAIProviderIntegrationOnDemand(activeModel.startsWith('anthropic/') ? 'anthropic' : 'gemini');
+    return modelMap[selectedModelId] || 'google/gemini-3.8-flash';
+  }, []);
+
+  // Provider integration is a network side effect - it must not run during render.
+  useEffect(() => {
+    void loadAIProviderIntegrationOnDemand(activeModelId.startsWith('anthropic/') ? 'anthropic' : 'gemini');
+  }, [activeModelId]);
+
+  // Define the agent
+  const agent = useMemo(() => {
+    const activeModel = activeModelId;
 
     return new Agent({
       model: activeModel,
@@ -751,7 +769,7 @@ export function useAgentTask() {
     tools: [webSearch, fetchUrl, ...sandboxTools],
     maxSteps: 20,
   });
-}, []);
+}, [activeModelId]);
 
   const getCurrentTurnSdkAssistantText = useCallback((): string => {
     const msgs = messagesRef.current;

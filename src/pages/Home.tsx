@@ -193,7 +193,7 @@ interface HomeProps {
   onPersonalityChange?: (mode: PersonalityMode) => void;
 }
 
-export function Home({ onStartTask, onResetWorkspace, personality, onPersonalityChange }: HomeProps) {
+function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonalityChange }: HomeProps) {
   const prefersReducedMotion = useReducedMotion();
   const initialSettings = getSettings();
   const [prompt, setPrompt] = useState<string>(() => getDraftPrompt());
@@ -215,6 +215,14 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
   const [indiaClockDate, setIndiaClockDate] = useState('');
   const robotTapCountRef = useRef(0);
   const manualOverrideTimerRef = useRef<number | null>(null);
+
+  // Timers must not outlive the component.
+  React.useEffect(() => {
+    return () => {
+      if (manualOverrideTimerRef.current) window.clearTimeout(manualOverrideTimerRef.current);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+    };
+  }, []);
   const typingTimerRef = useRef<number | null>(null);
 
   // Ambient multi-expression cycle (normal/idle -> thinking 🤔 -> happy 😊 -> searching -> working)
@@ -398,7 +406,11 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
         setActiveComposerTool((prev) => (prev === 'create_image' ? null : 'create_image'));
         setIsStudyMode(false);
         setIsDeepResearchMode(false);
-        setTimeout(() => textareaRef.current?.focus(), 40);
+        if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = window.setTimeout(() => {
+          focusTimerRef.current = null;
+          textareaRef.current?.focus();
+        }, 40);
         break;
       case 'sketch':
         setIsSketchModalOpen(true);
@@ -461,7 +473,11 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
         return prev;
       }
       toast.success(`${plugin.name} attached to prompt`);
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        textareaRef.current?.focus();
+      }, 40);
       return [...prev, plugin.id];
     });
   }, []);
@@ -508,6 +524,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
   const [isDragging, setIsDragging] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const focusTimerRef = useRef<number | null>(null);
   const dragCounterRef = useRef(0);
   const speechBasePromptRef = useRef<string>('');
 
@@ -1248,7 +1265,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             className={cn(
-              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
+              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
               isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
               isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
             )}
@@ -1264,7 +1281,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
 
             {isDragging && (
               <div className="absolute inset-0 bg-slate-100/95 dark:bg-slate-900/95 border-2 border-dashed border-foreground rounded-[1.75rem] flex items-center justify-center gap-3 z-30 backdrop-blur-xs transition-all animate-in fade-in zoom-in duration-200 pointer-events-none">
-                <Upload strokeWidth={2.4} className="w-6 h-6 text-foreground animate-bounce" />
+                <Upload className="w-6 h-6 text-foreground animate-bounce" />
                 <span className="font-semibold text-sm text-foreground">Drop files, images or datasets here</span>
               </div>
             )}
@@ -1424,7 +1441,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       title="Open features and options"
                       aria-label="Open features and options"
                     >
-                      <Plus animated={false} size={18} strokeWidth={2.4} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0"/>
+                      <Plus animated={false} size={18} strokeWidth={2.5} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0"/>
                     </button>
                   </PlusMenu>
 
@@ -1486,7 +1503,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                             title="Remove connector"
                             aria-label={`Remove ${displayName} connector`}
                           >
-                            <X size={13} strokeWidth={2.4} />
+                            <X size={14} />
                           </button>
                         </div>
                       );
@@ -1516,14 +1533,14 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       title="Clear intent"
                       aria-label="Clear intent"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
 
                 {isThinkHarder && (
                   <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
-                    <Brain size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <Brain size={14} className="text-current shrink-0" />
                     <span className="shrink-0">Deep reasoning</span>
                     <button 
                       type="button"
@@ -1532,14 +1549,14 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       title="Remove deep reasoning"
                       aria-label="Remove deep reasoning"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
 
                 {activeComposerTool === 'create_image' && (
                   <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
-                    <ImageIcon size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <ImageIcon size={14} className="text-current shrink-0" />
                     <span className="shrink-0">Create image</span>
                     <button
                       type="button"
@@ -1548,14 +1565,14 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       title="Exit Create image mode"
                       aria-label="Exit Create image mode"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
 
                 {isDeepResearchMode && (
                   <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
-                    <Telescope size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <Telescope size={14} className="text-current shrink-0" />
                     <span className="shrink-0">Deep research</span>
                     <button
                       type="button"
@@ -1564,7 +1581,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       title="Disable Deep research mode"
                       aria-label="Disable Deep research mode"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
@@ -1575,7 +1592,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                     className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap cursor-pointer"
                     title="Click to select or change Study source"
                   >
-                    <BookOpen size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <BookOpen size={14} className="text-current shrink-0" />
                     <span className="shrink-0 truncate max-w-[140px]">
                       {studySource ? `Study: ${studySource.name}` : 'Study Mode'}
                     </span>
@@ -1590,7 +1607,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                       title="Exit Study mode"
                       aria-label="Exit Study mode"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
@@ -1606,7 +1623,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                     title={isExpanded ? "Collapse typing area" : "Expand typing area"}
                     aria-label={isExpanded ? "Collapse typing area" : "Expand typing area"}
                   >
-                    {isExpanded ? <Minimize2 size={18} strokeWidth={2.4} className="shrink-0" /> : <Maximize2 size={18} strokeWidth={2.4} className="shrink-0" />}
+                    {isExpanded ? <Minimize2 size={18} className="shrink-0" /> : <Maximize2 size={18} className="shrink-0" />}
                   </button>
                 )}
                 <VoiceInputButton 
@@ -1710,7 +1727,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                           aria-hidden="true"
                         />
                       )}
-                      <Icon size={15} strokeWidth={2.2} className="manus-icon-spring shrink-0" />
+                      <Icon size={16} strokeWidth={2.2} className="manus-icon-spring shrink-0" />
                       <span className="shrink-0 leading-none">{mode.label}</span>
                     </button>
                   );
@@ -1769,7 +1786,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
                     }}
                     className="manus-chip-stagger group shrink-0 inline-flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] text-muted-foreground hover:text-foreground hover:border-black/25 dark:hover:border-white/25 hover:bg-white dark:hover:bg-[#1D1D1F] hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-sm active:scale-95 select-none"
                   >
-                    <chip.icon size={15} strokeWidth={2.2} className="shrink-0 w-4 h-4 text-primary/80 transition-transform duration-150 ease-out group-hover:scale-105" />
+                    <chip.icon size={16} strokeWidth={2.2} className="shrink-0 w-4 h-4 text-primary/80 transition-transform duration-150 ease-out group-hover:scale-105" />
                     <span className="shrink-0 leading-none">{chip.label}</span>
                   </button>
                 ))}
@@ -1998,3 +2015,7 @@ export function Home({ onStartTask, onResetWorkspace, personality, onPersonality
     </div>
   );
 }
+
+// Memoised so the landing page (and its WebGL avatar) is not re-rendered on
+// every streamed token from the agent.
+export const Home = React.memo(HomeComponent);
