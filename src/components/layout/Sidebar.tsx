@@ -1729,3 +1729,731 @@ export const Sidebar = React.memo(function Sidebar({
         >
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[#141414] dark:text-white truncate select-none">
+              Deku AI
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="sidebar-collapse-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                closeSidebar();
+              }}
+              className="group inline-flex manus-touch-target min-w-[40px] min-h-[40px] lg:min-w-[38px] lg:min-h-[38px] w-9 h-9 rounded-full text-[#555555] hover:text-[#141414] hover:bg-black/[0.06] dark:text-[#B8B8B8] dark:hover:text-white dark:hover:bg-white/[0.08] transition-all duration-200 cursor-pointer active:scale-95 items-center justify-center"
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+            >
+              <PanelLeft size={21} strokeWidth={2} className="deku-icon-interactive" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="sidebar-search-button"
+              onClick={() => {
+                triggerLightHaptic(6);
+                setIsSearchOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setSearchQuery('');
+                  return next;
+                });
+              }}
+              aria-expanded={isSearchOpen}
+              aria-label="Search chats"
+              title="Search chats"
+              className={cn(
+                'group manus-touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-[1.04] active:scale-95 border',
+                isSearchOpen
+                  ? 'bg-[#141414] text-white border-[#141414] dark:bg-white dark:text-[#141414] dark:border-white shadow-[0_4px_14px_rgba(0,0,0,0.16)] dark:shadow-[0_4px_14px_rgba(255,255,255,0.2)]'
+                  : 'bg-[#EAEAEB] hover:bg-[#DFDFE0] border-black/[0.08] text-[#141414] dark:bg-[#2B2B2B] dark:hover:bg-[#383838] dark:border-white/[0.08] dark:text-white'
+              )}
+            >
+              {isSearchOpen ? (
+                <X key="search-close" size={21} strokeWidth={2.2} className="deku-icon-pop" />
+              ) : (
+                <Search key="search-open" size={21} strokeWidth={2} className="deku-icon-pop deku-icon-interactive" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Expandable Inline Search Input */}
+        {isSearchOpen && (
+          <div className="shrink-0 px-4 pb-3 animate-in fade-in slide-in-from-top-1 duration-150">
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-white dark:bg-[#2B2B2B] border border-black/[0.1] dark:border-white/[0.12] focus-within:border-black/30 dark:focus-within:border-white/25 rounded-2xl transition-colors">
+              <Search size={18} strokeWidth={2} className="text-[#737373] dark:text-[#9B9B9B] shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search chats..."
+                aria-label="Search chats"
+                className="w-full bg-transparent border-none outline-none text-[15px] text-[#141414] dark:text-white placeholder:text-[#737373] dark:placeholder:text-[#8A8A8A]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] -m-2 sm:m-0 rounded-full text-[#737373] hover:text-[#141414] hover:bg-black/10 dark:text-[#9B9B9B] dark:hover:text-white dark:hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X size={16} strokeWidth={2.2} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 2. Scrollable Body: Main Navigation + Projects + Pinned + Recent Chats */}
+        <div
+          onScroll={handleHistoryScroll}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-3 pb-6 custom-scrollbar"
+        >
+          {/* Main Navigation Items (6 Items in Exact Order) */}
+          <nav aria-label="Primary navigation" className="pt-1 pb-4 space-y-1.5">
+            {mainNavItems.map((item) => {
+              const itemActive = isNavItemActive(item.id);
+              const isProjectsItem = item.id === 'projects';
+              const isExploreItem = item.id === 'explore';
+
+              return (
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    data-testid={`sidebar-nav-${item.id}`}
+                    aria-current={itemActive ? 'page' : undefined}
+                    aria-expanded={
+                      isProjectsItem
+                        ? showAllProjects
+                        : isExploreItem
+                          ? showExploreMenu
+                          : undefined
+                    }
+                    onPointerEnter={() => preloadNavItem(item.id)}
+                    onFocus={() => preloadNavItem(item.id)}
+                    onTouchStart={() => preloadNavItem(item.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerLightHaptic(6);
+                      if (item.closesOnMobile) {
+                        handleMobileSelect(item.action);
+                      } else {
+                        item.action();
+                      }
+                    }}
+                    className={cn(
+                      'manus-sidebar-item-slide manus-touch-target group w-full min-h-[54px] flex items-center gap-4 px-3 py-3 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
+                      itemActive
+                        ? 'bg-black/[0.08] text-[#141414] ring-1 ring-black/[0.06] dark:bg-white/[0.10] dark:text-white dark:ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
+                        : 'text-[#141414] hover:bg-black/[0.05] dark:text-white dark:hover:bg-white/[0.07]'
+                    )}
+                  >
+                    <item.icon
+                      size={28}
+                      strokeWidth={1.75}
+                      className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
+                    />
+                    <span className="text-[19px] font-semibold tracking-[-0.01em] leading-tight text-[#141414] dark:text-white flex-1 text-left">
+                      {item.label}
+                    </span>
+                    {isProjectsItem && (
+                      <ChevronRight
+                        size={18}
+                        strokeWidth={2}
+                        className={cn(
+                          'text-[#737373] dark:text-[#9B9B9B] transition-transform duration-200 ease-out shrink-0',
+                          showAllProjects && 'rotate-90 text-[#141414] dark:text-white'
+                        )}
+                      />
+                    )}
+                  </button>
+
+                  {/* Inline Expandable Explore Section — Scheduled & Plugins */}
+                  {isExploreItem && (
+                    <div
+                      data-testid="sidebar-explore-section"
+                      className="manus-collapsible-grid"
+                      data-expanded={showExploreMenu ? 'true' : 'false'}
+                      aria-hidden={!showExploreMenu}
+                    >
+                      <div className="manus-collapsible-inner">
+                        <div className="pl-3 pr-1 pt-2 pb-1.5 space-y-2">
+                          <button
+                            type="button"
+                            tabIndex={showExploreMenu ? 0 : -1}
+                            data-testid="sidebar-explore-scheduled"
+                            aria-current={location.pathname.startsWith('/scheduled') ? 'page' : undefined}
+                            onPointerEnter={preloadScheduledTasksPage}
+                            onFocus={preloadScheduledTasksPage}
+                            onTouchStart={preloadScheduledTasksPage}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleMobileSelect(handleOpenScheduledNavigation);
+                            }}
+                            className={cn(
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
+                              location.pathname.startsWith('/scheduled')
+                                ? 'bg-black/[0.08] text-[#141414] ring-1 ring-black/[0.06] dark:bg-white/[0.12] dark:text-white dark:ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
+                                : 'text-[#141414] hover:bg-black/[0.05] dark:text-white dark:hover:bg-white/[0.07]'
+                            )}
+                          >
+                            <Clock
+                              size={26}
+                              strokeWidth={1.85}
+                              className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
+                            />
+                            <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-[#141414] dark:text-white flex-1 text-left">
+                              Scheduled
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={showExploreMenu ? 0 : -1}
+                            data-testid="sidebar-explore-plugins"
+                            aria-current={
+                              activePanel === 'plugins' || activePanel === 'connectors' || isConnectorsOpen
+                                ? 'page'
+                                : undefined
+                            }
+                            onPointerEnter={preloadConnectorsPanel}
+                            onFocus={preloadConnectorsPanel}
+                            onTouchStart={preloadConnectorsPanel}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleMobileSelect(handleOpenPluginsNavigation);
+                            }}
+                            className={cn(
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
+                              activePanel === 'plugins' || activePanel === 'connectors' || isConnectorsOpen
+                                ? 'bg-black/[0.08] text-[#141414] ring-1 ring-black/[0.06] dark:bg-white/[0.12] dark:text-white dark:ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
+                                : 'text-[#141414] hover:bg-black/[0.05] dark:text-white dark:hover:bg-white/[0.07]'
+                            )}
+                          >
+                            <PluginCircleIcon
+                              size={26}
+                              strokeWidth={1.9}
+                              className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
+                            />
+                            <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-[#141414] dark:text-white flex-1 text-left">
+                              Plugins
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Inline Expandable Projects Workspace Drawer */}
+                  {isProjectsItem && (
+                    <div
+                      className="manus-collapsible-grid"
+                      data-expanded={showAllProjects ? 'true' : 'false'}
+                      aria-hidden={!showAllProjects}
+                    >
+                      <div className="manus-collapsible-inner">
+                        <div className="pl-4 pr-1 pt-1.5 pb-2 space-y-1">
+                          {projects.map((proj) => {
+                            const IconComp = PROJECT_ICON_MAP[proj.icon] || Folder;
+                            const isFiltered = activeProjectId === proj.id;
+                            const projTaskCount = projectTaskCounts.get(proj.id) ?? 0;
+
+                            return (
+                              <div key={proj.id} className="relative group">
+                                <button
+                                  type="button"
+                                  tabIndex={showAllProjects ? 0 : -1}
+                                  onClick={() => {
+                                    setActiveProjectId(isFiltered ? null : proj.id);
+                                  }}
+                                  className={cn(
+                                    'manus-touch-target w-full min-h-[44px] flex items-center gap-2.5 pl-2.5 pr-10 py-2 rounded-xl transition-colors text-left text-[14px] font-medium cursor-pointer',
+                                    isFiltered
+                                      ? 'bg-black/[0.09] text-[#141414] dark:bg-white/[0.12] dark:text-white'
+                                      : 'text-[#3D3D3D] hover:bg-black/[0.05] hover:text-[#141414] dark:text-[#D4D4D4] dark:hover:bg-white/[0.06] dark:hover:text-white'
+                                  )}
+                                >
+                                  <IconComp
+                                    size={18}
+                                    strokeWidth={1.9}
+                                    className="shrink-0 text-[#666666] dark:text-[#BDBDBD]"
+                                  />
+                                  <span className="truncate flex-1">{proj.name}</span>
+                                  {projTaskCount > 0 && (
+                                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-black/[0.07] text-[#555555] dark:bg-white/[0.08] dark:text-[#BDBDBD] font-mono tabular-nums shrink-0">
+                                      {projTaskCount}
+                                    </span>
+                                  )}
+                                </button>
+
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] absolute right-0.5 top-1/2 -translate-y-1/2 rounded-lg text-[#737373] hover:text-[#141414] dark:text-[#9B9B9B] dark:hover:text-white opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer inline-flex items-center justify-center"
+                                      title="Project options"
+                                      aria-label="Project options"
+                                    >
+                                      <MoreHorizontal size={16} strokeWidth={2.1} />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent
+                                    align="end"
+                                    collisionPadding={16}
+                                    avoidCollisions={true}
+                                    className="z-[120] w-44 p-1.5 bg-white dark:bg-[#262626] border border-black/[0.08] dark:border-white/[0.10] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-[0_18px_44px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+                                  >
+                                    <DropdownMenuItem
+                                      onClick={() => setSelectedProjectView(proj)}
+                                      className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
+                                    >
+                                      <FolderKanban size={16} strokeWidth={2} />
+                                      <span>View Details</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        setProjectToEdit(proj);
+                                        setIsProjectModalOpen(true);
+                                      }}
+                                      className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
+                                    >
+                                      <Edit3 size={16} strokeWidth={2} />
+                                      <span>Edit Project</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator className="bg-black/[0.08] dark:bg-white/[0.08]" />
+                                    <DropdownMenuItem
+                                      onClick={() => setProjectToDelete(proj)}
+                                      className="flex items-center gap-2 text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-300 focus:bg-red-500/10 cursor-pointer text-xs rounded-lg py-2"
+                                    >
+                                      <Trash2 size={16} strokeWidth={2} />
+                                      <span>Delete Project</span>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            );
+                          })}
+
+                          <button
+                            type="button"
+                            tabIndex={showAllProjects ? 0 : -1}
+                            onPointerEnter={preloadProjectModals}
+                            onTouchStart={preloadProjectModals}
+                            onClick={() => {
+                              setProjectToEdit(null);
+                              setIsProjectModalOpen(true);
+                            }}
+                            className="manus-touch-target w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 text-[14px] text-[#555555] hover:text-[#141414] hover:bg-black/[0.05] dark:text-[#BDBDBD] dark:hover:text-white dark:hover:bg-white/[0.06] rounded-xl transition-colors cursor-pointer font-medium"
+                          >
+                            <Plus size={16} strokeWidth={2.2} className="text-[#141414] dark:text-white" />
+                            <span>New project</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+
+          {/* Active Project Filter Chip */}
+          {activeProject && (
+            <div className="px-2 pb-3">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.1] text-xs font-medium text-[#141414] dark:text-white">
+                <span className="truncate">Project: {activeProject.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveProjectId(null)}
+                  className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[26px] sm:min-h-[26px] -m-2 sm:m-0 rounded-full hover:bg-black/10 dark:hover:bg-white/15 text-[#555555] hover:text-[#141414] dark:text-[#D4D4D4] dark:hover:text-white cursor-pointer inline-flex items-center justify-center"
+                  title="Clear project filter"
+                  aria-label="Clear project filter"
+                >
+                  <X size={14} strokeWidth={2.2} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Subtle Divider */}
+          <div className="mx-3 mb-4 border-t border-black/[0.08] dark:border-white/[0.08]" />
+
+          {/* 3. Pinned Conversations Section */}
+          {pinnedTasks.length > 0 && (
+            <section aria-label="Pinned chats" className="mb-5">
+              <h3 className="px-3 mb-2 text-[13px] font-medium text-[#6B6B6B] dark:text-[#9B9B9B] tracking-wide">
+                Pinned
+              </h3>
+              <div className="space-y-0.5">
+                {pinnedTasks.map((task) => renderConversationRow(task, true))}
+              </div>
+            </section>
+          )}
+
+          {/* 4. Recent Chats Section */}
+          <section aria-label="Chats" className="space-y-0.5">
+            <h3 className="px-3 mb-2 text-[13px] font-medium text-[#6B6B6B] dark:text-[#9B9B9B] tracking-wide">
+              Chats
+            </h3>
+
+            {visibleRecentTasks.map((task) => renderConversationRow(task, false))}
+
+            {hasMoreChats && (
+              <div className="pt-2 px-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisibleChatsCount((prev) => Math.min(prev + CHAT_PAGE_SIZE, recentTasks.length))
+                  }
+                  className="manus-touch-target w-full min-h-[44px] rounded-xl text-[13px] font-medium text-[#555555] hover:text-[#141414] hover:bg-black/[0.05] dark:text-[#B3B3B3] dark:hover:text-white dark:hover:bg-white/[0.06] transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>Load more chats ({recentTasks.length - visibleRecentTasks.length} remaining)</span>
+                </button>
+              </div>
+            )}
+
+            {isLoadingTasks && tasks.length === 0 && (
+              <div className="px-3 py-6 flex items-center justify-center gap-2 text-xs text-[#6B6B6B] dark:text-[#8E8E8E]">
+                <Loader2 size={14} className="animate-spin" />
+                <span>Loading chats...</span>
+              </div>
+            )}
+
+            {!isLoadingTasks && tasks.length === 0 && (
+              <div className="px-3 py-8 text-center space-y-2">
+                <div className="w-9 h-9 rounded-full bg-black/[0.06] text-[#6B6B6B] dark:bg-white/[0.06] dark:text-[#9B9B9B] flex items-center justify-center mx-auto">
+                  <Clock size={16} />
+                </div>
+                <p className="text-[13px] text-[#444444] dark:text-[#B3B3B3] font-medium">No chats yet</p>
+                <p className="text-[12px] text-[#737373] dark:text-[#7D7D7D] leading-relaxed">
+                  Tap Chat below to start a new conversation.
+                </p>
+              </div>
+            )}
+
+            {tasks.length > 0 && pinnedTasks.length === 0 && recentTasks.length === 0 && (
+              <div className="px-3 py-8 text-center text-[13px] text-[#6B6B6B] dark:text-[#8E8E8E]">
+                No chats match your search
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* 5. Bottom Fixed Navigation Bar */}
+        <div
+          data-testid="sidebar-bottom-nav"
+          className="shrink-0 bg-[#F7F7F8] dark:bg-[#202020] border-t border-black/[0.07] dark:border-white/[0.08] px-4 pt-3 flex items-center justify-between gap-3 transition-colors"
+          style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
+        >
+          {/* Left: Large Blue Chat Button */}
+          <button
+            type="button"
+            data-testid="sidebar-new-chat-button"
+            onClick={() => handleMobileSelect(handleStartNewChat)}
+            className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 shadow-[0_6px_18px_rgba(51,102,245,0.28)] hover:shadow-[0_8px_22px_rgba(51,102,245,0.38)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
+          >
+            <MessageSquarePlus size={20} strokeWidth={2.1} className="shrink-0" />
+            <span>Chat</span>
+          </button>
+
+          {/* Right: Circular User Profile Button (Account & Settings Menu) */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="sidebar-profile-button"
+                onPointerEnter={preloadSettingsModal}
+                onFocus={preloadSettingsModal}
+                onTouchStart={preloadSettingsModal}
+                aria-label="Account and Settings"
+                className="manus-touch-target w-[52px] h-[52px] min-w-[44px] min-h-[44px] rounded-full bg-[#EAEAEA] dark:bg-[#2C2C2C] border-2 border-[#D4D4D4] dark:border-[#3C3C3C] hover:border-black/40 dark:hover:border-white/40 hover:shadow-[0_0_0_3px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] active:scale-95 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0"
+                title="Account & Settings"
+              >
+                {fbUser?.photoURL ? (
+                  <img
+                    src={fbUser.photoURL}
+                    alt={fbUser.displayName || 'User profile'}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-[15px] font-semibold text-[#141414] dark:text-white tracking-tight select-none">
+                    {userInitials}
+                  </span>
+                )}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              side="top"
+              sideOffset={10}
+              collisionPadding={16}
+              avoidCollisions={true}
+              className="z-[120] w-60 p-1.5 bg-white dark:bg-[#262626] border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+            >
+              <div className="px-3 py-2.5">
+                <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">
+                  {fbUser?.displayName || user?.displayName || 'Deku User'}
+                </p>
+                <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[#6B6B6B] dark:text-[#A3A3A3]">
+                  {fbUser ? (
+                    <>
+                      <Cloud size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="truncate text-emerald-600 dark:text-emerald-400">
+                        {fbUser.email || 'Cloud Synced'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="truncate">Local workspace</span>
+                  )}
+                </div>
+              </div>
+
+              <DropdownMenuSeparator className="bg-black/[0.08] dark:bg-white/[0.08]" />
+
+              <DropdownMenuItem
+                data-testid="sidebar-settings-button"
+                aria-current={isSettingsRouteActive ? 'page' : undefined}
+                onClick={() => handleMobileSelect(handleOpenSettingsNavigation)}
+                className="group flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
+              >
+                <Settings2 size={17} strokeWidth={2} className="manus-icon-spring deku-icon-gear shrink-0" />
+                <span>Settings</span>
+              </DropdownMenuItem>
+
+              <DropdownMenuItem
+                onClick={() => handleMobileSelect(handleOpenCustomizeNavigation)}
+                className="group flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
+              >
+                <SlidersHorizontal size={17} strokeWidth={2} className="deku-icon-interactive shrink-0" />
+                <span>Personalization</span>
+              </DropdownMenuItem>
+
+              <DropdownMenuItem
+                onPointerEnter={preloadTagAnalyticsModal}
+                onClick={() => handleMobileSelect(handleOpenTagAnalyticsNavigation)}
+                className="group flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
+              >
+                <BarChart3 size={17} strokeWidth={2} className="deku-icon-interactive shrink-0" />
+                <span>Tag Analytics</span>
+              </DropdownMenuItem>
+
+              {!fbUser && (
+                <>
+                  <DropdownMenuSeparator className="bg-black/[0.08] dark:bg-white/[0.08]" />
+                  <DropdownMenuItem
+                    onClick={() => signInWithGoogle()}
+                    className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 font-medium"
+                  >
+                    <Cloud size={16} strokeWidth={2} className="shrink-0" />
+                    <span>Sign in with Google</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </motion.aside>
+
+      {/* Lazy-Loaded Workspace Modals (Always Mounted Outside Sidebar Open Branch) */}
+      <React.Suspense fallback={null}>
+        {isProjectModalOpen && (
+          <ProjectModal
+            isOpen={isProjectModalOpen}
+            onClose={() => {
+              setIsProjectModalOpen(false);
+              setProjectToEdit(null);
+              setTaskToAddToProject(null);
+            }}
+            projectToEdit={projectToEdit}
+            onSuccess={(project) => {
+              loadProjects();
+              if (taskToAddToProject) {
+                void handleAssignTaskToProject(taskToAddToProject, project.id);
+              }
+              setTaskToAddToProject(null);
+            }}
+          />
+        )}
+        {selectedProjectView && (
+          <ProjectViewModal
+            isOpen={!!selectedProjectView}
+            onClose={() => setSelectedProjectView(null)}
+            project={selectedProjectView}
+            onEdit={(proj) => {
+              setSelectedProjectView(null);
+              setProjectToEdit(proj);
+              setIsProjectModalOpen(true);
+            }}
+            onNewTaskInProject={() => {
+              setSelectedProjectView(null);
+              if (onNewTask) onNewTask();
+              navigate('/');
+            }}
+          />
+        )}
+        {isSettingsOpen && (
+          <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+        )}
+        {isConnectorsOpen && (
+          <ConnectorsStorePanel
+            isOpen={isConnectorsOpen}
+            onClose={() => setIsConnectorsOpen(false)}
+          />
+        )}
+        {isTagAnalyticsOpen && (
+          <TagAnalyticsModal
+            isOpen={isTagAnalyticsOpen}
+            onClose={() => setIsTagAnalyticsOpen(false)}
+          />
+        )}
+      </React.Suspense>
+
+      {/* Rename Session Alert Dialog */}
+      <AlertDialog
+        open={!!taskToRename}
+        onOpenChange={(open) => {
+          if (!open) {
+            setTaskToRename(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="max-w-md rounded-2xl p-6 bg-card border border-border">
+          <AlertDialogHeader>
+            <div className="w-11 h-11 rounded-2xl flex items-center justify-center mb-2 mx-auto sm:mx-0 bg-primary/10 text-primary">
+              <Edit3 size={20} />
+            </div>
+            <AlertDialogTitle className="text-base sm:text-lg font-bold text-foreground">
+              Rename Chat
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
+              Enter a new title for this conversation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="my-2">
+            <input
+              type="text"
+              value={newChatTitle}
+              onChange={(e) => setNewChatTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void confirmRenameTask();
+                }
+              }}
+              placeholder="Conversation title..."
+              autoFocus
+              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground outline-none focus:border-primary/40"
+            />
+          </div>
+          <AlertDialogFooter className="mt-4 gap-2 sm:gap-2">
+            <AlertDialogCancel
+              disabled={isRenamingTask}
+              onClick={() => setTaskToRename(null)}
+              className="rounded-xl text-xs cursor-pointer border border-border hover:bg-muted"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isRenamingTask || !newChatTitle.trim()}
+              onClick={confirmRenameTask}
+              className="rounded-xl text-xs bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer shadow-xs font-semibold"
+            >
+              {isRenamingTask ? 'Saving...' : 'Save'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete Session Confirmation Alert Dialog */}
+      <AlertDialog
+        open={!!taskToDelete}
+        onOpenChange={(open) => {
+          if (!open) {
+            setTaskToDelete(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="max-w-md rounded-2xl p-6 bg-card border border-border">
+          <AlertDialogHeader>
+            <div className="w-11 h-11 rounded-2xl flex items-center justify-center mb-2 mx-auto sm:mx-0 bg-destructive/10 text-destructive">
+              <Trash2 size={22} />
+            </div>
+            <AlertDialogTitle className="text-base sm:text-lg font-bold text-foreground">
+              Delete Chat?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
+              Are you sure you want to delete{' '}
+              <span className="font-semibold text-foreground">"{taskToDelete?.title}"</span>? This
+              action cannot be undone and all messages in this chat will be permanently removed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter className="mt-4 gap-2 sm:gap-2">
+            <AlertDialogCancel
+              disabled={isDeletingTask}
+              onClick={() => setTaskToDelete(null)}
+              className="rounded-xl text-xs cursor-pointer border border-border hover:bg-muted"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isDeletingTask}
+              onClick={confirmDeleteTask}
+              className="rounded-xl text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer shadow-xs font-semibold"
+            >
+              {isDeletingTask ? 'Deleting...' : 'Delete Chat'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete Project Confirmation Alert Dialog */}
+      <AlertDialog
+        open={!!projectToDelete}
+        onOpenChange={(open) => !open && setProjectToDelete(null)}
+      >
+        <AlertDialogContent className="max-w-md rounded-2xl p-6 bg-card border border-border">
+          <AlertDialogHeader>
+            <div className="w-11 h-11 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center mb-2 mx-auto sm:mx-0">
+              <Trash2 size={22} />
+            </div>
+            <AlertDialogTitle className="text-base sm:text-lg font-bold text-foreground">
+              Delete Project?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
+              Are you sure you want to delete{' '}
+              <span className="font-semibold text-foreground">"{projectToDelete?.name}"</span>?
+              This will remove the project configuration. Associated chat sessions will remain safe
+              in your history.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-4 gap-2 sm:gap-2">
+            <AlertDialogCancel
+              onClick={() => setProjectToDelete(null)}
+              className="rounded-xl text-xs cursor-pointer border border-border hover:bg-muted"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (projectToDelete) {
+                  deleteProject(projectToDelete.id);
+                  toast.success('Project deleted');
+                  if (activeProjectId === projectToDelete.id) setActiveProjectId(null);
+                  setProjectToDelete(null);
+                }
+              }}
+              className="rounded-xl text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer shadow-xs font-semibold"
+            >
+              Delete Project
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+});
+
