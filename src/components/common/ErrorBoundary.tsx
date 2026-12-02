@@ -88,17 +88,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               onClick={this.handleReset}
               className="px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 rounded-xl shadow-lg shadow-indigo-600/25 transition-all flex items-center gap-2"
-            >
+            ><span>
               <RotateCcw className="w-3.5 h-3.5" />
               Try Reloading
-            </button>
+            </span></button>
 
             <button
               onClick={() => (window.location.href = '/')}
               className="px-4 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-xl transition-all flex items-center gap-2"
             >
               <Home className="w-3.5 h-3.5" />
-              Home
+              <span>Home</span>
             </button>
           </div>
 

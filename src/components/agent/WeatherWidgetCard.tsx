@@ -24,7 +24,7 @@ export function WeatherWidgetCard({ data, className }: WeatherWidgetCardProps) {
   const [useFahrenheit, setUseFahrenheit] = useState(false);
 
   const getWeatherIcon = (code: number, size = 28) => {
-    if (code === 0 || code === 1) return <Sun size={size} className="text-amber-500 animate-spin-slow" />;
+    if (code === 0 || code === 1) return <Sun size={size} className="text-amber-500 animate-[spin_3s_linear_infinite]" />;
     if (code === 2 || code === 3) return <CloudSun size={size} className="text-sky-500" />;
     if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return <CloudRain size={size} className="text-blue-500" />;
     if ([71, 73, 75, 77, 85, 86].includes(code)) return <CloudSnow size={size} className="text-indigo-300" />;

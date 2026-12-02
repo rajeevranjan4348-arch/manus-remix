@@ -262,7 +262,7 @@ export function ComposerAttachmentPreview({
                         className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[10.5px] font-semibold text-white hover:bg-white/25 cursor-pointer"
                       >
                         <RotateCw size={12} />
-                        Retry
+                        <span>Retry</span>
                       </button>
                     </div>
                   )}

@@ -141,7 +141,7 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
             ? 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF] ring-1 ring-[#000000] dark:ring-[#FFFFFF]'
             : 'text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111]'
         )}
-      >
+      ><span>
         <ThumbsUp
           size={14}
           strokeWidth={isUpActive ? 2.25 : 1.85}
@@ -155,7 +155,7 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
           )}
         />
         {isUpActive && <span className="text-[10px] leading-none font-semibold">Helpful</span>}
-      </button>
+      </span></button>
 
       <button
         type="button"
@@ -177,7 +177,7 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
             ? 'bg-[#F2F2F2] dark:bg-[#111111] text-[#000000] dark:text-[#FFFFFF] ring-1 ring-[#000000] dark:ring-[#FFFFFF]'
             : 'text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111]'
         )}
-      >
+      ><span>
         <ThumbsDown
           size={14}
           strokeWidth={isDownActive ? 2.25 : 1.85}
@@ -191,7 +191,7 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
           )}
         />
         {isDownActive && <span className="text-[10px] leading-none font-semibold">Disliked</span>}
-      </button>
+      </span></button>
 
       {content && (
         <>

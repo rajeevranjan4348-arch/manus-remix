@@ -118,10 +118,10 @@ export function FileAttachments({ files }: FileAttachmentsProps) {
           onClick={() => setShowAll((prev) => !prev)}
           aria-expanded={showAll}
           className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-border/50 bg-white hover:bg-manus-soft/50 transition-colors text-sm font-medium text-muted-foreground hover:text-foreground group"
-        >
+        ><span>
           <File size={16} className="group-hover:scale-110 transition-transform" />
           {showAll ? 'Show fewer files' : `View all files in this task (${files.length})`}
-        </button>
+        </span></button>
       )}
     </div>
   );

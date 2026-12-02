@@ -457,10 +457,10 @@ export function TaskNotesPanel({
                   )}
                   title={confirmClear ? 'Click again to confirm clearing notes' : 'Clear notes'}
                   aria-label={confirmClear ? 'Confirm clear notes' : 'Clear notes'}
-                >
+                ><span>
                   <Trash2 size={14} />
                   {confirmClear && <span className="text-[11px]">Confirm</span>}
-                </button>
+                </span></button>
               </div>
             </div>
 

@@ -90,14 +90,14 @@ export function ToolApprovalCard({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:opacity-90 transition-all cursor-pointer shadow-xs"
             >
               <Check size={14} />
-              Approve & Run
+              <span>Approve & Run</span>
             </button>
             <button
               onClick={onReject}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted text-muted-foreground hover:text-foreground font-medium text-xs transition-colors cursor-pointer"
             >
               <X size={14} />
-              Cancel
+              <span>Cancel</span>
             </button>
           </div>
         </div>

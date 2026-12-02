@@ -247,7 +247,7 @@ export function LiveCameraModal({ isOpen, onClose, onCapture }: LiveCameraModalP
         </div>
 
         {/* Video Viewport / Preview Box */}
-        <div className="relative aspect-4/3 w-full bg-zinc-900 flex items-center justify-center overflow-hidden">
+        <div className="relative aspect-[4/3] w-full bg-zinc-900 flex items-center justify-center overflow-hidden">
           {permissionStatus === 'granted' && !capturedDataUrl && (
             <>
               <video 

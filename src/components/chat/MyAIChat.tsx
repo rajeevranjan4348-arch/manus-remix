@@ -1012,7 +1012,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                               writingDetection?.isWritingBlock ? (
                                 <div className="space-y-2.5 min-w-0">
                                   {writingDetection.introText && (
-                                    <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/95 font-medium">
+                                    <div className="prose max-w-none text-foreground/95 font-medium">
                                       <MarkdownRenderer content={writingDetection.introText} />
                                     </div>
                                   )}
@@ -1021,7 +1021,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                                     title={writingDetection.title}
                                   />
                                   {writingDetection.outroText && (
-                                    <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90">
+                                    <div className="prose max-w-none text-foreground/90">
                                       <MarkdownRenderer content={writingDetection.outroText} />
                                     </div>
                                   )}
@@ -1046,9 +1046,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                           Edited
                         </span>
                       )}
-                      {msg.role === 'assistant' &&
-                        Boolean(msg.content?.trim()) &&
-                        !(isGenerating && index === messages.length - 1) && (
+                      {msg.role === 'assistant' && msg.content && (
                         <div className="pl-3 flex items-center gap-1">
                           <ConversationActionBar
                             messageId={`myai-msg-${index}`}
