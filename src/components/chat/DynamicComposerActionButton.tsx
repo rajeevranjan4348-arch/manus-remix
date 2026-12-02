@@ -220,7 +220,7 @@ export function DynamicComposerActionButton({
             : 'opacity-0 scale-75 pointer-events-none'
         )}
       >
-        <LiveVoiceWaveformIcon size={21} className="deku-icon-interactive" />
+        <LiveVoiceWaveformIcon size={20} className="deku-icon-interactive" />
       </span>
 
       {/* Send Upward-Arrow Icon (text or attachment ready state) */}

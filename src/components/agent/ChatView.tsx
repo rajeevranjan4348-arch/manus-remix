@@ -2048,6 +2048,15 @@ export function ChatView({
       const assistantBubbleKey = `assistant:${msgKey}`;
       const assistantSpringState = resolveBubbleSpringState(settledBubbleIdsRef.current, assistantBubbleKey);
       const isStreamingAssistant = isStreamingResponse && isLatestAssistant;
+      // The reaction toolbar (copy / like / dislike / speaker) only belongs on
+      // a finished reply - while the assistant is still streaming the actions
+      // would act on a half-written message.
+      const isAssistantReplyInProgress =
+        isLatestAssistant && (isStreamingResponse || isAssistantWorking);
+      const hasFinishedReplying =
+        Boolean(cleanedContent.trim()) &&
+        !isAssistantReplyInProgress &&
+        (!shouldAnimate || isCompleted);
       const enableAiPartStagger = isStreamingAssistant || assistantSpringState === 'enter';
 
       let nextAiPartIndex = 0;
@@ -2067,6 +2076,7 @@ export function ChatView({
           key={msg.id || index}
           data-testid={`ai-message-${msgKey}`}
           data-message="assistant"
+          data-reply-complete={hasFinishedReplying ? 'true' : 'false'}
           data-bubble-spring={assistantSpringState}
           data-ai-streaming-stagger={enableAiPartStagger ? 'active' : 'settled'}
           data-grouped-with-prev={isGroupedWithPrev ? 'true' : 'false'}
@@ -2333,7 +2343,7 @@ export function ChatView({
               );
             })()}
 
-            {cleanedContent ? (
+            {hasFinishedReplying ? (
               <div {...partStagger('action-bar', 'pt-0.5')}>
                 <ConversationActionBar 
                   content={cleanedContent}
