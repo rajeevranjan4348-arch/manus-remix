@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Check, Sparkles, Zap, Brain, Cpu, MessageSquare, Briefcase, FileText, FileCode, Braces } from 'lucide-react';
+import { Check, Sparkles, Zap, Brain, Cpu, FileText, FileCode, Braces } from 'lucide-react';
 import { ChevronDown, PanelLeft, Settings as Settings2, SquarePen, MoreVertical, History } from 'pulsoicon-react';
 import { RobotHead } from 'robot-heads';
 import { toast } from 'sonner';
@@ -52,14 +52,6 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
       }
     } catch {}
     return 'manus-1.6-lite';
-  });
-  const [activeMode, setActiveMode] = useState<'chat' | 'work'>(() => {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        return localStorage.getItem('manus_chat_work_mode') === 'work' ? 'work' : 'chat';
-      }
-    } catch {}
-    return 'chat';
   });
   const [isOpen, setIsOpen] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
@@ -188,18 +180,18 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
   const currentModel = MODELS.find(m => m.id === selectedModel) || MODELS[0];
 
+  // NOTE: Chat/Work mode switching is owned exclusively by the Home screen
+  // (`manus_chat_work_mode` + `handleChatWorkMode` in src/pages/Home.tsx).
+  // Do not reintroduce a parallel mode toggle here — duplicate owners of the
+  // same persisted flag caused desynced active-tab state and composer jumps.
+
   const handleSelectModel = (id: string, name: string) => {
     setSelectedModel(id);
-    localStorage.setItem('selected_manus_model', id);
+    try {
+      localStorage.setItem('selected_manus_model', id);
+    } catch {}
     setIsOpen(false);
     toast.success(`Switched to ${name}`);
-  };
-
-  const handleToggleMode = (mode: 'chat' | 'work') => {
-    setActiveMode(mode);
-    localStorage.setItem('manus_chat_work_mode', mode);
-    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
-    toast.success(`Switched to ${mode === 'chat' ? 'Chat Mode 💬' : 'Work Mode 💼'}`);
   };
 
   const ActiveModelIcon = currentModel.icon;
