@@ -101,7 +101,7 @@ export function Timeline({ steps, onReorderSteps }: TimelineProps) {
                     className="cursor-grab active:cursor-grabbing text-muted-foreground/40 hover:text-foreground p-0.5 rounded transition-colors touch-none"
                     title="Drag to reorder step"
                   >
-                    <GripVertical size={13} />
+                    <GripVertical size={14} />
                   </div>
                   <div className="space-y-1">
                     <h4 className={cn(
@@ -132,7 +132,7 @@ export function Timeline({ steps, onReorderSteps }: TimelineProps) {
                     className="text-[10px] text-muted-foreground hover:text-primary flex items-center gap-1 transition-colors font-medium uppercase tracking-wide"
                   >
                     {expandedTrace === step.id ? 'Hide Details' : `View ${step.trace.length} Details`}
-                    {expandedTrace === step.id ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
+                    {expandedTrace === step.id ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   </button>
                 )}
 
@@ -167,7 +167,7 @@ export function Timeline({ steps, onReorderSteps }: TimelineProps) {
                               <Globe size={12} />
                             </div>
                             <span className="text-xs font-medium truncate flex-1">{line.replace('Fetching:', '')}</span>
-                            <ExternalLink size={10} className="text-muted-foreground" />
+                            <ExternalLink size={12} className="text-muted-foreground" />
                           </div>
                         );
                       }

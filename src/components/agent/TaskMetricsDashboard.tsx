@@ -343,7 +343,7 @@ export function TaskMetricsDashboard({
             </span>
           </div>
           <span className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground">
-            {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </span>
         </div>
       </button>
@@ -437,7 +437,7 @@ export function TaskMetricsDashboard({
                     )}
                     aria-label="Show token usage per turn bar chart"
                   >
-                    <BarChart3 size={11} />
+                    <BarChart3 size={12} />
                     <span>Turns</span>
                   </button>
                   <button
@@ -451,7 +451,7 @@ export function TaskMetricsDashboard({
                     )}
                     aria-label="Show token breakdown donut chart"
                   >
-                    <PieChartIcon size={11} />
+                    <PieChartIcon size={12} />
                     <span>Split</span>
                   </button>
                 </div>

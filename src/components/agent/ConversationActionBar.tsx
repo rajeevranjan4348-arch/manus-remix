@@ -405,7 +405,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             )}
           >
             {copied ? (
-              <Check size={18} className={cn("text-[#000000] dark:text-[#FFFFFF] animate-in zoom-in-75 duration-150", poppingReaction === 'copy' && "animate-reaction-icon-pop")} strokeWidth={2} />
+              <Check size={18} className={cn("text-[#000000] dark:text-[#FFFFFF] animate-in zoom-in-75 duration-150", poppingReaction === 'copy' && "animate-reaction-icon-pop")} />
             ) : (
               <Copy animated={false} size={18} strokeWidth={1.75} className={cn(poppingReaction === 'copy' && "animate-reaction-icon-pop")} />
             )}
@@ -535,7 +535,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
             showEmojiPicker && "bg-[#F2F2F2] dark:bg-white/[0.10]"
           )}
         >
-          <SmilePlus size={18} strokeWidth={1.75} />
+          <SmilePlus size={18} />
         </button>
 
         {showEmojiPicker && (
@@ -588,9 +588,9 @@ export const ConversationActionBar = memo(function ConversationActionBar({
         )}
       >
         {isSpeaking ? (
-          <VolumeX size={18} strokeWidth={1.75} />
+          <VolumeX size={18} />
         ) : (
-          <Volume2 size={18} strokeWidth={1.75} />
+          <Volume2 size={18} />
         )}
       </button>
 
@@ -616,7 +616,7 @@ export const ConversationActionBar = memo(function ConversationActionBar({
           aria-label="Save as PDF"
           className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] active:scale-95 transition-all text-[#555555] hover:text-[#000000] dark:text-[#A3A3A3] dark:hover:text-[#FFFFFF] cursor-pointer"
         >
-          <FileText size={18} strokeWidth={1.75} />
+          <FileText size={18} />
         </button>
       )}
 

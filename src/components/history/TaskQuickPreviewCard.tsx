@@ -133,7 +133,7 @@ export function TaskQuickPreviewCard({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary">
-              <Sparkles size={11} />
+              <Sparkles size={12} />
               <span>Quick Preview</span>
             </span>
             <span className={cn(
@@ -174,7 +174,7 @@ export function TaskQuickPreviewCard({
               <div className="mt-2 p-2 rounded-xl bg-primary/5 border border-primary/20 space-y-1.5">
                 <div className="flex items-center justify-between text-[10px] font-semibold text-primary">
                   <span className="inline-flex items-center gap-1">
-                    <Sparkles size={10} />
+                    <Sparkles size={12} />
                     <span>AI Summary</span>
                   </span>
                   <button
@@ -183,7 +183,7 @@ export function TaskQuickPreviewCard({
                     className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                     title="Copy summary"
                   >
-                    {copied ? <Check size={10} className="text-emerald-500" /> : <Copy size={10} />}
+                    {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
                   </button>
                 </div>
                 <p className="text-[11px] text-foreground/90 line-clamp-3 leading-relaxed">
@@ -199,12 +199,12 @@ export function TaskQuickPreviewCard({
               >
                 {isGenerating ? (
                   <>
-                    <Loader2 size={11} className="animate-spin" />
+                    <Loader2 size={12} className="animate-spin" />
                     <span>Generating summary...</span>
                   </>
                 ) : (
                   <>
-                    <Sparkles size={11} />
+                    <Sparkles size={12} />
                     <span>Generate Summary</span>
                   </>
                 )}
@@ -214,12 +214,12 @@ export function TaskQuickPreviewCard({
 
           <div className="pt-2 border-t border-border/50 flex items-center justify-between text-[10px] text-muted-foreground">
             <span className="flex items-center gap-1">
-              <Calendar size={11} />
+              <Calendar size={12} />
               <span>{createdAtFormatted}</span>
             </span>
             <span className="flex items-center gap-0.5 text-primary font-medium">
               <span>View details</span>
-              <ArrowUpRight size={11} />
+              <ArrowUpRight size={12} />
             </span>
           </div>
         </div>

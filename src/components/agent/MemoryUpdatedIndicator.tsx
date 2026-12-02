@@ -191,8 +191,7 @@ export const MemoryUpdatedIndicator = memo(function MemoryUpdatedIndicator({
           />
         ) : (
           <AlertCircle
-            size={17}
-            strokeWidth={1.75}
+            size={18}
             aria-hidden="true"
             className={cn(
               'shrink-0 text-red-600 dark:text-red-400',

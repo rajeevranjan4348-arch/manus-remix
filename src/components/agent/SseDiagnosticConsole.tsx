@@ -148,7 +148,7 @@ export function SseDiagnosticConsole({
             onClick={() => setIsOpen((prev) => !prev)}
             className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
           >
-            <Terminal size={13} className="text-muted-foreground shrink-0" />
+            <Terminal size={14} className="text-muted-foreground shrink-0" />
             <span className="text-xs font-mono font-semibold text-foreground/90 truncate">
               SSE Stream Console
             </span>
@@ -202,7 +202,7 @@ export function SseDiagnosticConsole({
             className="px-3 py-1.5 border-t border-rose-500/20 bg-rose-500/10 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300"
           >
             <div className="flex items-center gap-1.5 min-w-0">
-              <AlertTriangle size={13} className="shrink-0 text-rose-500" />
+              <AlertTriangle size={14} className="shrink-0 text-rose-500" />
               <span className="truncate font-mono text-[11px]">
                 No SSE frame received for {silenceSec}s (threshold: 5.0s). Stream may be stalled.
               </span>
@@ -253,7 +253,7 @@ export function SseDiagnosticConsole({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
                   title="Clear diagnostic log buffer"
                 >
-                  <Trash2 size={11} />
+                  <Trash2 size={12} />
                   <span>Clear</span>
                 </button>
               </div>
@@ -266,7 +266,7 @@ export function SseDiagnosticConsole({
             >
               {snapshot.logs.length === 0 ? (
                 <div className="py-4 text-center text-zinc-500 flex items-center justify-center gap-1.5">
-                  <Activity size={13} />
+                  <Activity size={14} />
                   <span>Waiting for incoming SSE events and payload chunks...</span>
                 </div>
               ) : (

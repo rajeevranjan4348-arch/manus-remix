@@ -215,7 +215,7 @@ export const CodeBlock = memo(function CodeBlock({
           >
             {copied ? (
               <>
-                <Check size={15} strokeWidth={2.3} className="text-emerald-500 dark:text-emerald-400 shrink-0" />
+                <Check size={16} className="text-emerald-500 dark:text-emerald-400 shrink-0" />
                 <span
                   data-testid="code-block-copied-label"
                   className="text-[12px] font-medium text-emerald-600 dark:text-emerald-400"

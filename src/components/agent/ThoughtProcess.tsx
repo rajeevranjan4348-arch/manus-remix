@@ -131,7 +131,7 @@ export const ThoughtProcess = memo(function ThoughtProcess({
             {isLive ? (
               <Loader2 size={14} className="text-current animate-spin" />
             ) : (
-              <Brain size={15} className="text-current" />
+              <Brain size={16} className="text-current" />
             )}
           </div>
 
@@ -146,7 +146,7 @@ export const ThoughtProcess = memo(function ThoughtProcess({
               </span>
             ) : durationSeconds ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#F3F4F6] dark:bg-neutral-800 text-[#000000] dark:text-[#FFFFFF]">
-                <Sparkles size={10} className="text-[#000000] dark:text-[#FFFFFF]" />
+                <Sparkles size={12} className="text-[#000000] dark:text-[#FFFFFF]" />
                 Thought for {durationSeconds.toFixed(1)}s
               </span>
             ) : (
@@ -164,7 +164,7 @@ export const ThoughtProcess = memo(function ThoughtProcess({
             className="p-1.5 rounded-md text-[#000000] dark:text-[#FFFFFF] hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60 transition-colors"
             title="Copy reasoning summary"
           >
-            {copied ? <Check size={13} className="text-[#000000] dark:text-[#FFFFFF]" /> : <Copy size={13} className="text-[#000000] dark:text-[#FFFFFF]" />}
+            {copied ? <Check size={14} className="text-[#000000] dark:text-[#FFFFFF]" /> : <Copy size={14} className="text-[#000000] dark:text-[#FFFFFF]" />}
           </button>
           <div className="p-1 rounded-md text-[#000000] dark:text-[#FFFFFF]">
             {isExpanded ? <ChevronUp size={16} className="text-[#000000] dark:text-[#FFFFFF]" /> : <ChevronDown size={16} className="text-[#000000] dark:text-[#FFFFFF]" />}

@@ -107,11 +107,11 @@ export function ConnectorsPopupMenu({
                 title="Back"
                 aria-label="Back"
               >
-                <ArrowLeft size={15} strokeWidth={2.2} />
+                <ArrowLeft size={16} />
               </button>
             )}
             <span className="font-bold text-sm text-[#000000] dark:text-[#FFFFFF] flex items-center gap-1.5 truncate">
-              <Plug size={15} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+              <Plug size={16} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
               <span className="truncate">{onlyActive ? 'Active Connectors' : 'Connectors'}</span>
             </span>
           </div>
@@ -194,7 +194,7 @@ export function ConnectorsPopupMenu({
                         title={`Configure ${item.name}`}
                         aria-label={`Configure ${item.name}`}
                       >
-                        <Settings size={13} />
+                        <Settings size={14} />
                       </button>
                     )}
                     <button
@@ -211,7 +211,7 @@ export function ConnectorsPopupMenu({
                           : 'border-[#E0E0E0] dark:border-[#333333]'
                       )}
                     >
-                      {isEnabled && <Check size={11} strokeWidth={3} />}
+                      {isEnabled && <Check size={12} />}
                     </button>
                   </div>
                 </div>

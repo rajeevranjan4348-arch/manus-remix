@@ -25,7 +25,7 @@ export const WritingBlockHeader = React.memo(function WritingBlockHeader({
       )}
     >
       <div className="flex items-center gap-2 min-w-0 text-muted-foreground select-none">
-        <FileText size={15} strokeWidth={1.9} className="shrink-0 opacity-85" />
+        <FileText size={16} className="shrink-0 opacity-85" />
         <span className="text-[13px] font-medium tracking-[-0.01em] truncate">
           {label}
         </span>

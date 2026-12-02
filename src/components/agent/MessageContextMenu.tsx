@@ -966,7 +966,7 @@ export function MessageContextMenu({
             onClick={handleCopy}
             className="w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[14.5px] font-medium text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/30 active:scale-[0.99] transition-all cursor-pointer"
           >
-            <Copy size={17} strokeWidth={1.9} className="shrink-0 opacity-90" />
+            <Copy size={18} className="shrink-0 opacity-90" />
             <span>Copy</span>
           </button>
 
@@ -977,7 +977,7 @@ export function MessageContextMenu({
             onClick={handleSelectText}
             className="w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[14.5px] font-medium text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/30 active:scale-[0.99] transition-all cursor-pointer"
           >
-            <FileText size={17} strokeWidth={1.9} className="shrink-0 opacity-90" />
+            <FileText size={18} className="shrink-0 opacity-90" />
             <span>Select text</span>
           </button>
 
@@ -989,7 +989,7 @@ export function MessageContextMenu({
               onClick={handleEdit}
               className="w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[14.5px] font-medium text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/30 active:scale-[0.99] transition-all cursor-pointer"
             >
-              <Pencil size={17} strokeWidth={1.9} className="shrink-0 opacity-90" />
+              <Pencil size={18} className="shrink-0 opacity-90" />
               <span>Edit message</span>
             </button>
           )}
@@ -1001,7 +1001,7 @@ export function MessageContextMenu({
             onClick={handleShare}
             className="w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-[14.5px] font-medium text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/30 active:scale-[0.99] transition-all cursor-pointer"
           >
-            <Share2 size={17} strokeWidth={1.9} className="shrink-0 opacity-90" />
+            <Share2 size={18} className="shrink-0 opacity-90" />
             <span>{role === 'user' ? 'Share prompt' : 'Share message'}</span>
           </button>
         </div>

@@ -242,7 +242,7 @@ export function WorkspaceMentionPicker({ query, onSelect, selectedIndex, activeC
                   <div className="flex items-center gap-1 shrink-0">
                     {activeStatus && (
                       <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-[#000000] dark:text-[#FFFFFF] bg-[#F2F2F2] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#333333] px-1.5 py-0.5 rounded-full">
-                        <Check size={9} /> Enabled
+                        <Check size={12} /> Enabled
                       </span>
                     )}
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[#F2F2F2] dark:bg-[#111111] text-[#777777] dark:text-[#AAAAAA]">{opt.tag}</span>

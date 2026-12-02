@@ -746,7 +746,7 @@ export function LiveScreenShareModal({
                     onClick={handleTogglePause}
                     className="py-1.5 px-3 rounded-xl border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 transition-colors cursor-pointer flex items-center gap-1.5"
                   >
-                    {status === 'sharing' ? <Pause size={13} /> : <Play size={13} />}
+                    {status === 'sharing' ? <Pause size={14} /> : <Play size={14} />}
                     <span>{status === 'sharing' ? 'Pause' : 'Resume'}</span>
                   </button>
                   <button
@@ -754,7 +754,7 @@ export function LiveScreenShareModal({
                     onClick={() => void startScreenShare()}
                     className="py-1.5 px-3 rounded-xl border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200 transition-colors cursor-pointer flex items-center gap-1.5"
                   >
-                    <RefreshCw size={13} />
+                    <RefreshCw size={14} />
                     <span>Switch Screen</span>
                   </button>
                   <button
@@ -773,7 +773,7 @@ export function LiveScreenShareModal({
                   disabled={isAttachingFrame}
                   className="py-1.5 px-3.5 rounded-xl bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  <Paperclip size={13} />
+                  <Paperclip size={14} />
                   <span>{isAttachingFrame ? 'Capturing…' : 'Attach Frame to Chat'}</span>
                 </button>
               </div>
@@ -784,7 +784,7 @@ export function LiveScreenShareModal({
           <div className="w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-l border-zinc-800/80 bg-zinc-950 flex flex-col max-h-[40vh] lg:max-h-none">
             <div className="px-4 py-3 border-b border-zinc-800/80 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
-                <Eye size={15} className="text-zinc-300" />
+                <Eye size={16} className="text-zinc-300" />
                 <span className="text-xs font-semibold text-white">Live Screen Assistant</span>
               </div>
               {isLiveOrPaused && (
@@ -876,7 +876,7 @@ export function LiveScreenShareModal({
                 title={isListeningVoice ? 'Stop voice question' : 'Ask by voice'}
                 aria-label={isListeningVoice ? 'Stop voice question' : 'Ask by voice'}
               >
-                {isListeningVoice ? <MicOff size={15} /> : <Mic size={15} />}
+                {isListeningVoice ? <MicOff size={16} /> : <Mic size={16} />}
               </button>
 
               <input
@@ -895,7 +895,7 @@ export function LiveScreenShareModal({
                 title="Ask Deku AI about current screen"
                 aria-label="Send screen question"
               >
-                <Send size={15} />
+                <Send size={16} />
               </button>
             </form>
           </div>

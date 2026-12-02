@@ -69,9 +69,9 @@ export const WritingBlockActions = React.memo(function WritingBlockActions({
         aria-label={copied ? 'Copied writing' : 'Copy writing'}
       >
         {copied ? (
-          <Check size={16} strokeWidth={2.2} className="text-emerald-500" />
+          <Check size={16} className="text-emerald-500" />
         ) : (
-          <Copy size={16} strokeWidth={1.9} />
+          <Copy size={16} />
         )}
       </button>
 
@@ -83,7 +83,7 @@ export const WritingBlockActions = React.memo(function WritingBlockActions({
         title="Share writing"
         aria-label="Share writing"
       >
-        <Share2 size={16} strokeWidth={1.9} />
+        <Share2 size={16} />
       </button>
     </div>
   );

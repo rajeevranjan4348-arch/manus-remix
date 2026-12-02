@@ -172,7 +172,7 @@ export function GitHubRepositoryBrowser({ className, onSelectRepo }: GitHubRepos
               <h3 className="text-sm font-semibold text-foreground">GitHub Connector</h3>
               {isConnected ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  <CheckCircle2 size={10} /> Connected
+                  <CheckCircle2 size={12} /> Connected
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-muted text-muted-foreground border border-border">
@@ -205,7 +205,7 @@ export function GitHubRepositoryBrowser({ className, onSelectRepo }: GitHubRepos
                 onClick={handleDisconnect}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-destructive/10 hover:text-destructive text-muted-foreground text-xs font-medium transition-colors cursor-pointer"
               >
-                <Unplug size={13} />
+                <Unplug size={14} />
                 <span>Disconnect</span>
               </button>
             </>
@@ -216,7 +216,7 @@ export function GitHubRepositoryBrowser({ className, onSelectRepo }: GitHubRepos
               disabled={isConnecting}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-foreground text-background hover:opacity-90 text-xs font-semibold shadow-xs transition-opacity cursor-pointer"
             >
-              <PlugZap size={13} />
+              <PlugZap size={14} />
               <span>{isConnecting ? 'Connecting...' : 'Connect GitHub'}</span>
             </button>
           )}
@@ -307,16 +307,16 @@ export function GitHubRepositoryBrowser({ className, onSelectRepo }: GitHubRepos
                           className="text-xs font-semibold text-foreground hover:text-primary transition-colors flex items-center gap-1 group-hover:underline truncate"
                         >
                           <span className="truncate">{repo.fullName || repo.name}</span>
-                          <ExternalLink size={11} className="shrink-0 opacity-60 group-hover:opacity-100" />
+                          <ExternalLink size={12} className="shrink-0 opacity-60 group-hover:opacity-100" />
                         </a>
 
                         {repo.isPrivate ? (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 shrink-0">
-                            <Lock size={9} /> Private
+                            <Lock size={12} /> Private
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20 shrink-0">
-                            <Globe size={9} /> Public
+                            <Globe size={12} /> Public
                           </span>
                         )}
                       </div>
@@ -360,20 +360,20 @@ export function GitHubRepositoryBrowser({ className, onSelectRepo }: GitHubRepos
                     )}
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <Star size={11} className="text-amber-500" />
+                      <Star size={12} className="text-amber-500" />
                       <span>{repo.stars || 0}</span>
                     </div>
 
                     {(repo.forks !== undefined && repo.forks > 0) && (
                       <div className="flex items-center gap-1 shrink-0">
-                        <GitFork size={11} />
+                        <GitFork size={12} />
                         <span>{repo.forks}</span>
                       </div>
                     )}
 
                     {repo.openIssuesCount !== undefined && (
                       <div className="flex items-center gap-1 shrink-0">
-                        <AlertCircle size={11} />
+                        <AlertCircle size={12} />
                         <span>{repo.openIssuesCount} issues</span>
                       </div>
                     )}

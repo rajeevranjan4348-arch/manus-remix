@@ -120,11 +120,10 @@ export function ExportChatDropdown({
           buttonClassName
         )}
       >
-        <Download size={14} strokeWidth={2.3} className="shrink-0" />
+        <Download size={14} className="shrink-0" />
         <span>{label}</span>
         <ChevronDown
-          size={13}
-          strokeWidth={2.4}
+          size={14}
           className={cn(
             'text-muted-foreground transition-transform duration-200 shrink-0',
             isOpen && 'rotate-180'
@@ -163,7 +162,7 @@ export function ExportChatDropdown({
                   className="w-full flex items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer group"
                 >
                   <div className="p-1.5 rounded-lg bg-muted/70 text-foreground group-hover:bg-primary group-hover:text-primary-foreground transition-colors shrink-0 mt-0.5">
-                    <Icon size={15} strokeWidth={2.2} />
+                    <Icon size={16} strokeWidth={2.2} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-1.5">

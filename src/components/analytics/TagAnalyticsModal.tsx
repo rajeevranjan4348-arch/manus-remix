@@ -225,7 +225,7 @@ export function TagAnalyticsModal({
                         : 'bg-white dark:bg-card border-border/60 text-muted-foreground hover:text-foreground'
                     )}
                   >
-                    <Icon size={13} className="shrink-0" />
+                    <Icon size={14} className="shrink-0" />
                     <span className="truncate">{m.label}</span>
                   </button>
                 );
@@ -240,7 +240,7 @@ export function TagAnalyticsModal({
                 className="flex-1 sm:flex-initial flex items-center justify-center gap-1 px-2.5 py-1 rounded-xl bg-white dark:bg-card border border-border text-foreground hover:border-primary/40 text-xs font-semibold transition-all shadow-2xs cursor-pointer min-w-0"
                 title="Export analytics dataset to CSV"
               >
-                <FileSpreadsheet size={13} className="text-foreground shrink-0" />
+                <FileSpreadsheet size={14} className="text-foreground shrink-0" />
                 <span className="truncate">Export CSV</span>
               </button>
               <button
@@ -249,7 +249,7 @@ export function TagAnalyticsModal({
                 className="flex-1 sm:flex-initial flex items-center justify-center gap-1 px-2.5 py-1 rounded-xl bg-white dark:bg-card border border-border text-foreground hover:border-primary/40 text-xs font-semibold transition-all shadow-2xs cursor-pointer min-w-0"
                 title="Export analytics payload to JSON"
               >
-                <FileCode size={13} className="text-foreground shrink-0" />
+                <FileCode size={14} className="text-foreground shrink-0" />
                 <span className="truncate">JSON</span>
               </button>
               <button
@@ -259,7 +259,7 @@ export function TagAnalyticsModal({
                 title="Refresh analytics data"
                 aria-label="Refresh analytics data"
               >
-                <RefreshCw size={13} className={cn(isLoading && 'animate-spin')} />
+                <RefreshCw size={14} className={cn(isLoading && 'animate-spin')} />
               </button>
             </div>
           </div>
@@ -282,7 +282,7 @@ export function TagAnalyticsModal({
                 <div className="p-3 sm:p-3.5 rounded-2xl border border-border bg-white dark:bg-card shadow-2xs space-y-1 min-w-0">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium gap-1">
                     <span className="truncate">Most Productive</span>
-                    <Sparkles size={13} className="text-foreground shrink-0" />
+                    <Sparkles size={14} className="text-foreground shrink-0" />
                   </div>
                   <div className="flex items-baseline gap-1.5 min-w-0">
                     <span className="text-base sm:text-lg font-black text-foreground truncate">
@@ -301,7 +301,7 @@ export function TagAnalyticsModal({
                 <div className="p-3 sm:p-3.5 rounded-2xl border border-border bg-white dark:bg-card shadow-2xs space-y-1 min-w-0">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium gap-1">
                     <span className="truncate">Total Tasks Logged</span>
-                    <Zap size={13} className="text-foreground shrink-0" />
+                    <Zap size={14} className="text-foreground shrink-0" />
                   </div>
                   <div className="flex items-baseline gap-1.5 min-w-0">
                     <span className="text-base sm:text-lg font-black text-foreground font-mono">
@@ -330,7 +330,7 @@ export function TagAnalyticsModal({
                 <div className="p-3 sm:p-3.5 rounded-2xl border border-border bg-white dark:bg-card shadow-2xs space-y-1 min-w-0">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium gap-1">
                     <span className="truncate">Daily Velocity</span>
-                    <Activity size={13} className="text-foreground shrink-0" />
+                    <Activity size={14} className="text-foreground shrink-0" />
                   </div>
                   <div className="flex items-baseline gap-1 min-w-0">
                     <span className="text-base sm:text-lg font-black text-foreground font-mono">
@@ -347,7 +347,7 @@ export function TagAnalyticsModal({
                 <div className="p-3 sm:p-3.5 rounded-2xl border border-border bg-white dark:bg-card shadow-2xs space-y-1 min-w-0">
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium gap-1">
                     <span className="truncate">Visible Categories</span>
-                    <Layers size={13} className="text-foreground shrink-0" />
+                    <Layers size={14} className="text-foreground shrink-0" />
                   </div>
                   <div className="flex items-baseline gap-1 min-w-0">
                     <span className="text-base sm:text-lg font-black text-foreground font-mono">
@@ -365,7 +365,7 @@ export function TagAnalyticsModal({
               <div className="p-3 rounded-2xl bg-muted/40 border border-border/60 space-y-2 min-w-0">
                 <div className="flex items-center justify-between flex-wrap gap-1.5 text-xs font-semibold text-foreground px-0.5">
                   <span className="flex items-center gap-1.5 min-w-0">
-                    <Filter size={13} className="text-primary shrink-0" />
+                    <Filter size={14} className="text-primary shrink-0" />
                     <span className="truncate">Filter & Toggle Tag Visibility (D3 Live Transitions)</span>
                   </span>
                   {selectedTags.length > 0 && (

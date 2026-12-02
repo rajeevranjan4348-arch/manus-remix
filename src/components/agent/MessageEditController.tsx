@@ -38,7 +38,7 @@ export const MessageEditController = React.memo(function MessageEditController({
     >
       <div className="flex items-center gap-2 min-w-0">
         <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-foreground shrink-0">
-          <Pencil size={12} strokeWidth={2.2} />
+          <Pencil size={12} />
         </span>
         <div className="min-w-0 flex flex-col">
           <span className="text-[12px] font-semibold text-foreground leading-tight">
@@ -60,7 +60,7 @@ export const MessageEditController = React.memo(function MessageEditController({
           disabled={isSubmitting}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[12px] font-medium bg-black/[0.06] dark:bg-white/[0.08] text-foreground hover:bg-black/[0.1] dark:hover:bg-white/[0.14] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
         >
-          <X size={13} strokeWidth={2.2} />
+          <X size={14} />
           <span>Cancel</span>
         </button>
 
@@ -76,7 +76,7 @@ export const MessageEditController = React.memo(function MessageEditController({
               : 'bg-black/[0.08] dark:bg-white/[0.1] text-muted-foreground cursor-not-allowed opacity-60'
           )}
         >
-          <Check size={13} strokeWidth={2.4} />
+          <Check size={14} />
           <span>Save & Update</span>
         </button>
       </div>

@@ -398,7 +398,7 @@ export function ConnectorsStorePanel({
               className="gsi-material-button inline-flex items-center justify-center gap-2 px-3 py-2 sm:py-1.5 rounded-xl bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] font-semibold text-xs hover:opacity-90 transition-opacity cursor-pointer shadow-xs w-full sm:w-auto max-w-full min-w-0 shrink-0"
             >
               {isConnectingGoogle ? (
-                <RefreshCw size={13} className="animate-spin shrink-0" />
+                <RefreshCw size={14} className="animate-spin shrink-0" />
               ) : (
                 <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-3.5 h-3.5 shrink-0">
                   <path fill="currentColor" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
@@ -418,7 +418,7 @@ export function ConnectorsStorePanel({
           <div className="space-y-2 min-w-0 max-w-full">
             <div className="flex items-center justify-between min-w-0">
               <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 min-w-0">
-                <Layers size={13} className="text-primary shrink-0" />
+                <Layers size={14} className="text-primary shrink-0" />
                 <span className="truncate">Active & Installed Connectors ({enabledConnectors.length})</span>
               </h3>
             </div>
@@ -553,7 +553,7 @@ export function ConnectorsStorePanel({
                           title="Connect Google Workspace to enable"
                           aria-label={`Connect Google Workspace to enable ${item.name}`}
                         >
-                          <Lock size={15} />
+                          <Lock size={16} />
                         </button>
                       ) : (
                         <button
@@ -567,12 +567,12 @@ export function ConnectorsStorePanel({
                         >
                           {isEnabled ? (
                             <>
-                              <Check size={13} strokeWidth={2.5} className="shrink-0" />
+                              <Check size={14} className="shrink-0" />
                               <span>Enabled</span>
                             </>
                           ) : (
                             <>
-                              <Plus size={13} className="shrink-0" />
+                              <Plus size={14} className="shrink-0" />
                               <span>Install</span>
                             </>
                           )}

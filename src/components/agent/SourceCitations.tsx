@@ -311,13 +311,13 @@ export function SourceCitations({
                       }}
                     />
                   ) : (
-                    <Globe size={10} className="text-muted-foreground" />
+                    <Globe size={12} className="text-muted-foreground" />
                   )}
                 </span>
               ))}
             </span>
           ) : (
-            <Search size={13} className="text-primary shrink-0" />
+            <Search size={14} className="text-primary shrink-0" />
           )}
 
           <span className="font-semibold text-foreground">
@@ -379,9 +379,9 @@ export function SourceCitations({
                     title={`Search Google for "${query}"`}
                     className="manus-source-item-enter group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/60 bg-background/80 hover:bg-background hover:border-primary/40 hover:-translate-y-0.5 text-xs text-foreground/90 hover:text-primary transition-all"
                   >
-                    <Search size={11} className="text-muted-foreground group-hover:text-primary shrink-0" />
+                    <Search size={12} className="text-muted-foreground group-hover:text-primary shrink-0" />
                     <span className="font-mono text-[11px] break-all">{query}</span>
-                    <ExternalLink size={10} className="text-muted-foreground/70 group-hover:text-primary shrink-0 opacity-75 group-hover:opacity-100" />
+                    <ExternalLink size={12} className="text-muted-foreground/70 group-hover:text-primary shrink-0 opacity-75 group-hover:opacity-100" />
                   </a>
                 ))}
               </div>
@@ -435,7 +435,7 @@ export function SourceCitations({
                           </span>
                         </div>
                         <div className="flex items-center gap-1 text-[11px] font-mono text-muted-foreground group-hover:text-foreground/80 truncate">
-                          <Link2 size={10} className="shrink-0 text-primary/70" />
+                          <Link2 size={12} className="shrink-0 text-primary/70" />
                           <span className="truncate">{src.url}</span>
                         </div>
                       </div>
@@ -450,9 +450,9 @@ export function SourceCitations({
                         className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                       >
                         {copiedUrl === src.url ? (
-                          <Check size={13} className="text-foreground" />
+                          <Check size={14} className="text-foreground" />
                         ) : (
-                          <Copy size={13} />
+                          <Copy size={14} />
                         )}
                       </button>
                       <a
@@ -463,7 +463,7 @@ export function SourceCitations({
                         aria-label="Open source URL"
                         className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-muted/70 transition-colors"
                       >
-                        <ExternalLink size={13} />
+                        <ExternalLink size={14} />
                       </a>
                     </div>
                   </div>

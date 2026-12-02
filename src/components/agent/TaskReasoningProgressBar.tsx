@@ -187,20 +187,19 @@ export function TaskReasoningProgressBar({
         <div className="flex items-center gap-1.5 min-w-0">
           {metrics.hasError ? (
             <AlertCircle
-              size={13}
+              size={14}
               className="shrink-0 text-[#000000] dark:text-[#FFFFFF]"
               aria-hidden="true"
             />
           ) : metrics.isCompleted ? (
             <Check
-              size={13}
-              strokeWidth={2.5}
+              size={14}
               className="shrink-0 text-[#000000] dark:text-[#FFFFFF]"
               aria-hidden="true"
             />
           ) : (
             <Loader2
-              size={13}
+              size={14}
               className="shrink-0 text-[#000000] dark:text-[#FFFFFF] animate-spin motion-reduce:animate-none"
               aria-hidden="true"
             />
@@ -235,7 +234,7 @@ export function TaskReasoningProgressBar({
               aria-label={isExpanded ? 'Hide reasoning steps' : 'Show reasoning steps'}
               className="ml-0.5 p-1 rounded-md text-[#666666] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A] transition-colors cursor-pointer"
             >
-              {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             </button>
           )}
         </div>

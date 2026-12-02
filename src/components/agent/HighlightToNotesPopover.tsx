@@ -256,7 +256,7 @@ export function HighlightToNotesPopover({
             )}
             title="Save highlighted excerpt directly into Task Notes"
           >
-            {justSaved ? <Check size={14} strokeWidth={2.25} /> : <BookmarkPlus size={14} strokeWidth={2} />}
+            {justSaved ? <Check size={14} /> : <BookmarkPlus size={14} />}
             <span>{justSaved ? 'Saved to notes' : 'Save to notes'}</span>
           </button>
         </motion.div>

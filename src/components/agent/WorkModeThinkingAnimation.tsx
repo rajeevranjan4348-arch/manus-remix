@@ -191,7 +191,7 @@ export const WorkModeThinkingAnimation = React.memo(function WorkModeThinkingAni
       return <AlertCircle size={14} />;
     }
     if (allCompleted || !isLive) {
-      return <Check size={14} strokeWidth={2.5} />;
+      return <Check size={14} />;
     }
     if (!isExpanded && isActivelyProcessing) {
       return <Loader2 size={14} className="animate-spin" />;
@@ -201,7 +201,7 @@ export const WorkModeThinkingAnimation = React.memo(function WorkModeThinkingAni
     if (/\b(search|news|latest|weather)\b/.test(lower)) return <Search size={14} />;
     if (/\b(code|react|typescript|python|bug)\b/.test(lower)) return <Code2 size={14} />;
     if (/\b(chart|graph|csv|data)\b/.test(lower)) return <BarChart3 size={14} />;
-    return <Brain size={15} />;
+    return <Brain size={16} />;
   };
 
   return (
@@ -284,15 +284,15 @@ export const WorkModeThinkingAnimation = React.memo(function WorkModeThinkingAni
                 <div className="mt-0.5 shrink-0">
                   {isDone ? (
                     <div className="w-4 h-4 rounded-full bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] flex items-center justify-center">
-                      <Check size={10} strokeWidth={3} />
+                      <Check size={12} />
                     </div>
                   ) : isError ? (
                     <div className="w-4 h-4 rounded-full bg-[#F2F2F2] text-[#000000] dark:bg-[#111111] dark:text-[#FFFFFF] border border-[#000000] dark:border-[#FFFFFF] flex items-center justify-center">
-                      <AlertCircle size={10} />
+                      <AlertCircle size={12} />
                     </div>
                   ) : isRunning ? (
                     <div className="w-4 h-4 rounded-full bg-[#F2F2F2] text-[#000000] dark:bg-[#111111] dark:text-[#FFFFFF] flex items-center justify-center">
-                      <Loader2 size={11} className="animate-spin" />
+                      <Loader2 size={12} className="animate-spin" />
                     </div>
                   ) : (
                     <div className="w-4 h-4 rounded-full border border-[#E0E0E0] dark:border-[#333333] flex items-center justify-center">
@@ -333,7 +333,7 @@ export const WorkModeThinkingAnimation = React.memo(function WorkModeThinkingAni
                           key={tIdx}
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F2F2F2] dark:bg-[#1A1A1A] border border-[#E0E0E0] dark:border-[#333333] text-[10px] font-mono text-[#333333] dark:text-[#CCCCCC] truncate max-w-full"
                         >
-                          <Cpu size={10} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+                          <Cpu size={12} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                           <span className="truncate">{traceItem}</span>
                         </span>
                       ))}

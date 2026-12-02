@@ -143,7 +143,7 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
         )}
       >
         <ThumbsUp
-          size={13}
+          size={14}
           strokeWidth={isUpActive ? 2.25 : 1.85}
           data-testid="hover-reaction-thumbs-up-icon"
           className={cn(
@@ -179,7 +179,7 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
         )}
       >
         <ThumbsDown
-          size={13}
+          size={14}
           strokeWidth={isDownActive ? 2.25 : 1.85}
           data-testid="hover-reaction-thumbs-down-icon"
           className={cn(
@@ -206,9 +206,9 @@ export const MessageHoverReactions = memo(function MessageHoverReactions({
             className="inline-flex items-center justify-center rounded-md p-1 text-[#000000] dark:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#111111] transition-colors cursor-pointer"
           >
             {copied ? (
-              <Check size={13} className="text-[#000000] dark:text-[#FFFFFF]" strokeWidth={2} />
+              <Check size={14} className="text-[#000000] dark:text-[#FFFFFF]" />
             ) : (
-              <Copy size={13} strokeWidth={1.85} />
+              <Copy size={14} />
             )}
           </button>
         </>

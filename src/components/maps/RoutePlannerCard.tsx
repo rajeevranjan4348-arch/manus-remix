@@ -149,7 +149,7 @@ export function RoutePlannerCard({
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  <Icon size={13} />
+                  <Icon size={14} />
                   <span>{item.label}</span>
                 </button>
               );
@@ -193,7 +193,7 @@ export function RoutePlannerCard({
                 className="inline-flex items-center gap-1 text-xs text-primary font-semibold hover:underline mt-1"
               >
                 <span>Turn-by-turn guidance</span>
-                <CornerDownRight size={13} />
+                <CornerDownRight size={14} />
               </a>
             </div>
           </div>

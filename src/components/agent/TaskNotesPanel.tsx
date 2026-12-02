@@ -319,7 +319,7 @@ export function TaskNotesPanel({
             <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#E0E0E0] dark:border-[#262626] shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-lg bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#262626] flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shrink-0">
-                  <FileText size={15} />
+                  <FileText size={16} />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-[#000000] dark:text-[#FFFFFF] leading-tight">
@@ -344,9 +344,9 @@ export function TaskNotesPanel({
                   title="Save notes (Ctrl/Cmd+S)"
                 >
                   {saveStatus === 'saving' ? (
-                    <Loader2 size={13} className="animate-spin" />
+                    <Loader2 size={14} className="animate-spin" />
                   ) : (
-                    <Save size={13} />
+                    <Save size={14} />
                   )}
                   <span>Save</span>
                 </button>
@@ -359,7 +359,7 @@ export function TaskNotesPanel({
                   aria-label="Close task notes"
                   title="Close notes (Esc)"
                 >
-                  <X size={17} />
+                  <X size={18} />
                 </button>
               </div>
             </div>
@@ -458,7 +458,7 @@ export function TaskNotesPanel({
                   title={confirmClear ? 'Click again to confirm clearing notes' : 'Clear notes'}
                   aria-label={confirmClear ? 'Confirm clear notes' : 'Clear notes'}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={14} />
                   {confirmClear && <span className="text-[11px]">Confirm</span>}
                 </button>
               </div>

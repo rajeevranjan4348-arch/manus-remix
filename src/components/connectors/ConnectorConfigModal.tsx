@@ -558,7 +558,7 @@ export function ConnectorConfigModal({
                   disabled={isTesting}
                   className="px-3 py-1.5 rounded-xl border border-border bg-white dark:bg-card hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold text-foreground flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                 >
-                  <RefreshCw size={13} className={cn(isTesting && "animate-spin text-primary")} />
+                  <RefreshCw size={14} className={cn(isTesting && "animate-spin text-primary")} />
                   <span>{isTesting ? 'Testing...' : 'Test Sync'}</span>
                 </button>
               </div>
@@ -595,13 +595,13 @@ export function ConnectorConfigModal({
               {/* Scopes & Permissions Card */}
               <div className="p-4 rounded-2xl border border-border/60 bg-card space-y-2">
                 <span className="text-xs font-bold text-foreground dark:text-white flex items-center gap-1.5">
-                  <Lock size={13} className="text-primary" />
+                  <Lock size={14} className="text-primary" />
                   <span>Granted Permissions & Scopes</span>
                 </span>
                 <div className="space-y-1">
                   {(metadata.scopes || ['Standard Execution Capability']).map((scope, idx) => (
                     <div key={idx} className="flex items-center gap-2 text-xs text-muted-foreground bg-slate-100 dark:bg-white/5 p-2 rounded-xl font-mono text-[11px] truncate">
-                      <Check size={13} className="text-emerald-500 shrink-0" />
+                      <Check size={14} className="text-emerald-500 shrink-0" />
                       <span className="truncate">{scope}</span>
                     </div>
                   ))}
@@ -768,7 +768,7 @@ export function ConnectorConfigModal({
                         onClick={() => handleUsePrompt(promptText)}
                         className="px-3 py-1 rounded-xl bg-primary text-primary-foreground text-xs font-semibold opacity-90 group-hover:opacity-100 transition-opacity shrink-0 flex items-center gap-1 cursor-pointer shadow-xs"
                       >
-                        <Send size={11} />
+                        <Send size={12} />
                         <span>Use Prompt</span>
                       </button>
                     </div>
@@ -791,7 +791,7 @@ export function ConnectorConfigModal({
               }}
               className="text-xs font-semibold text-red-500 hover:text-red-600 dark:hover:text-red-400 flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Trash2 size={13} />
+              <Trash2 size={14} />
               <span>Remove Connector Tag</span>
             </button>
           ) : <div />}

@@ -132,7 +132,7 @@ export const VisualAnswerGallery = memo(function VisualAnswerGallery({
                   {detection.isComparison ? img.subject : img.title}
                 </span>
                 <Maximize2
-                  size={11}
+                  size={12}
                   className="text-white/80 opacity-0 group-hover/vcard:opacity-100 transition-opacity shrink-0"
                 />
               </div>
