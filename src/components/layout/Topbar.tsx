@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { ChevronDown, PanelLeft, Check, Sparkles, Zap, Brain, Cpu, Settings2, SquarePen, MoreVertical, FileText, History } from 'lucide-react';
+import { ChevronDown, PanelLeft, Check, Sparkles, Zap, Brain, Cpu, Settings2, SquarePen, MoreVertical, FileText, History, SquareTerminal } from 'lucide-react';
 import { RobotHead } from 'robot-heads';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,7 @@ interface TopbarProps {
   onOpenHistory?: () => void;
   onNewTask?: () => void;
   onOpenSettings?: () => void;
+  onOpenTerminal?: () => void;
   onExport?: () => void;
   showNewTask?: boolean;
 }
@@ -22,7 +23,7 @@ const MODELS = [
   { id: 'claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', badge: 'Code', desc: 'Advanced coding & data synthesis', icon: Cpu },
 ];
 
-export function Topbar({ onToggleSidebar, onOpenHistory, onNewTask, onOpenSettings, onExport, showNewTask }: TopbarProps) {
+export function Topbar({ onToggleSidebar, onOpenHistory, onNewTask, onOpenSettings, onOpenTerminal, onExport, showNewTask }: TopbarProps) {
   const location = useLocation();
   const isAtHome = location.pathname === '/';
   const shouldShowNewTask = showNewTask !== undefined ? showNewTask : !isAtHome;
@@ -253,6 +254,20 @@ export function Topbar({ onToggleSidebar, onOpenHistory, onNewTask, onOpenSettin
       {/* Right section: New Chat and Options buttons on upper right corner - only visible on chat page */}
       {isChatPage && (
         <div className="flex items-center gap-2 z-20 shrink-0">
+          {onOpenTerminal && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowOverflowMenu(false);
+                onOpenTerminal();
+              }}
+              className="h-10 w-10 sm:h-11 sm:w-11 rounded-full flex items-center justify-center bg-white/90 dark:bg-[#292929]/95 backdrop-blur-sm text-foreground border border-border/50 shadow-xs hover:shadow-md hover:bg-slate-100 dark:hover:bg-white/10 hover:scale-[1.03] transition-all duration-150 cursor-pointer active:scale-95"
+              title="Deku Computer"
+              aria-label="Deku Computer (sandbox terminal)"
+            >
+              <SquareTerminal size={20} strokeWidth={2.2} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

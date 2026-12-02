@@ -33,7 +33,8 @@ import {
   Cloud,
   LogIn,
   LogOut,
-  User as UserIcon
+  User as UserIcon,
+  SquareTerminal
 } from 'lucide-react';
 import { ConnectorsStorePanel } from '../connectors/ConnectorsStorePanel';
 import { cn } from '@/lib/utils';
@@ -69,6 +70,7 @@ interface SidebarProps {
   activeTaskId?: string;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
+  onOpenTerminal?: () => void;
 }
 
 interface TaskHistory {
@@ -169,7 +171,7 @@ function groupTasksByTime(tasks: TaskHistory[]): { group: string; items: TaskHis
     .map(([group, items]) => ({ group, items }));
 }
 
-export function Sidebar({ isOpen, onToggle, onNewTask, activeTaskId, onOpenHistory, onOpenSettings }: SidebarProps) {
+export function Sidebar({ isOpen, onToggle, onNewTask, activeTaskId, onOpenHistory, onOpenSettings, onOpenTerminal }: SidebarProps) {
   const [activeTab, setActiveTab] = React.useState('new');
   const [tasks, setTasks] = useState<TaskHistory[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -357,6 +359,12 @@ export function Sidebar({ isOpen, onToggle, onNewTask, activeTaskId, onOpenHisto
       } 
     },
     { id: 'library', label: 'Library', icon: Library, action: onOpenHistory },
+    {
+      id: 'deku-computer',
+      label: 'Deku Computer',
+      icon: SquareTerminal,
+      action: onOpenTerminal,
+    },
     { 
       id: 'settings', 
       label: 'Settings', 
