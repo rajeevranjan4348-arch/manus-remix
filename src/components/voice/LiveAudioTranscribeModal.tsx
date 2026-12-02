@@ -693,7 +693,7 @@ export function LiveAudioTranscribeModal({
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[#E0E0E0] dark:border-[#262626] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-full bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#262626] flex items-center justify-center shrink-0">
-              <AudioLines size={20} strokeWidth={2.2} />
+              <AudioLines size={20} />
             </div>
             <div className="min-w-0">
               <h2
@@ -758,7 +758,7 @@ export function LiveAudioTranscribeModal({
                         : 'text-[#555555] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF]',
                     )}
                   >
-                    <Icon size={15} />
+                    <Icon size={16} />
                     <span>{opt.label}</span>
                   </button>
                 );
@@ -838,7 +838,7 @@ export function LiveAudioTranscribeModal({
                   onClick={() => fileInputRef.current?.click()}
                   className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E0E0E0] dark:border-[#2E2E2E] bg-[#FFFFFF] dark:bg-[#111111] hover:bg-[#F2F2F2] dark:hover:bg-[#1E1E1E] text-xs sm:text-sm font-medium flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
                 >
-                  <Upload size={15} />
+                  <Upload size={16} />
                   <span>{selectedFile ? 'Change Audio File' : 'Choose Audio File'}</span>
                 </button>
                 {selectedFile && (
@@ -854,9 +854,9 @@ export function LiveAudioTranscribeModal({
                     className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#000000] dark:border-[#FFFFFF] bg-transparent hover:bg-[#000000] hover:text-[#FFFFFF] dark:hover:bg-[#FFFFFF] dark:hover:text-[#000000] text-xs sm:text-sm font-medium flex items-center gap-2 whitespace-nowrap disabled:opacity-50 cursor-pointer transition-colors"
                   >
                     {isTranscribingWholeFile ? (
-                      <Loader2 size={15} className="animate-spin" />
+                      <Loader2 size={16} className="animate-spin" />
                     ) : (
-                      <FileAudio size={15} />
+                      <FileAudio size={16} />
                     )}
                     <span>Fast Full-File Transcribe</span>
                   </button>
@@ -930,7 +930,7 @@ export function LiveAudioTranscribeModal({
                     <span>Syncing</span>
                   </span>
                 )}
-                <span className="sm:hidden">{formatClockTimestamp(elapsedMs)}</span>
+                <span className="hidden md:inline">{formatClockTimestamp(elapsedMs)}</span>
                 <span className="hidden md:inline">
                   {Math.round(inputLevel * 100)}%
                 </span>
@@ -1039,7 +1039,7 @@ export function LiveAudioTranscribeModal({
                   : 'border-[#E0E0E0] dark:border-[#2A2A2A] text-[#777777]',
               )}
             >
-              <Clock size={13} />
+              <Clock size={14} />
               <span>Timestamps</span>
             </button>
 
@@ -1054,7 +1054,7 @@ export function LiveAudioTranscribeModal({
                   : 'border-[#E0E0E0] dark:border-[#2A2A2A] text-[#777777]',
               )}
             >
-              <ArrowDownToLine size={13} />
+              <ArrowDownToLine size={14} />
               <span className="hidden sm:inline">Auto-scroll</span>
             </button>
           </div>

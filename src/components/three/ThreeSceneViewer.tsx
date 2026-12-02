@@ -677,7 +677,7 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
       <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-start justify-between gap-2">
         <div className="pointer-events-auto inline-flex flex-col gap-0.5 rounded-xl border border-[#2a2f3a] bg-[#0d1017]/95 px-3 py-2 shadow-lg max-w-[78%]">
           <div className="flex items-center gap-2">
-            <Box size={13} className="text-[#d4af37] shrink-0" />
+            <Box size={14} className="text-[#d4af37] shrink-0" />
             <span className="text-xs font-semibold tracking-tight text-white truncate">
               {activeCatalog.title}
             </span>
@@ -700,7 +700,7 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
             className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border border-[#2a2f3a] bg-[#0d1017]/95 text-[11px] font-medium text-[#e2e8f0] hover:bg-[#171c28] transition-colors cursor-pointer"
             title="Capture Studio PBR PNG Snapshot"
           >
-            <Download size={13} />
+            <Download size={14} />
             <span className="hidden sm:inline">Snapshot</span>
           </button>
           <button
@@ -729,12 +729,12 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
         >
           {isDockCollapsed ? (
             <>
-              <ChevronUp size={13} />
+              <ChevronUp size={14} />
               <span>Show Studio Controls</span>
             </>
           ) : (
             <>
-              <ChevronDown size={13} />
+              <ChevronDown size={14} />
               <span>Hide Controls (Zen Mode)</span>
             </>
           )}
@@ -747,7 +747,7 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
               {/* Procedural Model Preset Selector */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8] mr-1 shrink-0">
-                  <Layers size={11} />
+                  <Layers size={12} />
                   <span>Asset</span>
                 </span>
                 {(
@@ -854,7 +854,7 @@ export const ThreeSceneViewer = memo(function ThreeSceneViewer({
                           className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
                           style={{ backgroundColor: fItem.primaryHex }}
                         />
-                        <span className="hidden md:inline">
+                        <span className="hidden sm:inline">
                           {fKey === 'brushed_gold'
                             ? '18k Gold'
                             : fKey === 'anodized_titanium'

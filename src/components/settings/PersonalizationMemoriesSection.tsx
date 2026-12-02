@@ -9,6 +9,7 @@ import {
   X,
   RefreshCw,
   Clock,
+  Brain,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -294,7 +295,7 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <BookOpen size={13} className="text-foreground shrink-0" />
+            <BookOpen size={14} className="text-foreground shrink-0" />
             <p className="text-xs font-semibold text-foreground">Saved Memories</p>
             <span
               data-testid="saved-memories-count"
@@ -463,7 +464,7 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
         <div className="space-y-2">
           <div className="relative">
             <Search
-              size={13}
+              size={14}
               className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
             />
             <input
@@ -535,6 +536,7 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
           data-testid="memories-empty-state"
           className="p-4 rounded-xl border border-dashed border-border/70 bg-muted/15 text-center space-y-1.5"
         >
+          <Brain size={20} className="mx-auto mb-1 text-muted-foreground/40" />
           <p className="text-xs font-medium text-foreground">No saved memories yet</p>
           <p className="text-[11px] text-muted-foreground leading-relaxed max-w-sm mx-auto">
             Ask Deku AI to remember your preferences in any chat (for example, &ldquo;Remember that my preferred name is Alex&rdquo;) or add one manually above.
@@ -689,7 +691,7 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
                               }
                               className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded border border-border/70 bg-muted/60 text-foreground"
                             >
-                              <Clock size={10} className="shrink-0" />
+                              <Clock size={12} className="shrink-0" />
                               <span>
                                 Retrieved
                                 {(record.retrievalCount ?? 0) > 1 ? ` ${record.retrievalCount}×` : ''}

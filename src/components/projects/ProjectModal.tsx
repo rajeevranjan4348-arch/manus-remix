@@ -143,7 +143,9 @@ export function ProjectModal({ isOpen, onClose, projectToEdit, onSuccess }: Proj
           </div>
 
           <button 
+            type="button"
             onClick={onClose}
+            aria-label="Close"
             className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
           >
             <X size={18} />
@@ -187,7 +189,7 @@ export function ProjectModal({ isOpen, onClose, projectToEdit, onSuccess }: Proj
             <label className="text-xs font-semibold text-foreground uppercase tracking-wider block">
               Icon Symbol
             </label>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
               {ICON_OPTIONS.map((item) => {
                 const IconComp = item.icon;
                 const isSelected = icon === item.id;
@@ -241,7 +243,7 @@ export function ProjectModal({ isOpen, onClose, projectToEdit, onSuccess }: Proj
           {/* Custom Agent Instructions */}
           <div className="space-y-1.5 pt-2 border-t border-border/60">
             <div className="flex items-center gap-1.5">
-              <Bot size={15} className="text-primary" />
+              <Bot size={16} className="text-primary" />
               <label className="text-xs font-semibold text-foreground uppercase tracking-wider">
                 Project Agent Instructions
               </label>

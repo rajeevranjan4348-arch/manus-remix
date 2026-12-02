@@ -253,10 +253,10 @@ export function AndroidVoiceSettings({ onBack }: AndroidVoiceSettingsProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black font-sans text-[#F0F0F2] antialiased flex flex-col min-h-screen selection:bg-[#33363A] selection:text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black font-sans text-[#F0F0F2] antialiased flex flex-col min-h-[100dvh] selection:bg-[#33363A] selection:text-white overflow-hidden">
       
       {/* Sticky Header */}
-      <header className="fixed top-0 inset-x-0 z-40 bg-black/85 backdrop-blur-xl pt-safe border-b border-[#2C2E32]/40">
+      <header className="fixed top-0 inset-x-0 z-40 bg-black/85 backdrop-blur-xl pt-[env(safe-area-inset-top,0px)] border-b border-[#2C2E32]/40">
         <div className="h-14 px-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button 

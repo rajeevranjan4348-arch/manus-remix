@@ -12,6 +12,7 @@ import {
   Check,
   ShieldAlert,
   ExternalLink,
+  Inbox,
 } from 'lucide-react';
 import { getAccessToken, googleSignIn } from '@/lib/workspaceAuth';
 import {
@@ -406,6 +407,7 @@ export function GmailRecentEmailsCard({
 
       {!loading && !needsAuth && emails.length === 0 && !errorMessage && (
         <div className="mt-3 rounded-lg border border-border/50 bg-background/40 p-3 text-center text-xs text-muted-foreground">
+          <Inbox size={20} className="mx-auto mb-1.5 text-muted-foreground/40" />
           No messages matched "{searchQuery}". Click Refresh or try another search filter.
         </div>
       )}

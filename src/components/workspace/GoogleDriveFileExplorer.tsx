@@ -305,6 +305,7 @@ export function GoogleDriveFileExplorer({
                       <button
                         type="button"
                         onClick={() => { setSearchQuery(''); fetchFiles('', currentFolderId, activeFilter); }}
+                        aria-label="Clear search"
                         className="absolute right-16 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
                       >
                         <X size={12} />
@@ -400,7 +401,7 @@ export function GoogleDriveFileExplorer({
               {error && (
                 <div className="m-3 p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <AlertCircle size={15} className="shrink-0" />
+                    <AlertCircle size={16} className="shrink-0" />
                     <span>{error}</span>
                   </div>
                   <button 
@@ -421,7 +422,7 @@ export function GoogleDriveFileExplorer({
                   </div>
                 ) : files.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-muted-foreground text-xs py-16 space-y-2">
-                    <Folder size={36} className="text-muted-foreground/30" />
+                    <Folder size={32} className="text-muted-foreground/30" />
                     <p className="font-medium text-foreground">No matching files found</p>
                     <p className="text-[11px] max-w-xs text-center">
                       Try adjusting your search query, selecting another folder, or changing the file filter.
@@ -478,13 +479,17 @@ export function GoogleDriveFileExplorer({
                           <div className="flex items-center gap-3 min-w-0 pr-2">
                             {!isFolder ? (
                               <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isSelected}
+                                aria-label={isSelected ? `Deselect ${file.name}` : `Select ${file.name}`}
                                 onClick={(e) => { e.stopPropagation(); toggleSelectFile(file.id); }}
                                 className="p-0.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
                               >
                                 {isSelected ? (
-                                  <CheckSquare size={15} className="text-foreground" />
+                                  <CheckSquare size={16} className="text-foreground" />
                                 ) : (
-                                  <Square size={15} />
+                                  <Square size={16} />
                                 )}
                               </button>
                             ) : (
@@ -567,6 +572,10 @@ export function GoogleDriveFileExplorer({
 
                             {!isFolder && (
                               <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isSelected}
+                                aria-label={isSelected ? `Deselect ${file.name}` : `Select ${file.name}`}
                                 onClick={(e) => { e.stopPropagation(); toggleSelectFile(file.id); }}
                                 className="p-1 text-muted-foreground hover:text-foreground transition-colors"
                               >
@@ -590,7 +599,7 @@ export function GoogleDriveFileExplorer({
                                   onClick={(e) => handlePreviewFile(file, e)}
                                   className="text-muted-foreground hover:text-foreground flex items-center gap-0.5"
                                 >
-                                  <Eye size={11} />
+                                  <Eye size={12} />
                                   <span>Preview</span>
                                 </button>
                               )}
@@ -615,7 +624,9 @@ export function GoogleDriveFileExplorer({
                   <span className="font-semibold text-xs text-foreground truncate">{previewFile.name}</span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setPreviewFile(null)}
+                  aria-label="Close preview"
                   className="p-1 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted shrink-0"
                 >
                   <X size={14} />

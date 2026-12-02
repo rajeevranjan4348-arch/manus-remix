@@ -132,7 +132,10 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
           if (state === 'searching') setGenerationText('Searching...');
           else if (state === 'working') setGenerationText('Building...');
           else setGenerationText('Deku is typing...');
-        } else if (['idle', 'happy', 'error'].includes(state)) {
+        } else {
+          // Every non-busy state (idle, happy, error, listening, sleeping) has to
+          // clear the indicator. Listing only a subset left it on screen for the
+          // whole dictation session.
           setIsGenerating(false);
         }
       }
@@ -218,7 +221,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             title="Open sidebar"
             aria-label="Open sidebar"
           >
-            <PanelLeft size={22} strokeWidth={2.4} />
+            <PanelLeft size={22} strokeWidth={2.5} />
           </button>
         )}
       </div>
@@ -236,7 +239,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
           >
             <ActiveModelIcon size={14} strokeWidth={2.3} className="shrink-0 text-foreground/80 transition-transform duration-150 group-hover:scale-105" />
             <span className="text-sm font-semibold tracking-tight">{currentModel.name}</span>
-            <ChevronDown size={15} strokeWidth={2.4} className={`text-[#777777] dark:text-[#AAAAAA] transition-transform duration-200 ease-out ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown size={16} strokeWidth={2.5} className={`text-[#777777] dark:text-[#AAAAAA] transition-transform duration-200 ease-out ${isOpen ? 'rotate-180' : ''}`} />
           </button>
 
           {/* Subtle Typing Indicator Chip */}
@@ -284,7 +287,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                           }`}
                         >
                           <div className={`p-2 rounded-lg shrink-0 transition-colors duration-150 ${isSelected ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground group-hover:text-foreground'}`}>
-                            <Icon size={17} strokeWidth={2.3} className="manus-icon-spring" />
+                            <Icon size={18} strokeWidth={2.3} className="manus-icon-spring" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-1.5">
@@ -296,7 +299,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                             <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">{model.desc}</p>
                           </div>
                           {isSelected && (
-                            <Check size={16} strokeWidth={2.5} className="manus-tag-pop text-primary shrink-0 self-center ml-1" />
+                            <Check size={16} className="manus-tag-pop text-primary shrink-0 self-center ml-1" />
                           )}
                         </button>
                       );
@@ -356,7 +359,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
               title="Save as PDF"
               aria-label="Save as PDF"
             >
-              <FileText size={15} strokeWidth={2.1} className="shrink-0" />
+              <FileText size={16} className="shrink-0" />
               <span className="hidden sm:inline">Save as PDF</span>
             </button>
           )}
@@ -377,7 +380,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
             title="New chat"
             aria-label="New chat"
           >
-            <SquarePen size={18} strokeWidth={2.2} />
+            <SquarePen size={18} strokeWidth={2.25} />
           </button>
 
           <div className="relative" ref={menuRef}>
@@ -397,7 +400,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
               aria-label="Chat options"
               aria-expanded={showOverflowMenu}
             >
-              <MoreVertical size={18} strokeWidth={2.2} />
+              <MoreVertical size={18} strokeWidth={2.25} />
             </button>
 
             <AnimatePresence>
@@ -440,7 +443,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                         className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
-                          <FileText size={15} />
+                          <FileText size={16} />
                           <span>Export as PDF</span>
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground">.pdf</span>
@@ -454,7 +457,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                         className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
-                          <FileCode size={15} />
+                          <FileCode size={16} />
                           <span>Export as Markdown</span>
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground">.md</span>
@@ -468,7 +471,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
                         className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-sm text-left hover:bg-manus-soft dark:hover:bg-white/10 transition-colors text-foreground cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
-                          <Braces size={15} />
+                          <Braces size={16} />
                           <span>Export as JSON</span>
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground">.json</span>

@@ -145,7 +145,9 @@ export function ProjectViewModal({ isOpen, onClose, project, onEdit, onNewTaskIn
         {/* Banner / Header */}
         <div className="p-4 sm:p-6 pb-4 sm:pb-5 border-b border-border/60 bg-manus-soft dark:bg-card/40 relative shrink-0">
           <button 
+            type="button"
             onClick={onClose}
+            aria-label="Close"
             className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
           >
             <X size={18} />
@@ -214,7 +216,7 @@ export function ProjectViewModal({ isOpen, onClose, project, onEdit, onNewTaskIn
                 className="p-1.5 rounded-xl text-foreground hover:bg-muted transition-colors cursor-pointer"
                 title="Delete Project"
               >
-                <Trash2 size={15} />
+                <Trash2 size={16} />
               </button>
             </div>
           </div>

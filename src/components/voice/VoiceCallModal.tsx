@@ -1245,7 +1245,7 @@ export function VoiceCallModal({
       role="dialog"
       aria-modal="true"
       aria-label="AI Voice Call"
-      className="fixed inset-0 z-[100] h-screen h-[100dvh] w-full bg-[#000000] text-white flex flex-col justify-between overflow-hidden select-none font-sans animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] h-[100dvh] w-full bg-[#000000] text-white flex flex-col justify-between overflow-hidden select-none font-sans animate-in fade-in duration-200"
     >
       {/* Ambient Warm Orange / Amber / Deep-Red Edge Glow Framing Pure Black Core */}
       <div
@@ -1305,7 +1305,7 @@ export function VoiceCallModal({
           className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-white/10 hover:bg-white/16 active:scale-95 border border-white/15 backdrop-blur-md text-[13px] sm:text-sm font-medium text-white/95 tracking-tight shadow-[0_6px_24px_rgba(0,0,0,0.28)] cursor-pointer transition-all"
           aria-label="Close chat"
         >
-          <X size={15} strokeWidth={2.2} className="text-white/90" />
+          <X size={16} className="text-white/90" />
           <span>Close chat</span>
         </button>
 
@@ -1373,7 +1373,7 @@ export function VoiceCallModal({
               className="mt-1 flex flex-col items-center gap-2.5 px-4 py-3 rounded-2xl bg-white/[0.06] border border-red-500/30 backdrop-blur-md max-w-[380px] w-full"
             >
               <div className="flex items-start gap-2 text-left text-xs text-red-200/90 leading-relaxed">
-                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-400" />
+                <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-400" />
                 <span>{errorMessage}</span>
               </div>
               <div className="flex items-center gap-2">
@@ -1432,7 +1432,7 @@ export function VoiceCallModal({
                   : 'bg-white/10 text-white/35 cursor-not-allowed'
               )}
             >
-              <Send size={15} />
+              <Send size={16} />
             </button>
           </form>
         )}
@@ -1455,7 +1455,7 @@ export function VoiceCallModal({
                 : 'bg-white/[0.06] border-white/12 text-white/65 hover:text-white hover:bg-white/12'
             )}
           >
-            <Info size={20} strokeWidth={1.8} />
+            <Info size={20} />
           </button>
 
           {/* Center: Large Circular Glowing Microphone Button with Subtle Animated Rings */}
@@ -1511,9 +1511,9 @@ export function VoiceCallModal({
               }
             >
               {isMuted ? (
-                <MicOff size={26} strokeWidth={2.1} />
+                <MicOff size={28} />
               ) : (
-                <Mic size={27} strokeWidth={2.1} />
+                <Mic size={28} />
               )}
             </button>
           </div>
@@ -1534,7 +1534,7 @@ export function VoiceCallModal({
                 : 'bg-white/[0.06] border-white/12 text-white/65 hover:text-white hover:bg-white/12'
             )}
           >
-            <Send size={19} strokeWidth={1.8} />
+            <Send size={20} />
           </button>
         </div>
       </footer>
@@ -1571,7 +1571,7 @@ export function VoiceCallModal({
             {/* Voice Persona Selector */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white/60">
-                <Volume2 size={13} />
+                <Volume2 size={14} />
                 <span>Assistant Voice</span>
               </div>
               <div className="grid grid-cols-2 gap-2">

@@ -49,6 +49,7 @@ const DEFAULT_STARTER_GAME = `<!DOCTYPE html>
       align-items: center;
       justify-content: center;
       min-height: 100vh;
+      min-height: 100dvh;
       overflow: hidden;
     }
     .hud { margin-bottom: 10px; font-weight: 700; letter-spacing: 0.03em; color: #38bdf8; }

@@ -179,10 +179,10 @@ export function AndroidConnectorsSettings({ onBack }: AndroidConnectorsSettingsP
     mcpServers.filter(s => s.enabled).length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#000000] text-[#FFFFFF] antialiased flex flex-col min-h-screen selection:bg-[#343538] selection:text-white font-sans overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[#000000] text-[#FFFFFF] antialiased flex flex-col min-h-[100dvh] selection:bg-[#343538] selection:text-white font-sans overflow-hidden">
       
       {/* Top Android App Bar - Header extends to very top edge with pt-safe */}
-      <header className="fixed top-0 inset-x-0 z-40 bg-[#000000]/85 backdrop-blur-xl pt-safe border-b border-[#333537]/40 shadow-[0_1px_12px_rgba(0,0,0,0.85)]">
+      <header className="fixed top-0 inset-x-0 z-40 bg-[#000000]/85 backdrop-blur-xl pt-[env(safe-area-inset-top,0px)] border-b border-[#333537]/40 shadow-[0_1px_12px_rgba(0,0,0,0.85)]">
         <div className="h-14 px-4 flex items-center justify-between">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button 
@@ -546,6 +546,7 @@ export function AndroidConnectorsSettings({ onBack }: AndroidConnectorsSettingsP
               </div>
               <button 
                 onClick={() => setShowGithubBrowser(false)}
+                aria-label="Close GitHub repository browser"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
                 type="button"
               >
@@ -570,6 +571,7 @@ export function AndroidConnectorsSettings({ onBack }: AndroidConnectorsSettingsP
               </div>
               <button 
                 onClick={() => setIsAddMcpModalOpen(false)}
+                aria-label="Close add MCP server"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
                 type="button"
               >
