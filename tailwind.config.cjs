@@ -106,6 +106,19 @@ module.exports = {
       spacing: {
         "0.2": "0.05rem",
         "4.5": "1.125rem",
+        // Canonical icon scale — mirrors the --icon-size-* tokens in src/index.css.
+        // Usage: className="size-icon-xl" (also gives h-icon-xl / w-icon-xl).
+        "icon-micro": "var(--icon-size-micro)",
+        "icon-xs": "var(--icon-size-xs)",
+        "icon-sm": "var(--icon-size-sm)",
+        "icon-md": "var(--icon-size-md)",
+        "icon-lg": "var(--icon-size-lg)",
+        "icon-xl": "var(--icon-size-xl)",
+        "icon-2xl": "var(--icon-size-2xl)",
+        "icon-3xl": "var(--icon-size-3xl)",
+        "icon-4xl": "var(--icon-size-4xl)",
+        "icon-5xl": "var(--icon-size-5xl)",
+        "icon-6xl": "var(--icon-size-6xl)",
       },
       opacity: {
         "8": "0.08",

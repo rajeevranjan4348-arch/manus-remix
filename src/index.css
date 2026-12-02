@@ -71,6 +71,46 @@
     --density-input-px: 1.125rem;
     --density-input-py: 0.75rem;
     --density-panel-padding: 1.25rem;
+
+    /* ── Icon system ───────────────────────────────────────────────
+       One canonical scale shared by every icon in the product.
+       Sizes are rem-based so they follow the user's root font size.
+         micro 12px · xs 14px · sm 16px (default + all control glyphs)
+         md 18px · lg 20px (standard) · xl 22px (navigation)
+         2xl 24px (primary actions) · 3xl 32px · 4xl 40px · 5xl 48px
+       ───────────────────────────────────────────────────────────── */
+    --icon-size-micro: 0.75rem;
+    --icon-size-xs: 0.875rem;
+    --icon-size-sm: 1rem;
+    --icon-size-md: 1.125rem;
+    --icon-size-lg: 1.25rem;
+    --icon-size-xl: 1.375rem;
+    --icon-size-2xl: 1.5rem;
+    --icon-size-3xl: 1.75rem;
+    --icon-size-4xl: 2rem;
+    --icon-size-5xl: 2.5rem;
+    --icon-size-6xl: 3rem;
+
+    /* Stroke weight is optically scaled per step so a glyph keeps the
+       same visual density at every size instead of turning muddy when
+       small and thin when large. */
+    --icon-stroke-micro: 2.1px;
+    --icon-stroke-xs: 2.25px;
+    --icon-stroke-sm: 2.35px;
+    --icon-stroke-md: 2.35px;
+    --icon-stroke-lg: 2.3px;
+    --icon-stroke-xl: 2.25px;
+    --icon-stroke-2xl: 2.2px;
+    --icon-stroke-3xl: 2.1px;
+    --icon-stroke-4xl: 2px;
+    --icon-stroke-5xl: 1.9px;
+    --icon-stroke-6xl: 1.85px;
+
+    /* Micro-interaction timings shared by every interactive icon. */
+    --icon-motion-fast: 160ms;
+    --icon-motion-standard: 220ms;
+    --icon-motion-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --icon-motion-ease-linear: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   :root[data-view-density="compact"] {
@@ -262,10 +302,9 @@
     text-wrap: balance;
   }
 
-  /* Universal bold & crisp icon enhancement */
-  svg.lucide, .lucide {
-    stroke-width: 2.35px;
-  }
+  /* Icon geometry is owned by the "Deku AI icon system" block further
+     down this file, which maps every lucide size onto a canonical step
+     and scales the stroke weight to match. */
 
   /* Custom Transparent Smooth Scrollbars & Corner Cleanups */
   * {
@@ -2428,7 +2467,7 @@ img, video, canvas, svg, iframe {
 /* Consistent, standard-sized controls and icons */
 :root {
   --control-height: 2.25rem;
-  --control-icon-size: 1rem;
+  --control-icon-size: var(--icon-size-sm);
 }
 
 /* Keep interactive controls close to the compact, comfortable ChatGPT scale. */
@@ -2442,12 +2481,108 @@ button:not([data-size="icon"]),
   min-height: var(--control-height);
 }
 
-button svg.lucide,
-[role="button"] svg.lucide,
-a[aria-label] svg.lucide {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
-  flex-shrink: 0;
+/* ═══════════════════════════════════════════════════════════════
+   Deku AI — Icon system
+   ───────────────────────────────────────────────────────────────
+   One canonical scale for every icon in the product.
+
+   How it works
+   1. A lucide icon's `size` prop is the intended size. These rules
+      map that value onto a designed step, so no icon ever renders at
+      an arbitrary pixel value.
+   2. Icons inside a control (button / role=button / labelled link)
+      default to the 16px control glyph — one size for every control.
+   3. Tailwind's `size-icon-*` utilities sit in the utilities layer
+      and therefore always win, giving any icon an explicit opt-out.
+
+   The `:where()` wrappers keep specificity at zero so utility
+   classes and the size mapping never fight each other.
+   ═══════════════════════════════════════════════════════════════ */
+@layer base {
+  /* Default geometry + optical stroke for the control step. */
+  :where(svg.lucide),
+  :where(.lucide) {
+    --icon-size: var(--icon-size-sm);
+    --icon-stroke-weight: var(--icon-stroke-sm);
+    width: var(--icon-size);
+    height: var(--icon-size);
+    flex-shrink: 0;
+    stroke-width: var(--icon-stroke-weight);
+  }
+
+  /* 12px — micro: inline indicators, status dots, dense chips */
+  :where(svg.lucide[width="12"]) {
+    --icon-size: var(--icon-size-micro);
+    --icon-stroke-weight: var(--icon-stroke-micro);
+  }
+  /* 14px — xs: dense inline rows, table cells, breadcrumbs */
+  :where(svg.lucide[width="14"]) {
+    --icon-size: var(--icon-size-xs);
+    --icon-stroke-weight: var(--icon-stroke-xs);
+  }
+  /* 16px — sm: small secondary icons and every control glyph */
+  :where(svg.lucide[width="16"]) {
+    --icon-size: var(--icon-size-sm);
+    --icon-stroke-weight: var(--icon-stroke-sm);
+  }
+  /* 18px — md: comfortable secondary icons */
+  :where(svg.lucide[width="18"]) {
+    --icon-size: var(--icon-size-md);
+    --icon-stroke-weight: var(--icon-stroke-md);
+  }
+  /* 20px — lg: standard icons */
+  :where(svg.lucide[width="20"]) {
+    --icon-size: var(--icon-size-lg);
+    --icon-stroke-weight: var(--icon-stroke-lg);
+  }
+  /* 22px — xl: navigation icons */
+  :where(svg.lucide[width="22"]) {
+    --icon-size: var(--icon-size-xl);
+    --icon-stroke-weight: var(--icon-stroke-xl);
+  }
+  /* 24px — 2xl: primary action icons */
+  :where(svg.lucide[width="24"]) {
+    --icon-size: var(--icon-size-2xl);
+    --icon-stroke-weight: var(--icon-stroke-2xl);
+  }
+  /* 28px — 2xl+ : prominent inline artwork */
+  :where(svg.lucide[width="28"]) {
+    --icon-size: var(--icon-size-3xl);
+    --icon-stroke-weight: var(--icon-stroke-3xl);
+  }
+  /* 32px — 4xl: hero + empty-state artwork */
+  :where(svg.lucide[width="32"]) {
+    --icon-size: var(--icon-size-4xl);
+    --icon-stroke-weight: var(--icon-stroke-4xl);
+  }
+  /* 40px — 5xl: large empty states */
+  :where(svg.lucide[width="40"]) {
+    --icon-size: var(--icon-size-5xl);
+    --icon-stroke-weight: var(--icon-stroke-5xl);
+  }
+  /* 48px — 6xl: hero artwork */
+  :where(svg.lucide[width="48"]) {
+    --icon-size: var(--icon-size-6xl);
+    --icon-stroke-weight: var(--icon-stroke-6xl);
+  }
+
+  /* Controls share a single glyph size so every button reads the same.
+     `size-icon-*` utilities still override this. */
+  :where(button svg.lucide),
+  :where([role="button"] svg.lucide),
+  :where(a[aria-label] svg.lucide) {
+    --icon-size: var(--icon-size-sm);
+    --icon-stroke-weight: var(--icon-stroke-sm);
+  }
+
+  /* Guard against a single oversized glyph breaking a control.
+     Decorative artwork outside controls is intentionally left unclamped. */
+  :where(button svg.lucide),
+  :where([role="button"] svg.lucide),
+  :where(a[aria-label] svg.lucide) {
+    max-width: var(--icon-size-2xl);
+    max-height: var(--icon-size-2xl);
+  }
 }
 
 /* Icon-only controls use a consistent 36px touch target without oversized chrome. */
@@ -2470,6 +2605,11 @@ button[aria-label]:has(> svg:only-child),
     --mobile-touch-target: 2.75rem;
   }
 
+  /* `button:not([data-size="icon"])` below sets a 36px min-height at the same
+     specificity, so it has to be repeated here — otherwise the 44px floor is
+     silently defeated for every text button outside header/aside/composer. */
+  button:not([data-size="icon"]),
+  [role="button"]:not([data-size="icon"]),
   header button,
   header [role="button"],
   aside button,
@@ -2509,11 +2649,10 @@ button[aria-label]:has(> svg:only-child),
   }
 }
 
-/* Prevent oversized Lucide icons from disrupting normal text and control layouts. */
-svg.lucide {
-  max-width: 1.25rem;
-  max-height: 1.25rem;
-}
+/* Lucide icons are sized by the icon system above. The only remaining
+   guard is the mobile overflow rule (`img, video, canvas, svg, iframe {
+   max-width: 100% }`), which keeps artwork inside its container on
+   narrow screens without flattening every icon to one size. */
 
 /* Subtle spring-based 'pop' animation for AI message reaction buttons */
 @keyframes reaction-spring-pop {

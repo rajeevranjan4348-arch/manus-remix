@@ -731,3 +731,138 @@ html[data-page-hidden="true"] .manus-input-container[data-generating="true"]::af
 }
 
 
+
+/* ═══════════════════════════════════════════════════════════════
+   Deku AI — Icon micro-interactions
+   ───────────────────────────────────────────────────────────────
+   A small, opt-in vocabulary for premium icon motion.
+
+   Rules this layer follows:
+   • Every animation is compositor-only (transform / opacity / scale).
+   • Durations sit in the 150–250ms band for interactions.
+   • Nothing loops unless it carries a functional meaning (working).
+   • Everything is neutralised under prefers-reduced-motion.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Press + hover feedback for any icon inside a control ────────
+   Uses the independent `scale` property so it composes with the
+   `transform` property instead of fighting it — an icon that already
+   rotates (rotate-180) keeps its rotation and still gets the scale. */
+button svg.lucide,
+[role="button"] svg.lucide,
+a[aria-label] svg.lucide {
+  scale: 1;
+  transition-property: transform, scale, opacity;
+  transition-duration: var(--icon-motion-fast, 160ms);
+  transition-timing-function: var(--icon-motion-ease, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover svg.lucide,
+  [role="button"]:hover svg.lucide,
+  a[aria-label]:hover svg.lucide {
+    scale: 1.06;
+  }
+}
+
+button:active svg.lucide,
+[role="button"]:active svg.lucide,
+a[aria-label]:active svg.lucide {
+  scale: 0.9;
+  transition-duration: 70ms;
+}
+
+/* ── Explicit motion utilities ─────────────────────────────────── */
+
+/* A one-shot pop, used when an icon confirms an action. */
+@keyframes manus-icon-pop {
+  0%   { transform: scale(1); }
+  38%  { transform: scale(1.16); }
+  72%  { transform: scale(0.96); }
+  100% { transform: scale(1); }
+}
+
+.manus-icon-pop {
+  animation: manus-icon-pop 420ms var(--manus-spring-bounce, cubic-bezier(0.34, 1.56, 0.64, 1)) both;
+  transform-origin: 50% 50%;
+}
+
+/* A single deliberate rotation for icons that are doing work
+   (refresh, sync, reload). Replaces the generic 1s linear spin with a
+   calmer, easing rotation that reads as considered rather than busy. */
+@keyframes manus-icon-work {
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.manus-icon-work {
+  animation: manus-icon-work 900ms linear infinite;
+  transform-origin: 50% 50%;
+}
+
+/* State swap — when one icon replaces another (send -> stop, mic ->
+   mic-off) the incoming glyph settles in instead of appearing flat. */
+@keyframes manus-icon-swap-in {
+  from { transform: rotate(-32deg) scale(0.82); opacity: 0; }
+  to   { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+
+.manus-icon-swap-in {
+  animation: manus-icon-swap-in 240ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  transform-origin: 50% 50%;
+}
+
+/* Menu / popover entrance for the glyph inside a trigger. */
+@keyframes manus-icon-reveal {
+  from { transform: scale(0.88) translateY(2px); opacity: 0; }
+  to   { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+.manus-icon-reveal {
+  animation: manus-icon-reveal 220ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  transform-origin: 50% 50%;
+}
+
+/* ── Reduced motion ──────────────────────────────────────────────
+   Loading icons still need to communicate "working", so they fall back
+   to a slow opacity pulse rather than a rotation (no vestibular
+   trigger), while every decorative animation is removed entirely. */
+@keyframes manus-icon-work-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button svg.lucide,
+  [role="button"] svg.lucide,
+  a[aria-label] svg.lucide {
+    scale: 1 !important;
+    transition-property: transform, scale, opacity;
+    transition-duration: 0.01ms !important;
+  }
+
+  .manus-icon-pop,
+  .manus-icon-swap-in,
+  .manus-icon-reveal {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .manus-icon-work {
+    animation: manus-icon-work-pulse 1.6s ease-in-out infinite !important;
+    transform: none !important;
+  }
+}
+
+[data-perf-mode="saver"] .manus-icon-pop,
+[data-perf-mode="saver"] .manus-icon-swap-in,
+[data-perf-mode="saver"] .manus-icon-reveal {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+[data-perf-mode="saver"] .manus-icon-work {
+  animation-duration: 1400ms !important;
+}

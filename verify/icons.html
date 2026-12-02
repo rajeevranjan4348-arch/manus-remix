@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Deku AI — icon system verification</title>
+<link rel="stylesheet" href="./app.css" />
+<style>
+  body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 24px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  h2 { font-size: 13px; margin: 18px 0 8px; }
+  button { all: unset; display: inline-flex; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+<div id="harness"></div>
+<script type="module">
+const SIZES = [12, 14, 16, 18, 20, 22, 24, 28, 32, 40, 48];
+const out = document.getElementById('harness');
+SIZES.forEach((s) => {
+  const h = document.createElement('h2');
+  h.textContent = 'size=' + s;
+  out.appendChild(h);
+  const row = document.createElement('div');
+  row.className = 'row';
+  // bare icon
+  const bare = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  bare.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  bare.setAttribute('width', String(s));
+  bare.setAttribute('height', String(s));
+  bare.setAttribute('viewBox', '0 0 24 24');
+  bare.setAttribute('fill', 'none');
+  bare.setAttribute('stroke', 'currentColor');
+  bare.setAttribute('stroke-width', '2');
+  bare.setAttribute('stroke-linecap', 'round');
+  bare.setAttribute('stroke-linejoin', 'round');
+  bare.setAttribute('class', 'lucide lucide-check');
+  bare.id = 'bare-' + s;
+  row.appendChild(bare);
+  // icon inside a button
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  const inBtn = bare.cloneNode(true);
+  inBtn.id = 'btn-' + s;
+  btn.appendChild(inBtn);
+  row.appendChild(btn);
+  // icon with a Tailwind-style utility class
+  const util = bare.cloneNode(true);
+  util.id = 'util-' + s;
+  util.setAttribute('class', 'lucide lucide-check h-6 w-6');
+  row.appendChild(util);
+  out.appendChild(row);
+});
+window.__READY__ = true;
+</script>
+</body>
+</html>
