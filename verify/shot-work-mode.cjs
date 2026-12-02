@@ -14,7 +14,8 @@ function serve(){return new Promise(resolve=>{const s=http.createServer((req,res
     await page.goto('http://127.0.0.1:'+PORT+'/', {waitUntil:'domcontentloaded', timeout:45000});
     await page.waitForSelector('[role="radiogroup"] [role="radio"]', {timeout:30000});
     await page.waitForTimeout(2500);
-    await page.click('[role="radiogroup"] [role="radio"]:nth-child(2)');
+    const radios = await page.$$('[role="radiogroup"] [role="radio"]');
+    await radios[1].click();
     await page.waitForTimeout(1500);
     const info = await page.evaluate(()=>{
       const ta = document.querySelector('textarea');
