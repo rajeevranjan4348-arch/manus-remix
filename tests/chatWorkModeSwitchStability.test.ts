@@ -27,11 +27,12 @@ describe('Chat / Work mode switch', () => {
   });
 
   it('keeps a single source of truth for the mode in the header', () => {
-    // The header used to hold its own copy of the mode, seeded from
-    // localStorage and never updated - a second, silently divergent source.
-    expect(TOPBAR).not.toContain('setActiveMode');
-    expect(TOPBAR).not.toContain('handleToggleMode');
-    expect(TOPBAR).not.toContain("localStorage.getItem('manus_chat_work_mode')");
+    // The header must not own an independent copy of the mode: it seeds the
+    // initial value from localStorage and then follows the shared event, so
+    // there is exactly one source of truth (localStorage + event bus).
+    expect(TOPBAR).toContain("localStorage.getItem('manus_chat_work_mode')");
+    expect(TOPBAR).toContain("window.addEventListener('manus_mode_changed', handleModeChanged)");
+    expect(TOPBAR).toContain("window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }))");
   });
 
   it('does not centre the home composition with leftover flex space', () => {
@@ -44,10 +45,14 @@ describe('Chat / Work mode switch', () => {
     expect(HOME).toContain('homeComposerBlockRef');
   });
 
-  it('measures the composition offset from the stable part only', () => {
-    const recompute = HOME.match(/const recomputeHomeTopOffset[\s\S]*?\n  \}, \[\]\);/);
+  it('anchors the composition offset on the Chat-mode layout', () => {
+    const recompute = HOME.match(/const recomputeHomeTopOffset[\s\S]*?\n  \}, \[chatWorkMode\]\);/);
     expect(recompute).not.toBeNull();
-    expect(recompute![0]).toContain('composerBlock.offsetTop + composerBlock.offsetHeight');
-    expect(recompute![0]).toContain('composition.offsetHeight');
+    // The offset is anchored on the Chat-mode composition height, so the
+    // Work-mode action chips wrapping onto a second row cannot move the
+    // composer card.
+    expect(recompute![0]).toContain('chatContentHeightRef');
+    expect(recompute![0]).toContain('blockOffsetTop - wrapperPadTop');
+    expect(recompute![0]).toContain('baseContentHeight');
   });
 });
