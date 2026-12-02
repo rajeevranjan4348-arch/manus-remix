@@ -703,15 +703,9 @@ export async function highlightCodeWithShiki(
   }
 
   try {
-    const { codeToHtml } = await import('shiki/bundle/web');
-    const html = await codeToHtml(code, {
-      lang: shikiLang,
-      themes: {
-        light: 'github-light',
-        dark: 'dark-plus',
-      },
-      defaultColor: false,
-    });
+    const { highlightDualThemeCode } = await import('./shikiHighlighter');
+    const html = await highlightDualThemeCode(code, shikiLang);
+    if (!html) return null;
     shikiHighlightCache.set(cacheKey, html);
     return html;
   } catch {

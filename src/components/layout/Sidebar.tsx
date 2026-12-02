@@ -57,6 +57,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useBlinkAuth } from '@blinkdotnew/react';
 import { useFirebase } from '@/context/FirebaseContext';
+import { useTheme } from '@/context/ThemeContext';
 import { blink } from '@/lib/blink';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -321,6 +322,7 @@ export const Sidebar = React.memo(function Sidebar({
 
   const { isAuthenticated, user } = useBlinkAuth();
   const { user: fbUser, signInWithGoogle } = useFirebase();
+  const { resolvedTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const isSettingsRouteActive = Boolean(
@@ -768,11 +770,13 @@ export const Sidebar = React.memo(function Sidebar({
   };
 
   const handleOpenConnectorsNavigation = () => {
-    setActiveTab('explore');
-    if (onOpenPlugins) {
-      onOpenPlugins();
-    } else if (onOpenConnectors) {
+    setActiveTab('connectors');
+    preloadConnectorsPanel();
+    triggerLightHaptic(8);
+    if (onOpenConnectors) {
       onOpenConnectors();
+    } else if (onOpenPlugins) {
+      onOpenPlugins();
     } else {
       setIsConnectorsOpen(true);
     }
@@ -789,7 +793,13 @@ export const Sidebar = React.memo(function Sidebar({
     setActiveTab('plugins');
     preloadConnectorsPanel();
     triggerLightHaptic(8);
-    handleOpenConnectorsNavigation();
+    if (onOpenPlugins) {
+      onOpenPlugins();
+    } else if (onOpenConnectors) {
+      onOpenConnectors();
+    } else {
+      setIsConnectorsOpen(true);
+    }
   };
 
   const handleOpenTagAnalyticsNavigation = () => {
@@ -888,8 +898,16 @@ export const Sidebar = React.memo(function Sidebar({
     return projects.find((p) => p.id === activeProjectId);
   }, [projects, activeProjectId]);
 
+  const closeSidebar = useCallback(() => {
+    if (onCloseSidebar) {
+      onCloseSidebar();
+    } else if (isOpen) {
+      onToggle();
+    }
+  }, [onCloseSidebar, isOpen, onToggle]);
+
   const dismissSidebarOnMobile = () => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+    if (typeof window !== 'undefined') {
       if (onCloseSidebar) {
         onCloseSidebar();
       } else if (isOpen) {
@@ -903,6 +921,81 @@ export const Sidebar = React.memo(function Sidebar({
     if (action) action();
     dismissSidebarOnMobile();
   };
+
+  // Prevent background page scrolling while the sidebar drawer is open
+  useEffect(() => {
+    if (typeof document === 'undefined' || !isOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+    document.documentElement.dataset.sidebarOpen = 'true';
+
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+      delete document.documentElement.dataset.sidebarOpen;
+    };
+  }, [isOpen]);
+
+  // Android hardware/gesture Back button & Escape key close the open sidebar first
+  const sidebarHistoryPushedRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isOpen) return;
+
+    try {
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {};
+      if (!currentState.dekuSidebarOpen) {
+        window.history.pushState({ ...currentState, dekuSidebarOpen: true }, '');
+        sidebarHistoryPushedRef.current = true;
+      }
+    } catch {}
+
+    const handlePopState = () => {
+      sidebarHistoryPushedRef.current = false;
+      closeSidebar();
+    };
+
+    const handleHardwareBackButton = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      sidebarHistoryPushedRef.current = false;
+      closeSidebar();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')) {
+          return;
+        }
+        e.stopPropagation();
+        closeSidebar();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    document.addEventListener('backbutton', handleHardwareBackButton);
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      document.removeEventListener('backbutton', handleHardwareBackButton);
+      window.removeEventListener('keydown', handleKeyDown);
+      if (sidebarHistoryPushedRef.current) {
+        sidebarHistoryPushedRef.current = false;
+        try {
+          if (window.history.state?.dekuSidebarOpen) {
+            const cleanedState = { ...window.history.state };
+            delete cleanedState.dekuSidebarOpen;
+            window.history.replaceState(cleanedState, '');
+          }
+        } catch {}
+      }
+    };
+  }, [isOpen, closeSidebar]);
 
   const sidebarSwipeStartRef = useRef<{
     x: number;
@@ -939,7 +1032,7 @@ export const Sidebar = React.memo(function Sidebar({
     }
     const touch = e.touches[0];
     const now = Date.now();
-    const drawerWidth = mobileAsideRef.current?.offsetWidth || Math.min(window.innerWidth * 0.96, 420);
+    const drawerWidth = mobileAsideRef.current?.offsetWidth || Math.min(window.innerWidth * 0.68, 290);
     sidebarSwipeStartRef.current = {
       x: touch.clientX,
       y: touch.clientY,
@@ -1147,7 +1240,7 @@ export const Sidebar = React.memo(function Sidebar({
             collisionPadding={{ top: 16, bottom: 24, left: 12, right: 12 }}
             avoidCollisions={true}
             data-testid={`sidebar-chat-context-menu-${task.id}`}
-            className="deku-glass-popover z-[120] w-52 p-1.5 bg-white/85 dark:bg-[#2A2A2A]/85 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-2xl max-h-[min(var(--radix-dropdown-menu-content-available-height,70dvh),calc(100dvh-2rem))] overflow-y-auto overscroll-contain"
+            className="z-[120] w-52 p-1.5 bg-white dark:bg-[#2A2A2A] border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-2xl max-h-[min(var(--radix-dropdown-menu-content-available-height,70dvh),calc(100dvh-2rem))] overflow-y-auto overscroll-contain"
           >
             <DropdownMenuItem
               onClick={() => handleTogglePinConversation(task)}
@@ -1191,7 +1284,7 @@ export const Sidebar = React.memo(function Sidebar({
                 <DropdownMenuSubContent
                   collisionPadding={16}
                   avoidCollisions={true}
-                  className="deku-glass-popover z-[130] w-48 p-1.5 bg-white/85 dark:bg-[#2A2A2A]/85 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-xl max-h-[min(var(--radix-dropdown-menu-content-available-height,60dvh),calc(100dvh-2rem))] overflow-y-auto"
+                  className="z-[130] w-48 p-1.5 bg-white dark:bg-[#2A2A2A] border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-xl max-h-[min(var(--radix-dropdown-menu-content-available-height,60dvh),calc(100dvh-2rem))] overflow-y-auto"
                 >
                   {projects.map((project) => (
                     <DropdownMenuItem
@@ -1292,12 +1385,12 @@ export const Sidebar = React.memo(function Sidebar({
 
   return (
     <>
-      {/* Desktop Collapsed Icon Rail */}
-      {!isOpen && (
-        <aside
-          data-testid="sidebar-collapsed-rail"
-          className="deku-glass-sidebar w-16 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-black/[0.08] dark:border-white/[0.08] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-white hidden lg:flex flex-col items-center py-5 shrink-0 transition-colors"
-        >
+      {/* Desktop Collapsed Icon Rail — remains mounted on desktop to prevent layout shifting */}
+      <aside
+        data-testid="sidebar-collapsed-rail"
+        data-theme={resolvedTheme}
+        className="w-16 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-black/[0.08] dark:border-white/[0.08] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-white hidden lg:flex flex-col items-center py-5 shrink-0 transition-colors"
+      >
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1328,7 +1421,8 @@ export const Sidebar = React.memo(function Sidebar({
                         onPointerEnter={() => preloadNavItem(item.id)}
                         onFocus={() => preloadNavItem(item.id)}
                         onTouchStart={() => preloadNavItem(item.id)}
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           if (item.id === 'projects') {
                             onToggle();
                             setShowAllProjects(true);
@@ -1451,13 +1545,19 @@ export const Sidebar = React.memo(function Sidebar({
             </TooltipProvider>
           </div>
         </aside>
-      )}
 
-      {/* Mobile Backdrop Dimming (Coupled to Live Horizontal Swipe Drag) */}
+      {/* Outside Backdrop Dimming (Coupled to Live Horizontal Swipe Drag & Outside-Tap Dismissal) */}
       <div
         data-testid="sidebar-mobile-backdrop"
+        data-theme={resolvedTheme}
         aria-hidden={!isOpen}
-        onClick={onCloseSidebar || onToggle}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSidebar();
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
         style={
           isDraggingDrawer && dragOffsetX < 0
             ? {
@@ -1465,13 +1565,13 @@ export const Sidebar = React.memo(function Sidebar({
                   0,
                   1 -
                     Math.abs(dragOffsetX) /
-                      (sidebarSwipeStartRef.current?.drawerWidth || 360)
+                      (sidebarSwipeStartRef.current?.drawerWidth || 268)
                 ),
               }
             : undefined
         }
         className={cn(
-          'fixed inset-0 bg-black/60 z-40 lg:hidden backdrop-blur-[2px] touch-none overscroll-contain',
+          'fixed inset-0 bg-black/45 dark:bg-black/60 z-40 backdrop-blur-[2px] touch-none overscroll-contain select-none',
           isDraggingDrawer
             ? 'transition-none'
             : 'transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
@@ -1479,13 +1579,16 @@ export const Sidebar = React.memo(function Sidebar({
         )}
       />
 
-      {/* Expanded Premium ChatGPT-Style Sidebar Drawer */}
+      {/* Expanded Premium ChatGPT-Style Sidebar Drawer (60-70% Mobile / 17-20% Desktop) */}
       <aside
         ref={mobileAsideRef}
         data-testid="chatgpt-style-sidebar"
+        data-theme={resolvedTheme}
         data-spring-transition="true"
         data-mobile-expanded={isOpen && !isDraggingDrawer ? 'true' : 'false'}
         aria-hidden={!isOpen}
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={handleSidebarTouchStart}
         onTouchMove={handleSidebarTouchMove}
         onTouchEnd={handleSidebarTouchEnd}
@@ -1500,17 +1603,17 @@ export const Sidebar = React.memo(function Sidebar({
             : undefined
         }
         className={cn(
-          'deku-glass-sidebar w-[96vw] max-w-[420px] lg:w-[296px] lg:max-w-[296px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] lg:rounded-none flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 gpu-accelerated overscroll-contain touch-pan-y transition-colors',
+          'w-[68vw] min-w-[236px] max-w-[290px] sm:w-[62vw] sm:max-w-[300px] lg:w-[18vw] lg:min-w-[230px] lg:max-w-[264px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 gpu-accelerated overscroll-contain touch-pan-y transition-colors',
           isDraggingDrawer
-            ? 'transition-none border-black/[0.12] dark:border-white/[0.14] shadow-[10px_0_28px_rgba(0,0,0,0.42)] lg:shadow-none'
+            ? 'transition-none border-black/[0.12] dark:border-white/[0.14] shadow-[10px_0_28px_rgba(0,0,0,0.42)]'
             : 'transition-[transform,opacity,box-shadow,border-color,background-color,color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
           isOpen
             ? cn(
-                'translate-x-0 opacity-100 pointer-events-auto lg:animate-none',
+                'translate-x-0 opacity-100 pointer-events-auto',
                 !isDraggingDrawer &&
-                  'workspace-drawer-spring-left border-black/[0.10] dark:border-white/[0.16] lg:border-black/[0.08] dark:lg:border-white/[0.08] shadow-[12px_0_36px_rgba(0,0,0,0.58),2px_0_12px_rgba(0,0,0,0.32)] lg:shadow-none'
+                  'workspace-drawer-spring-left border-black/[0.10] dark:border-white/[0.16] lg:border-black/[0.08] dark:lg:border-white/[0.08] shadow-[12px_0_36px_rgba(0,0,0,0.58),2px_0_12px_rgba(0,0,0,0.32)]'
               )
-            : '-translate-x-full opacity-0 pointer-events-none border-black/[0.08] dark:border-white/[0.08] shadow-none lg:hidden'
+            : '-translate-x-full opacity-0 pointer-events-none border-black/[0.08] dark:border-white/[0.08] shadow-none'
         )}
       >
         {/* Mobile Fully-Expanded Visual Edge Separator & Subtle Swipe Cue */}
@@ -1528,20 +1631,24 @@ export const Sidebar = React.memo(function Sidebar({
 
         {/* 1. Top Navigation Header (Fixed at Top) */}
         <div
-          className="shrink-0 px-5 pt-4 pb-3 flex items-center justify-between gap-3"
+          className="shrink-0 px-4 pt-4 pb-3 flex items-center justify-between gap-2"
           style={{ paddingTop: 'max(16px, env(safe-area-inset-top))' }}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-[22px] font-semibold tracking-[-0.02em] text-[#141414] dark:text-white truncate select-none">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[#141414] dark:text-white truncate select-none">
               Deku AI
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onToggle}
-              className="hidden lg:inline-flex manus-touch-target min-w-[44px] min-h-[44px] lg:min-w-[38px] lg:min-h-[38px] w-9 h-9 rounded-full text-[#555555] hover:text-[#141414] hover:bg-black/[0.06] dark:text-[#B8B8B8] dark:hover:text-white dark:hover:bg-white/[0.08] transition-all duration-200 cursor-pointer active:scale-95 items-center justify-center"
+              data-testid="sidebar-collapse-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                closeSidebar();
+              }}
+              className="inline-flex manus-touch-target min-w-[40px] min-h-[40px] lg:min-w-[38px] lg:min-h-[38px] w-9 h-9 rounded-full text-[#555555] hover:text-[#141414] hover:bg-black/[0.06] dark:text-[#B8B8B8] dark:hover:text-white dark:hover:bg-white/[0.08] transition-all duration-200 cursor-pointer active:scale-95 items-center justify-center"
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
             >
@@ -1581,7 +1688,7 @@ export const Sidebar = React.memo(function Sidebar({
         {/* Expandable Inline Search Input */}
         {isSearchOpen && (
           <div className="shrink-0 px-4 pb-3 animate-in fade-in slide-in-from-top-1 duration-150">
-            <div className="deku-glass-pill flex items-center gap-2.5 px-3.5 py-2.5 bg-white/80 dark:bg-[#2B2B2B]/80 backdrop-blur-md border border-black/[0.1] dark:border-white/[0.12] focus-within:border-black/30 dark:focus-within:border-white/25 rounded-2xl transition-colors">
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-white dark:bg-[#2B2B2B] border border-black/[0.1] dark:border-white/[0.12] focus-within:border-black/30 dark:focus-within:border-white/25 rounded-2xl transition-colors">
               <Search size={17} strokeWidth={2} className="text-[#737373] dark:text-[#9B9B9B] shrink-0" />
               <input
                 ref={searchInputRef}
@@ -1634,7 +1741,8 @@ export const Sidebar = React.memo(function Sidebar({
                     onPointerEnter={() => preloadNavItem(item.id)}
                     onFocus={() => preloadNavItem(item.id)}
                     onTouchStart={() => preloadNavItem(item.id)}
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       triggerLightHaptic(6);
                       if (item.closesOnMobile) {
                         handleMobileSelect(item.action);
@@ -1687,7 +1795,8 @@ export const Sidebar = React.memo(function Sidebar({
                             onPointerEnter={preloadScheduledTasksPage}
                             onFocus={preloadScheduledTasksPage}
                             onTouchStart={preloadScheduledTasksPage}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               handleMobileSelect(handleOpenScheduledNavigation);
                             }}
                             className={cn(
@@ -1719,7 +1828,8 @@ export const Sidebar = React.memo(function Sidebar({
                             onPointerEnter={preloadConnectorsPanel}
                             onFocus={preloadConnectorsPanel}
                             onTouchStart={preloadConnectorsPanel}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               handleMobileSelect(handleOpenPluginsNavigation);
                             }}
                             className={cn(
@@ -1805,7 +1915,7 @@ export const Sidebar = React.memo(function Sidebar({
                                     align="end"
                                     collisionPadding={16}
                                     avoidCollisions={true}
-                                    className="z-[120] w-44 p-1.5 bg-white/95 dark:bg-[#262626]/95 backdrop-blur-xl border border-black/[0.08] dark:border-white/[0.10] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-[0_18px_44px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+                                    className="z-[120] w-44 p-1.5 bg-white dark:bg-[#262626] border border-black/[0.08] dark:border-white/[0.10] text-[#141414] dark:text-[#F5F5F5] rounded-xl shadow-[0_18px_44px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
                                   >
                                     <DropdownMenuItem
                                       onClick={() => setSelectedProjectView(proj)}
@@ -1946,7 +2056,7 @@ export const Sidebar = React.memo(function Sidebar({
         {/* 5. Bottom Fixed Navigation Bar */}
         <div
           data-testid="sidebar-bottom-nav"
-          className="deku-glass-sidebar-footer shrink-0 bg-[#F7F7F8] dark:bg-[#202020] border-t border-black/[0.07] dark:border-white/[0.08] px-4 pt-3 flex items-center justify-between gap-3 transition-colors"
+          className="shrink-0 bg-[#F7F7F8] dark:bg-[#202020] border-t border-black/[0.07] dark:border-white/[0.08] px-4 pt-3 flex items-center justify-between gap-3 transition-colors"
           style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
         >
           {/* Left: Large Blue Chat Button */}
@@ -1954,7 +2064,7 @@ export const Sidebar = React.memo(function Sidebar({
             type="button"
             data-testid="sidebar-new-chat-button"
             onClick={() => handleMobileSelect(handleStartNewChat)}
-            className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 ring-1 ring-white/20 shadow-[0_6px_20px_rgba(51,102,245,0.34),inset_0_1px_0_rgba(255,255,255,0.28)] hover:shadow-[0_8px_24px_rgba(51,102,245,0.46),inset_0_1px_0_rgba(255,255,255,0.35)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
+            className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 shadow-[0_6px_18px_rgba(51,102,245,0.28)] hover:shadow-[0_8px_22px_rgba(51,102,245,0.38)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
           >
             <MessageSquarePlus size={20} strokeWidth={2.1} className="shrink-0" />
             <span>Chat</span>
@@ -1970,7 +2080,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onFocus={preloadSettingsModal}
                 onTouchStart={preloadSettingsModal}
                 aria-label="Account and Settings"
-                className="manus-touch-target w-[52px] h-[52px] min-w-[44px] min-h-[44px] rounded-full bg-[#EAEAEA]/85 dark:bg-[#2C2C2C]/85 backdrop-blur-md border-2 border-[#D4D4D4] dark:border-[#3C3C3C] hover:border-black/40 dark:hover:border-white/40 hover:shadow-[0_0_0_3px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] active:scale-95 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0"
+                className="manus-touch-target w-[52px] h-[52px] min-w-[44px] min-h-[44px] rounded-full bg-[#EAEAEA] dark:bg-[#2C2C2C] border-2 border-[#D4D4D4] dark:border-[#3C3C3C] hover:border-black/40 dark:hover:border-white/40 hover:shadow-[0_0_0_3px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] active:scale-95 overflow-hidden flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0"
                 title="Account & Settings"
               >
                 {fbUser?.photoURL ? (
@@ -1992,7 +2102,7 @@ export const Sidebar = React.memo(function Sidebar({
               sideOffset={10}
               collisionPadding={16}
               avoidCollisions={true}
-              className="deku-glass-popover z-[120] w-60 p-1.5 bg-white/85 dark:bg-[#262626]/85 backdrop-blur-2xl border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+              className="z-[120] w-60 p-1.5 bg-white dark:bg-[#262626] border border-black/[0.08] dark:border-white/[0.12] text-[#141414] dark:text-[#F5F5F5] rounded-2xl shadow-[0_20px_50px_-12px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
             >
               <div className="px-3 py-2.5">
                 <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">

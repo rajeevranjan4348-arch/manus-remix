@@ -220,6 +220,7 @@ export const CONNECTOR_CATALOG: ConnectorItem[] = [
 interface ConnectorsStorePanelProps {
   isOpen: boolean;
   onClose: () => void;
+  onBack?: () => void;
   activeConnectors?: string[];
   onToggleConnector?: (id: string) => void;
   initialSection?: 'connectors' | 'plugins';
@@ -228,6 +229,7 @@ interface ConnectorsStorePanelProps {
 export function ConnectorsStorePanel({
   isOpen,
   onClose,
+  onBack,
   activeConnectors: propActiveConnectors,
   onToggleConnector: propOnToggle,
   initialSection = 'connectors',
@@ -347,7 +349,16 @@ export function ConnectorsStorePanel({
         <div className="p-3 sm:p-5 border-b border-border/60 bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 shrink-0 min-w-0 max-w-full overflow-hidden">
           <div className="flex items-start sm:items-center gap-2 sm:gap-3 pr-8 sm:pr-9 min-w-0 flex-1">
             <button 
-              onClick={onClose}
+              type="button"
+              data-testid="connectors-store-back-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onBack) {
+                  onBack();
+                } else {
+                  onClose();
+                }
+              }}
               className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 active:scale-95 transition-all shrink-0 cursor-pointer"
               title="Back"
               aria-label="Back"

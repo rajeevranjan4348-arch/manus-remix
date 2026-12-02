@@ -55,6 +55,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         root.classList.remove('dark');
         document.body.classList.remove('dark');
       }
+      root.dataset.theme = active;
+      root.style.colorScheme = active;
     };
 
     applyTheme();
@@ -74,6 +76,31 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     mediaQuery.addEventListener('change', handleSystemChange);
     return () => mediaQuery.removeEventListener('change', handleSystemChange);
   }, [theme]);
+
+  useEffect(() => {
+    const handleSettingsUpdated = (event: Event) => {
+      const nextTheme = (event as CustomEvent)?.detail?.theme as Theme | undefined;
+      if (nextTheme === 'light' || nextTheme === 'dark' || nextTheme === 'system') {
+        setThemeState((prev) => (prev === nextTheme ? prev : nextTheme));
+      }
+    };
+
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key === 'theme' && event.newValue) {
+        const nextTheme = event.newValue as Theme;
+        if (nextTheme === 'light' || nextTheme === 'dark' || nextTheme === 'system') {
+          setThemeState((prev) => (prev === nextTheme ? prev : nextTheme));
+        }
+      }
+    };
+
+    window.addEventListener('manus_settings_updated', handleSettingsUpdated);
+    window.addEventListener('storage', handleStorageChange);
+    return () => {
+      window.removeEventListener('manus_settings_updated', handleSettingsUpdated);
+      window.removeEventListener('storage', handleStorageChange);
+    };
+  }, []);
 
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme);

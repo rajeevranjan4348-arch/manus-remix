@@ -40,7 +40,7 @@ const DialogContent = React.forwardRef<
         ref={ref}
         data-spring-transition="true"
         className={cn(
-          "deku-glass-panel workspace-panel-spring relative z-50 pointer-events-auto grid w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:w-full sm:max-w-lg max-h-[calc(100dvh-1rem)] min-w-0 box-border gap-4 border border-border/80 dark:border-white/[0.14] bg-background/85 backdrop-blur-2xl p-4 sm:p-6 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-2xl overflow-y-auto overflow-x-hidden gpu-accelerated",
+          "workspace-panel-spring relative z-50 pointer-events-auto grid w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:w-full sm:max-w-lg max-h-[calc(100dvh-1rem)] min-w-0 box-border gap-4 border border-border/80 dark:border-white/[0.12] bg-background p-4 sm:p-6 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] rounded-2xl overflow-y-auto overflow-x-hidden gpu-accelerated",
           className
         )}
         {...props}

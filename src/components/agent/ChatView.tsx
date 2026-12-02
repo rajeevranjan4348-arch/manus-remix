@@ -58,7 +58,17 @@ import { ManusLogo } from '../layout/Logo';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { AssistantEditorialVisuals } from './PremiumResponseVisuals';
 import { FileAttachments } from './FileAttachments';
-import { AttachmentMenu } from '../chat/AttachmentMenu';
+import { PlusMenu } from '../chat/PlusMenu';
+import {
+  INITIAL_COMPOSER_MENU_NAV_STATE,
+  closeAllComposerMenusState,
+  goBackComposerMenuState,
+  hasPreviousComposerMenu,
+  openConnectorsMenuState,
+  setConnectorsMenuOpenState,
+  setConnectorsStoreOpenState,
+  setPlusMenuOpenState,
+} from '@/lib/composerMenuNavigation';
 import {
   DynamicComposerActionButton,
   claimLiveVoiceSession,
@@ -338,6 +348,48 @@ export function getChatMessageStaggerStyle(index: number, windowStartIndex = 0):
     '--chat-stagger-delay': `${staggerDelayMs}ms`,
     '--manus-stagger-index': relativeIndex,
   } as React.CSSProperties;
+}
+
+export const AI_RESPONSE_PART_STAGGER_STEP_MS = 55;
+export const AI_RESPONSE_PART_MAX_STAGGER_STEPS = 7;
+
+/**
+ * Computes a bounded progressive stagger delay for individual sections of a multi-part
+ * AI response (header, visuals, prose/writing blocks, tool cards, citations, action bar).
+ */
+export function getAiResponsePartStaggerDelayMs(partIndex: number): number {
+  if (!Number.isFinite(partIndex) || partIndex <= 0) return 0;
+  const boundedIndex = Math.min(Math.floor(partIndex), AI_RESPONSE_PART_MAX_STAGGER_STEPS);
+  return boundedIndex * AI_RESPONSE_PART_STAGGER_STEP_MS;
+}
+
+export function getAiResponsePartStaggerProps(
+  partIndex: number,
+  options: { enabled: boolean; partType: string }
+): {
+  className?: string;
+  style?: React.CSSProperties;
+  'data-ai-response-part': string;
+  'data-ai-part-index': number;
+  'data-ai-part-stagger-ms': number;
+} {
+  const normalizedIndex = Number.isFinite(partIndex) ? Math.max(0, Math.floor(partIndex)) : 0;
+  const delayMs = options.enabled ? getAiResponsePartStaggerDelayMs(normalizedIndex) : 0;
+
+  return {
+    ...(options.enabled
+      ? {
+          className: 'chat-ai-part-stagger-enter',
+          style: {
+            '--ai-part-stagger-delay': `${delayMs}ms`,
+            '--ai-part-index': normalizedIndex,
+          } as React.CSSProperties,
+        }
+      : {}),
+    'data-ai-response-part': options.partType,
+    'data-ai-part-index': normalizedIndex,
+    'data-ai-part-stagger-ms': delayMs,
+  };
 }
 
 export type BubbleSpringState = 'enter' | 'settled';
@@ -947,8 +999,13 @@ export function ChatView({
     window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
   }, [status, isLoading, steps]);
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
-  const [isConnectorsMenuOpen, setIsConnectorsMenuOpen] = useState(false);
-  const [isConnectorsStoreOpen, setIsConnectorsStoreOpen] = useState(false);
+  const [composerMenuNav, setComposerMenuNav] = useState(INITIAL_COMPOSER_MENU_NAV_STATE);
+  const isPlusMenuOpen = composerMenuNav.current === 'plus_menu';
+  const isConnectorsMenuOpen = composerMenuNav.current === 'connectors_menu';
+  const isConnectorsStoreOpen = composerMenuNav.current === 'connectors_store';
+  const setIsConnectorsStoreOpen = React.useCallback((open: boolean) => {
+    setComposerMenuNav((prev) => setConnectorsStoreOpenState(prev, open));
+  }, []);
   const [selectedConfigConnectorId, setSelectedConfigConnectorId] = useState<string | null>(null);
   const [activeConnectorTags, setActiveConnectorTags] = useState<string[]>([]);
   const [showMentionPicker, setShowMentionPicker] = useState<boolean>(false);
@@ -1964,6 +2021,20 @@ export function ChatView({
 
       const assistantBubbleKey = `assistant:${msgKey}`;
       const assistantSpringState = resolveBubbleSpringState(settledBubbleIdsRef.current, assistantBubbleKey);
+      const isStreamingAssistant = isStreamingResponse && isLatestAssistant;
+      const enableAiPartStagger = isStreamingAssistant || assistantSpringState === 'enter';
+
+      let nextAiPartIndex = 0;
+      const partStagger = (partType: string, extraClassName?: string) => {
+        const props = getAiResponsePartStaggerProps(nextAiPartIndex++, {
+          enabled: enableAiPartStagger,
+          partType,
+        });
+        return {
+          ...props,
+          className: cn(extraClassName, props.className),
+        };
+      };
 
       return (
         <div
@@ -1971,6 +2042,7 @@ export function ChatView({
           data-testid={`ai-message-${msgKey}`}
           data-message="assistant"
           data-bubble-spring={assistantSpringState}
+          data-ai-streaming-stagger={enableAiPartStagger ? 'active' : 'settled'}
           data-grouped-with-prev={isGroupedWithPrev ? 'true' : 'false'}
           data-grouped-with-next={isGroupedWithNext ? 'true' : 'false'}
           data-group-position={groupMeta?.groupPosition ?? 0}
@@ -1994,7 +2066,7 @@ export function ChatView({
         >
           <div className="chat-bubble-hover-assistant flex-1 space-y-3 min-w-0 -mx-2.5 px-2.5 py-1.5 -my-1.5 rounded-2xl">
             {!isGroupedWithPrev && (
-              <div className="flex items-center justify-between gap-3">
+              <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
                 <ManusLogo showBadge={true} />
                 {isLatestAssistant && cleanedContent && (
                   <button
@@ -2017,37 +2089,43 @@ export function ChatView({
                 {writingDetection.isWritingBlock ? (
                   <div className="space-y-2.5 min-w-0">
                     {writingDetection.introText && (
-                      <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/95 font-medium">
+                      <div {...partStagger('writing-intro', 'prose prose-sm dark:prose-invert max-w-none text-foreground/95 font-medium chat-ai-stream-stagger')}>
                         <MarkdownRenderer content={writingDetection.introText} />
                       </div>
                     )}
-                    <WritingBlock
-                      content={writingDetection.writingContent}
-                      title={writingDetection.title}
-                      animateTypewriter={shouldAnimate}
-                      onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
-                      onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
-                    />
+                    <div {...partStagger('writing-block')}>
+                      <WritingBlock
+                        content={writingDetection.writingContent}
+                        title={writingDetection.title}
+                        animateTypewriter={shouldAnimate}
+                        onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
+                        onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
+                      />
+                    </div>
                     {writingDetection.outroText && (
-                      <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90">
+                      <div {...partStagger('writing-outro', 'prose prose-sm dark:prose-invert max-w-none text-foreground/90 chat-ai-stream-stagger')}>
                         <MarkdownRenderer content={writingDetection.outroText} />
                       </div>
                     )}
                   </div>
                 ) : (
                   <div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90">
-                    <AssistantEditorialVisuals
-                      userPrompt={prevUserPromptText}
-                      assistantContent={parsedSources.cleanedContent}
-                      isStreaming={isStreamingResponse && isLatestAssistant}
-                    />
-                    <MarkdownRenderer 
-                      content={parsedSources.cleanedContent} 
-                      animateTypewriter={shouldAnimate}
-                      isStreaming={isStreamingResponse && isLatestAssistant}
-                      onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
-                      onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
-                    />
+                    <div {...partStagger('editorial-visuals')}>
+                      <AssistantEditorialVisuals
+                        userPrompt={prevUserPromptText}
+                        assistantContent={parsedSources.cleanedContent}
+                        isStreaming={isStreamingAssistant}
+                      />
+                    </div>
+                    <div {...partStagger('markdown-body', 'chat-ai-stream-stagger')}>
+                      <MarkdownRenderer 
+                        content={parsedSources.cleanedContent} 
+                        animateTypewriter={shouldAnimate}
+                        isStreaming={isStreamingAssistant}
+                        onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
+                        onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
+                      />
+                    </div>
                   </div>
                 )}
               </>
@@ -2055,108 +2133,128 @@ export function ChatView({
 
             {/* Google Calendar Tool Card Detection */}
             {/(schedule|calendar event|meeting|add event to calendar)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="calendar_event"
-                data={{
-                  summary: 'Team Sync & Project Discussion',
-                  description: 'Scheduled via Deku Workspace AI Assistant',
-                  startDateTime: new Date(Date.now() + 86400000).toISOString(),
-                  endDateTime: new Date(Date.now() + 90000000).toISOString(),
-                }}
-              />
+              <div {...partStagger('tool-calendar')}>
+                <WorkspaceToolCard
+                  type="calendar_event"
+                  data={{
+                    summary: 'Team Sync & Project Discussion',
+                    description: 'Scheduled via Deku Workspace AI Assistant',
+                    startDateTime: new Date(Date.now() + 86400000).toISOString(),
+                    endDateTime: new Date(Date.now() + 90000000).toISOString(),
+                  }}
+                />
+              </div>
             )}
 
             {/* Gmail Draft Tool Card Detection */}
             {/(draft email|email draft|save draft|gmail draft)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="gmail_draft"
-                data={{
-                  subject: 'Project Status & Follow-up',
-                  body: 'Hi Team,\n\nHere is the updated summary and action items discussed in our current session.\n\nBest regards,\nDeku AI',
-                }}
-              />
+              <div {...partStagger('tool-gmail-draft')}>
+                <WorkspaceToolCard
+                  type="gmail_draft"
+                  data={{
+                    subject: 'Project Status & Follow-up',
+                    body: 'Hi Team,\n\nHere is the updated summary and action items discussed in our current session.\n\nBest regards,\nDeku AI',
+                  }}
+                />
+              </div>
             )}
 
             {/* Google Doc Tool Card Detection */}
             {/(create google doc|new google doc|doc proposal|draft document)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="google_doc"
-                data={{
-                  title: 'Workspace Document',
-                  content: cleanedContent.slice(0, 300) + '...',
-                }}
-              />
+              <div {...partStagger('tool-google-doc')}>
+                <WorkspaceToolCard
+                  type="google_doc"
+                  data={{
+                    title: 'Workspace Document',
+                    content: cleanedContent.slice(0, 300) + '...',
+                  }}
+                />
+              </div>
             )}
 
             {/* Google Sheet Tool Card Detection */}
             {/(create google sheet|spreadsheet proposal|new spreadsheet)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="google_sheet"
-                data={{
-                  title: 'Workspace Spreadsheet',
-                  values: [['Item', 'Category', 'Status', 'Date']],
-                }}
-              />
+              <div {...partStagger('tool-google-sheet')}>
+                <WorkspaceToolCard
+                  type="google_sheet"
+                  data={{
+                    title: 'Workspace Spreadsheet',
+                    values: [['Item', 'Category', 'Status', 'Date']],
+                  }}
+                />
+              </div>
             )}
 
             {/* Google Slide Tool Card Detection */}
             {/(create presentation|slides presentation|new google slide)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="google_slide"
-                data={{
-                  title: 'Workspace Presentation Deck',
-                }}
-              />
+              <div {...partStagger('tool-google-slide')}>
+                <WorkspaceToolCard
+                  type="google_slide"
+                  data={{
+                    title: 'Workspace Presentation Deck',
+                  }}
+                />
+              </div>
             )}
 
             {/* Google Meet Tool Card Detection */}
             {/(google meet|instant meeting|video call link)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="google_meet"
-                data={{
-                  summary: 'Deku Video Meeting',
-                  startDateTime: new Date().toISOString(),
-                  endDateTime: new Date(Date.now() + 3600000).toISOString(),
-                }}
-              />
+              <div {...partStagger('tool-google-meet')}>
+                <WorkspaceToolCard
+                  type="google_meet"
+                  data={{
+                    summary: 'Deku Video Meeting',
+                    startDateTime: new Date().toISOString(),
+                    endDateTime: new Date(Date.now() + 3600000).toISOString(),
+                  }}
+                />
+              </div>
             )}
 
             {/* Google Task Tool Card Detection */}
             {/(add to-do|create task|new task list|google task)/i.test(cleanedContent || '') && (
-              <WorkspaceToolCard
-                type="google_task"
-                data={{
-                  title: 'Follow-up Task',
-                  notes: 'Created via Deku Assistant',
-                }}
-              />
+              <div {...partStagger('tool-google-task')}>
+                <WorkspaceToolCard
+                  type="google_task"
+                  data={{
+                    title: 'Follow-up Task',
+                    notes: 'Created via Deku Assistant',
+                  }}
+                />
+              </div>
             )}
 
             {/* Google Sheets Read/Write Data Grid Component Detection */}
             {/(google sheet|spreadsheet|@sheets|read sheet|write to sheet|sheet data|data grid)/i.test(
               `${prevUserPromptText || ''} ${cleanedContent || ''}`
             ) && (
-              <GoogleSheetsDataGridCard
-                initialTitle="Workspace Spreadsheet"
-              />
+              <div {...partStagger('tool-sheets-grid')}>
+                <GoogleSheetsDataGridCard
+                  initialTitle="Workspace Spreadsheet"
+                />
+              </div>
             )}
 
             {/* Gmail Recent Emails Compact Card Detection */}
             {/(recent email|recent messages|gmail inbox|check gmail|check email|unread email|fetch email|@gmail)/i.test(
               `${prevUserPromptText || ''} ${cleanedContent || ''}`
             ) && (
-              <GmailRecentEmailsCard />
+              <div {...partStagger('tool-gmail-inbox')}>
+                <GmailRecentEmailsCard />
+              </div>
             )}
 
             {/* Google Drive File Browser & Selector Component Detection */}
             {/(google drive|drive files|list files|select file from drive|browse drive|my drive|@drive)/i.test(
               `${prevUserPromptText || ''} ${cleanedContent || ''}`
             ) && (
-              <GoogleDriveSelectorCard
-                onSelectFile={(file, ctx) =>
-                  handleDriveFileSelect(file, ctx?.formattedContext)
-                }
-              />
+              <div {...partStagger('tool-drive-selector')}>
+                <GoogleDriveSelectorCard
+                  onSelectFile={(file, ctx) =>
+                    handleDriveFileSelect(file, ctx?.formattedContext)
+                  }
+                />
+              </div>
             )}
 
             {isLatestAssistant && (() => {
@@ -2166,15 +2264,19 @@ export function ChatView({
               if (!mapRequest) return null;
               if (mapRequest.kind === 'route') {
                 return (
-                  <React.Suspense fallback={null}>
-                    <RoutePlannerCard key={`route-${mapRequest.origin}-${mapRequest.destination}`} initialOrigin={mapRequest.origin} initialDestination={mapRequest.destination} autoCalculate />
-                  </React.Suspense>
+                  <div {...partStagger('tool-route-planner')}>
+                    <React.Suspense fallback={null}>
+                      <RoutePlannerCard key={`route-${mapRequest.origin}-${mapRequest.destination}`} initialOrigin={mapRequest.origin} initialDestination={mapRequest.destination} autoCalculate />
+                    </React.Suspense>
+                  </div>
                 );
               }
               return (
-                <React.Suspense fallback={null}>
-                  <GoogleMapWidgetCard key={`location-${mapRequest.location}`} locationName={mapRequest.location} zoom={12} />
-                </React.Suspense>
+                <div {...partStagger('tool-google-map')}>
+                  <React.Suspense fallback={null}>
+                    <GoogleMapWidgetCard key={`location-${mapRequest.location}`} locationName={mapRequest.location} zoom={12} />
+                  </React.Suspense>
+                </div>
               );
             })()}
 
@@ -2189,7 +2291,11 @@ export function ChatView({
                 (prevUserMsg && /(weather|temperature|forecast|delhi|mumbai|london|tokyo|city)/i.test(cleanUserMessage(prevUserMsg.content)));
 
               if (wData && isWeatherContent) {
-                return <WeatherWidgetCard data={wData} className="my-3 animate-weather-card" />;
+                return (
+                  <div {...partStagger('tool-weather')}>
+                    <WeatherWidgetCard data={wData} className="my-3 animate-weather-card" />
+                  </div>
+                );
               }
               return null;
             })()}
@@ -2205,15 +2311,17 @@ export function ChatView({
                 return null;
               }
               return (
-                <SourceCitations
-                  sources={resolvedSources.sources}
-                  searchQueries={resolvedSources.searchQueries}
-                />
+                <div {...partStagger('sources')}>
+                  <SourceCitations
+                    sources={resolvedSources.sources}
+                    searchQueries={resolvedSources.searchQueries}
+                  />
+                </div>
               );
             })()}
 
             {cleanedContent ? (
-              <div className="pt-0.5">
+              <div {...partStagger('action-bar', 'pt-0.5')}>
                 <ConversationActionBar 
                   content={cleanedContent}
                   messageId={msgKey}
@@ -2258,6 +2366,7 @@ export function ChatView({
     handleSaveAsPdf,
     messageReactions,
     onReactToMessage,
+    isStreamingResponse,
     messages,
     weatherMap,
     steps,
@@ -2464,7 +2573,13 @@ export function ChatView({
             <div className="flex-1 min-w-0">
               <div className="border border-border/70 dark:border-white/[0.10] rounded-2xl bg-white dark:bg-card overflow-hidden shadow-sm dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] hover:shadow-md transition-shadow p-5">
                 {hasChart && (
-                  <div className="space-y-3">
+                  <div
+                    {...getAiResponsePartStaggerProps(0, { enabled: true, partType: 'result-chart' })}
+                    className={cn(
+                      'space-y-3',
+                      getAiResponsePartStaggerProps(0, { enabled: true, partType: 'result-chart' }).className
+                    )}
+                  >
                     <div className="flex items-center justify-between border-b border-border/40 pb-2">
                       <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-foreground/70 inline-block" />
@@ -2483,7 +2598,14 @@ export function ChatView({
                 )}
                 
                 {hasFiles && (
-                  <div className={cn("pt-2", hasChart && "mt-4 pt-4 border-t border-border/40")}>
+                  <div
+                    {...getAiResponsePartStaggerProps(hasChart ? 1 : 0, { enabled: true, partType: 'result-files' })}
+                    className={cn(
+                      'pt-2',
+                      hasChart && 'mt-4 pt-4 border-t border-border/40',
+                      getAiResponsePartStaggerProps(hasChart ? 1 : 0, { enabled: true, partType: 'result-files' }).className
+                    )}
+                  >
                     <FileAttachments files={result.files} />
                   </div>
                 )}
@@ -2666,7 +2788,7 @@ export function ChatView({
                 animate="visible"
                 exit="exit"
                 onClick={() => scrollToBottom('smooth')}
-                className="deku-glass-floating pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground/90 text-background shadow-[0_10px_28px_-6px_rgba(0,0,0,0.35)] hover:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer ring-1 ring-black/10 dark:ring-white/20 backdrop-blur-xl"
+                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[44px] sm:min-h-0 rounded-full bg-foreground text-background shadow-[0_10px_28px_-6px_rgba(0,0,0,0.35)] hover:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 active:scale-95 transition-[transform,box-shadow,background-color] duration-150 ease-out text-xs font-semibold cursor-pointer ring-1 ring-black/10 dark:ring-white/20"
                 title="Scroll to latest message"
                 aria-label="Scroll to latest message"
               >
@@ -2787,7 +2909,7 @@ export function ChatView({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={cn(
-            "pointer-events-auto manus-input-container deku-glass-composer w-full max-w-3xl bg-[#FFFFFF]/80 dark:bg-[#111111]/80 rounded-[1.75rem] sm:rounded-[2rem] border border-[#E4E4E4]/80 dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
+            "pointer-events-auto manus-input-container w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] sm:rounded-[2rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
             isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
             isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
           )}
@@ -2807,36 +2929,6 @@ export function ChatView({
               <span className="font-semibold text-sm text-foreground">Drop files, images or datasets here</span>
             </div>
           )}
-
-          {/* Connectors & Tools Popup Menu */}
-          <ConnectorsPopupMenu
-            isOpen={isConnectorsMenuOpen}
-            onOpenChange={setIsConnectorsMenuOpen}
-            activeConnectors={activePlugins}
-            onToggleConnector={handleTogglePlugin}
-            onOpenStore={() => setIsConnectorsStoreOpen(true)}
-            onOpenConfigModal={(id) => setSelectedConfigConnectorId(id)}
-            onSelectTool={handleSelectChatTool}
-            activeToolId={
-              activeComposerTool
-                ? activeComposerTool
-                : isGameStudioOpen
-                  ? 'game_studio'
-                  : isSketchModalOpen
-                    ? 'sketch'
-                    : isStudyMode
-                      ? 'study'
-                      : isDeepResearchMode
-                        ? 'deep_research'
-                        : isThinkHarder
-                          ? 'thinking'
-                          : null
-            }
-            thinkingEnabled={isThinkHarder}
-            deepResearchEnabled={isDeepResearchMode}
-            studyModeEnabled={isStudyMode}
-            toolStates={toolStates}
-          />
 
           {/* Visual Indicator for Speech Recognition Listening State */}
           <VoiceTranscriptionIndicator
@@ -3002,55 +3094,85 @@ export function ChatView({
           <div className="flex items-center justify-between gap-2 sm:gap-3 pt-1 border-t border-transparent min-w-0 w-full">
             {/* Left Controls: Circular + Button & Attached Connector Tags */}
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 flex-1">
-              <AttachmentMenu
-                onFileSelect={handleFileSelect}
-                onFilesSelect={handleFilesSelect}
-                isThinkHarder={isThinkHarder}
-                onToggleThinkHarder={() => setIsThinkHarder(prev => !prev)}
-                activePlugins={activePlugins}
-                onTogglePlugin={handleTogglePlugin}
-                onSendMessageToChat={(text) => onSubmit(text)}
-                conversationMessages={messages}
-                activeTaskId={taskId}
-                onVoiceExchangeComplete={onVoiceExchangeComplete}
-                onOpenGoogleDrivePicker={() => setIsDrivePickerOpen(true)}
-                onOpenConnectors={() => {
-                  setTimeout(() => setIsConnectorsMenuOpen(true), 10);
-                }}
-                onSelectTool={handleSelectChatTool}
-                activeToolId={
-                  activeComposerTool
-                    ? activeComposerTool
-                    : isGameStudioOpen
-                      ? 'game_studio'
-                      : isSketchModalOpen
-                        ? 'sketch'
-                        : isStudyMode
-                          ? 'study'
-                          : isDeepResearchMode
-                            ? 'deep_research'
-                            : isThinkHarder
-                              ? 'thinking'
-                              : null
-                }
-                isDeepResearchMode={isDeepResearchMode}
-                isStudyMode={isStudyMode}
-                toolStates={toolStates}
-                connectedPlugins={backendActiveConnectors}
-                activeConnectorTags={activeConnectorTags}
-                onSelectPlugin={handleSelectPlusPlugin}
-                onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
-                onOpenVoiceCall={handleOpenLiveVoice}
-              >
-                <button 
-                  type="button"
-                  className="manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full border border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] transition-colors flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shadow-2xs cursor-pointer active:scale-95 shrink-0"
-                  title="Add attachments or options"
-                  aria-label="Add attachments or options"
+              <div className="relative inline-flex items-center shrink-0">
+                <PlusMenu
+                  open={isPlusMenuOpen}
+                  onOpenChange={(open) =>
+                    setComposerMenuNav((prev) => setPlusMenuOpenState(prev, open))
+                  }
+                  onFileSelect={handleFileSelect}
+                  onFilesSelect={handleFilesSelect}
+                  isThinkHarder={isThinkHarder}
+                  onToggleThinkHarder={() => setIsThinkHarder(prev => !prev)}
+                  activePlugins={activePlugins}
+                  onTogglePlugin={handleTogglePlugin}
+                  onSendMessageToChat={(text) => onSubmit(text)}
+                  conversationMessages={messages}
+                  activeTaskId={taskId}
+                  onVoiceExchangeComplete={onVoiceExchangeComplete}
+                  onOpenGoogleDrivePicker={() => setIsDrivePickerOpen(true)}
+                  onOpenConnectors={() => {
+                    setComposerMenuNav((prev) => openConnectorsMenuState(prev));
+                  }}
+                  onSelectTool={handleSelectChatTool}
+                  activeToolId={
+                    activeComposerTool
+                      ? activeComposerTool
+                      : isGameStudioOpen
+                        ? 'game_studio'
+                        : isSketchModalOpen
+                          ? 'sketch'
+                          : isStudyMode
+                            ? 'study'
+                            : isDeepResearchMode
+                              ? 'deep_research'
+                              : isThinkHarder
+                                ? 'thinking'
+                                : null
+                  }
+                  isDeepResearchMode={isDeepResearchMode}
+                  isStudyMode={isStudyMode}
+                  toolStates={toolStates}
+                  connectedPlugins={backendActiveConnectors}
+                  activeConnectorTags={activeConnectorTags}
+                  onSelectPlugin={handleSelectPlusPlugin}
+                  onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}
+                  onOpenVoiceCall={handleOpenLiveVoice}
                 >
-                  <Plus animated={false} size={18} strokeWidth={2.4} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0" />
-                </button>
-              </AttachmentMenu>
+                  <button 
+                    type="button"
+                    data-testid="composer-plus-button"
+                    className="manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full border border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] transition-colors flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shadow-2xs cursor-pointer active:scale-95 shrink-0"
+                    title="Open features and options"
+                    aria-label="Open features and options"
+                  >
+                    <Plus animated={false} size={18} strokeWidth={2.4} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+                  </button>
+                </PlusMenu>
+
+                {/* Dedicated Connectors Popup Menu — strictly separated from PlusMenu features */}
+                <ConnectorsPopupMenu
+                  isOpen={isConnectorsMenuOpen}
+                  onOpenChange={(open) =>
+                    setComposerMenuNav((prev) => setConnectorsMenuOpenState(prev, open))
+                  }
+                  activeConnectors={activePlugins}
+                  activeConnectorRecords={backendActiveConnectors}
+                  onToggleConnector={handleTogglePlugin}
+                  onOpenStore={() => setIsConnectorsStoreOpen(true)}
+                  onOpenConfigModal={(id) => setSelectedConfigConnectorId(id)}
+                  onBack={
+                    hasPreviousComposerMenu(composerMenuNav)
+                      ? () => setComposerMenuNav((prev) => goBackComposerMenuState(prev))
+                      : undefined
+                  }
+                >
+                  <span
+                    className="pointer-events-none absolute inset-0 opacity-0"
+                    aria-hidden="true"
+                  />
+                </ConnectorsPopupMenu>
+              </div>
 
               <button
                 type="button"
@@ -3217,7 +3339,8 @@ export function ChatView({
         <React.Suspense fallback={null}>
           <ConnectorsStorePanel
             isOpen={isConnectorsStoreOpen}
-            onClose={() => setIsConnectorsStoreOpen(false)}
+            onClose={() => setComposerMenuNav(closeAllComposerMenusState())}
+            onBack={() => setComposerMenuNav((prev) => goBackComposerMenuState(prev))}
             activeConnectors={activePlugins}
             onToggleConnector={handleTogglePlugin}
           />

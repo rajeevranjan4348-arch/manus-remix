@@ -1,6 +1,7 @@
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import fs from 'node:fs';
 import path from 'path';
 import {
   categorizeSessionWithGemini,
@@ -2067,10 +2068,89 @@ function geminiApiPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+function lucideDirectImportPlugin(): Plugin {
+  const iconExportMap = new Map<string, string>();
+  let initialized = false;
+
+  const ensureExportMap = () => {
+    if (initialized) return;
+    initialized = true;
+    try {
+      const barrelPath = path.resolve(__dirname, 'node_modules/lucide-react/dist/esm/lucide-react.js');
+      const content = fs.readFileSync(barrelPath, 'utf8');
+      const exportRegex = /export\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]\s*;/g;
+      let match: RegExpExecArray | null;
+      while ((match = exportRegex.exec(content)) !== null) {
+        const specifiers = match[1];
+        const relTarget = match[2].replace(/^\.\//, '');
+        const fullTarget = `lucide-react/dist/esm/${relTarget}`;
+        for (const part of specifiers.split(',')) {
+          const aliasMatch = part.trim().match(/^default\s+as\s+([A-Za-z0-9_$]+)$/);
+          if (aliasMatch) {
+            iconExportMap.set(aliasMatch[1], fullTarget);
+          }
+        }
+      }
+    } catch {
+      // Fallback gracefully to normal barrel resolution if lucide-react layout changes
+    }
+  };
+
+  return {
+    name: 'lucide-direct-import',
+    enforce: 'pre',
+    apply: 'build',
+    transform(code, id) {
+      if (id.includes('node_modules') || !/\.[cm]?[jt]sx?$/.test(id) || !code.includes('lucide-react')) {
+        return null;
+      }
+      ensureExportMap();
+      if (iconExportMap.size === 0) return null;
+
+      let changed = false;
+      const importRegex = /import\s*\{([^}]+)\}\s*from\s*['"]lucide-react['"]\s*;?/g;
+      const transformed = code.replace(importRegex, (fullMatch, specBlock: string) => {
+        const directLines: string[] = [];
+        const remaining: string[] = [];
+
+        for (const rawSpec of specBlock.split(',')) {
+          const cleaned = rawSpec.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim();
+          if (!cleaned) continue;
+          if (/^type\s+/.test(cleaned)) {
+            remaining.push(cleaned);
+            continue;
+          }
+          const m = cleaned.match(/^([A-Za-z0-9_$]+)(?:\s+as\s+([A-Za-z0-9_$]+))?$/);
+          if (m) {
+            const importedName = m[1];
+            const localName = m[2] || m[1];
+            const target = iconExportMap.get(importedName);
+            if (target) {
+              directLines.push(`import ${localName} from '${target}';`);
+              continue;
+            }
+          }
+          remaining.push(cleaned);
+        }
+
+        if (directLines.length === 0) return fullMatch;
+        changed = true;
+        if (remaining.length > 0) {
+          directLines.push(`import { ${remaining.join(', ')} } from 'lucide-react';`);
+        }
+        return directLines.join('\n');
+      });
+
+      return changed ? { code: transformed, map: null } : null;
+    },
+  };
+}
+
+export default defineConfig(({ command }) => ({
   plugins: [
+    lucideDirectImportPlugin(),
     react(),
-    geminiApiPlugin(),
+    ...(command === 'serve' ? [geminiApiPlugin()] : []),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
@@ -2102,8 +2182,11 @@ export default defineConfig({
     cssCodeSplit: true,
     sourcemap: false,
     reportCompressedSize: false,
+    minify: 'esbuild',
+    chunkSizeWarningLimit: 1200,
     rollupOptions: {
-      maxParallelFileOps: 4,
+      cache: false,
+      maxParallelFileOps: 2,
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
@@ -2122,6 +2205,9 @@ export default defineConfig({
           if (id.includes('recharts') || id.includes('d3-')) {
             return 'vendor-charts';
           }
+          if (id.includes('@shikijs') || id.includes('/shiki/')) {
+            return 'vendor-syntax';
+          }
         },
       },
     },
@@ -2139,4 +2225,4 @@ export default defineConfig({
     host: true,
     allowedHosts: true,
   },
-});
+}));

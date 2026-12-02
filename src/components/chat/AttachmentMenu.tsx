@@ -135,6 +135,8 @@ export interface AttachmentMenuProps {
   onSelectPlugin?: (plugin: ActiveConnector) => void;
   onOpenPluginStore?: () => void;
   onOpenVoiceCall?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children?: React.ReactNode;
 }
 
@@ -160,9 +162,21 @@ export function AttachmentMenu({
   onSelectPlugin,
   onOpenPluginStore,
   onOpenVoiceCall,
+  open: controlledOpen,
+  onOpenChange,
   children,
 }: AttachmentMenuProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setIsOpen = React.useCallback(
+    (nextOpen: boolean) => {
+      if (controlledOpen === undefined) {
+        setInternalOpen(nextOpen);
+      }
+      onOpenChange?.(nextOpen);
+    },
+    [controlledOpen, onOpenChange]
+  );
   const [isVoiceCallOpen, setIsVoiceCallOpen] = useState(false);
   const [isLiveCameraOpen, setIsLiveCameraOpen] = useState(false);
   const [isLiveScreenShareOpen, setIsLiveScreenShareOpen] = useState(false);
@@ -372,10 +386,11 @@ export function AttachmentMenu({
             right: viewportMetrics.collisionPaddingHorizontal,
           }}
           data-testid="attachment-menu-content"
+          onOpenAutoFocus={(e) => e.preventDefault()}
           style={{
             maxHeight: `min(var(--radix-popover-content-available-height, ${viewportMetrics.maxHeightPx}px), ${viewportMetrics.maxHeightPx}px, calc(var(--app-viewport-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))`,
           }}
-          className="z-[80] flex flex-col w-[min(18.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-0 rounded-[28px] border border-[#E4E4E4] dark:border-white/[0.11] bg-[#FFFFFF]/95 dark:bg-[#202124]/95 text-[#000000] dark:text-[#FFFFFF] shadow-[0_20px_54px_-12px_rgba(0,0,0,0.26)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.88)] dark:ring-1 dark:ring-white/[0.06] overflow-hidden backdrop-blur-xl"
+          className="z-[80] flex flex-col w-[min(18.5rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-0 rounded-[28px] border border-[#E4E4E4] dark:border-white/[0.10] bg-[#FFFFFF] dark:bg-[#202124] text-[#000000] dark:text-[#FFFFFF] shadow-[0_20px_54px_-12px_rgba(0,0,0,0.26)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.88)] dark:ring-1 dark:ring-white/[0.06] overflow-hidden"
         >
           <div
             ref={scrollContainerRef}
@@ -384,11 +399,11 @@ export function AttachmentMenu({
             onTouchMove={(e) => e.stopPropagation()}
             className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] custom-scrollbar"
           >
-            {/* SECTION 1: FEATURES — Exact 6 built-in features always at the TOP */}
-            <div data-testid="plus-menu-features-section" className="flex flex-col gap-1">
-              <div className="px-2.5 pt-0.5 pb-1">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#777777] dark:text-[#9AA0A6]">
-                  Features
+            {/* SECTION 1: FEATURES — Exact 6 built-in features always at the TOP matching reference screenshot */}
+            <div data-testid="plus-menu-features-section" className="flex flex-col gap-1.5">
+              <div className="px-3 pt-1 pb-1">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#777777] dark:text-[#9AA0A6]">
+                  FEATURES
                 </span>
               </div>
 
@@ -404,9 +419,12 @@ export function AttachmentMenu({
                     type="button"
                     data-testid={`plus-menu-feature-${feature.id}`}
                     data-highlighted={isCreateImage ? 'true' : 'false'}
-                    onClick={() => handleFeatureSelect(feature.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleFeatureSelect(feature.id);
+                    }}
                     className={cn(
-                      'w-full shrink-0 touch-manipulation flex items-center justify-between gap-3 px-3 py-2.5 rounded-[16px] text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
+                      'w-full shrink-0 touch-manipulation flex items-center justify-between gap-3.5 px-3.5 py-3 rounded-[18px] text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
                       isCreateImage
                         ? selected
                           ? 'bg-[#EAEAEA] dark:bg-white/[0.16] ring-1 ring-black/10 dark:ring-white/20'
@@ -416,7 +434,7 @@ export function AttachmentMenu({
                           : 'hover:bg-[#F5F5F5] dark:hover:bg-white/[0.06]'
                     )}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3.5 min-w-0">
                       <ToolMenuIcon toolId={feature.id} />
                       <span className="truncate text-[15.5px] font-semibold tracking-[-0.01em] text-[#111111] dark:text-[#F5F5F5]">
                         {feature.label}
@@ -453,7 +471,10 @@ export function AttachmentMenu({
                         key={plugin.id}
                         type="button"
                         data-testid={`plus-menu-plugin-${plugin.id}`}
-                        onClick={() => handlePluginTap(plugin)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePluginTap(plugin);
+                        }}
                         className={cn(
                           'w-full shrink-0 touch-manipulation flex items-center justify-between gap-3 px-3 py-2.5 rounded-[16px] text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
                           isAttached
@@ -613,14 +634,21 @@ export function AttachmentMenu({
               {/* Connectors Option */}
               <button
                 type="button"
-                onClick={() => {
-                  setIsOpen(false);
+                data-testid="plus-menu-open-connectors-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
                   if (onOpenConnectors) {
+                    if (controlledOpen === undefined) {
+                      setInternalOpen(false);
+                    }
                     onOpenConnectors();
-                  } else if (onOpenGoogleDrivePicker) {
-                    onOpenGoogleDrivePicker();
                   } else {
-                    toast.info('Opening Connectors...');
+                    setIsOpen(false);
+                    if (onOpenGoogleDrivePicker) {
+                      onOpenGoogleDrivePicker();
+                    } else {
+                      toast.info('Opening Connectors...');
+                    }
                   }
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
@@ -630,7 +658,7 @@ export function AttachmentMenu({
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Connectors</span>
-                  <span className="text-[11px] text-[#777777] dark:text-[#9AA0A6] leading-tight">Tools, Google Drive &amp; Workspace</span>
+                  <span className="text-[11px] text-[#777777] dark:text-[#9AA0A6] leading-tight">Google Drive, Workspace &amp; Apps</span>
                 </div>
               </button>
             </div>

@@ -139,7 +139,7 @@ export function CodeComparison({
 
     async function highlight() {
       try {
-        const { codeToHtml } = await import("shiki/bundle/web");
+        const { highlightSingleThemeCode } = await import("@/lib/shikiHighlighter");
 
         const transformers = [
           transformerNotationHighlight({ matchAlgorithm: "v3" }),
@@ -148,12 +148,12 @@ export function CodeComparison({
         ];
 
         const [before, after] = await Promise.all([
-          codeToHtml(beforeCode, {
+          highlightSingleThemeCode(beforeCode, {
             lang: language,
             theme: selectedTheme,
             transformers,
           }),
-          codeToHtml(afterCode, {
+          highlightSingleThemeCode(afterCode, {
             lang: language,
             theme: selectedTheme,
             transformers,

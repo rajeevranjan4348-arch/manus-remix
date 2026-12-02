@@ -438,7 +438,7 @@ sw.addEventListener('fetch', (event) => {
   }
 
   // Same-origin static assets
-  if (/^\/assets\/.+\.(?:js|css|svg|png|webp|jpg|jpeg|woff2?|ico)$/i.test(url.pathname)) {
+  if (/^\/assets\/.+\.(?:m?js|css|svg|png|webp|jpg|jpeg|woff2?|ico)$/i.test(url.pathname)) {
     event.respondWith(staleWhileRevalidate(request, STATIC_ASSETS_CACHE));
     return;
   }

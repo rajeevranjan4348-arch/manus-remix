@@ -212,11 +212,16 @@ function AppContent() {
     [location.pathname, location.search, navigate],
   );
 
+  const panelHistoryRef = React.useRef<Array<Exclude<ActiveWorkspacePanel, null>>>([]);
+
   const openWorkspacePanel = useCallback(
     (
       nextPanel: Exclude<ActiveWorkspacePanel, null>,
       options?: { closeSidebar?: boolean },
     ) => {
+      if (activePanel && activePanel !== nextPanel) {
+        panelHistoryRef.current = [...panelHistoryRef.current.filter((p) => p !== activePanel), activePanel];
+      }
       // Synchronously update panel state and preserve current pathname BEFORE dismissing sidebar
       setActivePanel(nextPanel);
       syncPanelToUrl(nextPanel);
@@ -224,10 +229,17 @@ function AppContent() {
         setIsSidebarOpen(false);
       }
     },
-    [syncPanelToUrl],
+    [activePanel, syncPanelToUrl],
   );
 
+  const goBackWorkspacePanel = useCallback(() => {
+    const previous = panelHistoryRef.current.pop() ?? null;
+    setActivePanel(previous);
+    syncPanelToUrl(previous);
+  }, [syncPanelToUrl]);
+
   const closeWorkspacePanel = useCallback(() => {
+    panelHistoryRef.current = [];
     setActivePanel(null);
     syncPanelToUrl(null);
   }, [syncPanelToUrl]);
@@ -716,6 +728,7 @@ function AppContent() {
             isOpen={isConnectorsOpen}
             initialSection={resolveConnectorsSection(activePanel)}
             onClose={closeWorkspacePanel}
+            onBack={goBackWorkspacePanel}
           />
         </Suspense>
       )}

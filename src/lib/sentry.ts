@@ -5,14 +5,15 @@
  * Request bodies, user identity, cookies, and headers are deliberately excluded.
  * Session replay is intentionally not enabled to avoid capturing private UI content.
  */
-const dsn = (import.meta as any).env?.VITE_SENTRY_DSN?.trim();
-
-if (dsn) {
-  // Dynamically load Sentry if DSN is configured
-  import('@sentry/react' as any)
-    .then((Sentry: any) => {
-      Sentry.init({
-        dsn,
+if (import.meta.env.VITE_SENTRY_DSN) {
+  const dsn = String(import.meta.env.VITE_SENTRY_DSN).trim();
+  if (dsn) {
+    // Dynamically load Sentry only when DSN is configured in environment
+    const sentryPkg = '@sentry/react';
+    import(/* @vite-ignore */ sentryPkg)
+      .then((Sentry: any) => {
+        Sentry.init({
+          dsn,
         integrations: Sentry.browserTracingIntegration ? [Sentry.browserTracingIntegration()] : [],
         tracesSampleRate: 0.1,
         sendDefaultPii: false,
@@ -47,6 +48,7 @@ if (dsn) {
       });
     })
     .catch(() => {});
+  }
 }
 
 export {};

@@ -669,3 +669,65 @@ html[data-page-hidden="true"] .manus-input-container[data-generating="true"]::af
   }
 }
 
+/* Staggered entry animation for multi-part AI responses in ChatView during stream generation */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-ai-part-stagger-enter {
+    animation: chat-ai-part-enter 280ms var(--manus-spring-panel, var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1))) both;
+    animation-delay: var(--ai-part-stagger-delay, 0ms);
+    will-change: transform, opacity;
+  }
+
+  .chat-ai-stream-stagger .manus-markdown-typing > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, table, hr, div):not([data-testid="typing-lead-in"]) {
+    animation: chat-ai-stream-block-enter 220ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)) both;
+    will-change: transform, opacity;
+  }
+
+  .chat-ai-stream-stagger .manus-markdown-typing > :nth-child(1) { animation-delay: 0ms; }
+  .chat-ai-stream-stagger .manus-markdown-typing > :nth-child(2) { animation-delay: 35ms; }
+  .chat-ai-stream-stagger .manus-markdown-typing > :nth-child(3) { animation-delay: 70ms; }
+  .chat-ai-stream-stagger .manus-markdown-typing > :nth-child(4) { animation-delay: 105ms; }
+  .chat-ai-stream-stagger .manus-markdown-typing > :nth-child(5) { animation-delay: 140ms; }
+  .chat-ai-stream-stagger .manus-markdown-typing > :nth-child(n + 6) { animation-delay: 165ms; }
+
+  @keyframes chat-ai-part-enter {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 10px, 0) scale(0.988);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes chat-ai-stream-block-enter {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-ai-part-stagger-enter,
+  .chat-ai-stream-stagger .manus-markdown-typing > * {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    will-change: auto !important;
+  }
+}
+
+[data-perf-mode="ultra-lite"] .chat-ai-part-stagger-enter,
+[data-perf-mode="ultra-lite"] .chat-ai-stream-stagger .manus-markdown-typing > * {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto !important;
+}
+
+

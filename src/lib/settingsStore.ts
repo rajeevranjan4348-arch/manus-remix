@@ -131,6 +131,11 @@ export function saveSettings(updates: Partial<UserSettings>): UserSettings {
       localStorage.setItem('manus_chat_work_mode', updates.defaultMode);
     }
 
+    // Also sync theme key if updated
+    if (updates.theme) {
+      localStorage.setItem('theme', updated.theme);
+    }
+
     // Apply view density CSS variables immediately when updated
     if (updates.viewDensity !== undefined) {
       updated.viewDensity = normalizeViewDensity(updates.viewDensity);
@@ -156,6 +161,7 @@ export function resetSettings(): UserSettings {
     const defaults = { ...DEFAULT_SETTINGS };
     cachedSettings = defaults;
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(defaults));
+    localStorage.setItem('theme', defaults.theme);
     setPerformanceProfileConfiguration({
       ultraLiteMode: defaults.ultraLiteMode,
       performanceProfile: defaults.performanceProfile,
