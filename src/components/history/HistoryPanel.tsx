@@ -827,7 +827,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
           <SheetHeader className="text-left space-y-1">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shadow-xs">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
                   <Clock size={20} />
                 </div>
                 <div>

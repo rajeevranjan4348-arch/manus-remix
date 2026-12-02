@@ -382,7 +382,7 @@ export function Sidebar({ isOpen, onToggle, onNewTask, activeTaskId, onOpenHisto
   // Collapsed Sidebar (Icon Mode)
   if (!isOpen) {
     return (
-      <aside className="w-16 h-screen border-r border-border/40 bg-manus-soft dark:bg-sidebar flex flex-col items-center py-6 hidden lg:flex shrink-0 transition-colors">
+      <aside className="w-16 h-app border-r border-border/40 bg-manus-soft dark:bg-sidebar flex flex-col items-center py-6 hidden lg:flex shrink-0 transition-colors">
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -533,10 +533,10 @@ export function Sidebar({ isOpen, onToggle, onNewTask, activeTaskId, onOpenHisto
       {/* Mobile Backdrop */}
       <div 
         onClick={onToggle}
-        className="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-xs transition-opacity duration-250 ease-out animate-in fade-in"
+        className="fixed inset-0 bg-black/50 z-[45] lg:hidden backdrop-blur-xs transition-opacity duration-250 ease-out animate-in fade-in"
       />
 
-      <aside className="w-[82vw] max-w-[280px] sm:w-64 h-screen border-r border-border/40 bg-manus-soft dark:bg-sidebar flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 transition-[transform,width,colors] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] shadow-2xl lg:shadow-none animate-in slide-in-from-left gpu-accelerated">
+      <aside className="w-[82vw] max-w-[280px] sm:w-64 h-app border-r border-border/40 bg-manus-soft dark:bg-sidebar flex flex-col fixed inset-y-0 left-0 lg:static z-50 shrink-0 transition-[transform,width,colors] duration-250 ease-spring shadow-2xl lg:shadow-none animate-in slide-in-from-left gpu-accelerated">
         {/* Header with Logo and Close Toggle */}
         <div className="p-4 sm:p-5 flex items-center justify-between">
           <ManusLogo showBadge={true} />

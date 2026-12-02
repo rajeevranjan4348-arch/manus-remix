@@ -598,19 +598,14 @@ export function ChatView({
   const handleTypewriterComplete = React.useCallback((msgKey: string) => {
     setCompletedTypewriters(prev => prev[msgKey] ? prev : { ...prev, [msgKey]: true });
     if (isStreamingResponse && shouldAutoScrollRef.current && containerRef.current) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+      containerRef.current.scrollTo({ top: containerRef.current.scrollHeight, behavior: 'auto' });
     }
   }, [isStreamingResponse]);
 
-  const handleConversationScroll = React.useCallback(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    // Increased threshold for easier detection, added logging
-    const isAtBottom = distanceFromBottom < 150;
-    shouldAutoScrollRef.current = isAtBottom;
-    setShowScrollToBottom(!isAtBottom);
-  }, []);
+  // handleConversationScroll was the pre-Virtuoso scroll listener. The
+  // virtualized list reports bottom state via atBottomStateChange instead,
+  // so this duplicate no longer has any wiring and was removed to avoid
+  // two sources of truth for the auto-scroll flag.
 
   // Reset to the bottom when a response starts, then center the finished result.
   const prevStreamingRef = useRef(false);
@@ -621,8 +616,12 @@ export function ChatView({
     if (justStartedStreaming) {
       shouldAutoScrollRef.current = true;
       setShowScrollToBottom(false);
+      // Use instant scrollTop so the jump happens regardless of any CSS
+      // `scroll-behavior: smooth` inherited by the scroller (smooth would
+      // animate across a long conversation and fight followOutput).
       if (containerRef.current) {
-        containerRef.current.scrollTop = containerRef.current.scrollHeight;
+        const scroller = containerRef.current;
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' });
       }
     }
     prevStreamingRef.current = isStreamingResponse;
@@ -655,7 +654,7 @@ export function ChatView({
   // Keep scroll position at the bottom during active streaming token/step updates
   useEffect(() => {
     if (isStreamingResponse && shouldAutoScrollRef.current && containerRef.current) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+      containerRef.current.scrollTo({ top: containerRef.current.scrollHeight, behavior: 'auto' });
     }
   }, [messages, steps, result, isStreamingResponse]);
 
@@ -1237,7 +1236,10 @@ export function ChatView({
                           <button
                             type="button"
                             onClick={() => {
-                              const lastUser = displayMessages.reverse().find((m: any) => m.role === 'user');
+                              // Copy before reversing: Array#reverse mutates in place,
+                              // which corrupted the memoized displayMessages order for
+                              // every other consumer (streaming detection, scroll targets).
+                              const lastUser = [...displayMessages].reverse().find((m: any) => m.role === 'user');
                               const promptToRetry = lastUser?.content ? cleanUserMessage(lastUser.content) : prompt;
                               if (promptToRetry) onSubmit(promptToRetry);
                             }}
@@ -1284,17 +1286,22 @@ export function ChatView({
       )}
 
       {/* Input Area - Floating Bottom */}
+      {/* lg:left-16 keeps the strip clear of the collapsed sidebar rail (its bottom
+          sign-in button was previously covered and unclickable under this bar).
+          pointer-events-none lets stray taps in the empty strip area fall through;
+          the interactive children re-enable pointer events. z-40 sits above content
+          but below the mobile sidebar drawer (z-50) and its backdrop (z-[45]). */}
       <div 
-        className="fixed bottom-0 left-0 right-0 px-4 pb-3 pt-2 flex flex-col items-center gap-2 z-50 bg-manus-cream/80 dark:bg-background/80 backdrop-blur-md"
+        className="fixed bottom-0 left-0 right-0 lg:left-16 px-4 pb-3 pt-2 flex flex-col items-center gap-2 z-40 pointer-events-none bg-manus-cream/80 dark:bg-background/80 backdrop-blur-md"
         style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
       >
         {(attachedFile || isThinkHarder) && (
-          <div className="flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
+          <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
             {isThinkHarder && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-purple-600 text-white rounded-full text-xs font-semibold shadow-md animate-in fade-in zoom-in duration-200">
                 <Brain size={14} className="animate-pulse" />
                 <span>Deep reasoning</span>
-                <button onClick={() => setIsThinkHarder(false)} className="p-0.5 hover:bg-white/20 rounded-full ml-1" title="Remove deep reasoning">
+                <button onClick={() => setIsThinkHarder(false)} className="touch-target p-0.5 hover:bg-white/20 rounded-full ml-1" title="Remove deep reasoning" aria-label="Remove deep reasoning">
                   <X size={10} />
                 </button>
               </div>
@@ -1304,7 +1311,7 @@ export function ChatView({
                 <FileText size={13} className="text-primary" />
                 <span className="truncate max-w-[150px] font-semibold">{attachedFile.name}</span>
                 <span className="text-[10px] text-muted-foreground uppercase">({formatFileSize(attachedFile.size)})</span>
-                <button onClick={() => setAttachedFile(null)} className="p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full ml-1" title="Remove attachment">
+                <button onClick={() => setAttachedFile(null)} className="touch-target p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full ml-1" title="Remove attachment" aria-label="Remove attachment">
                   <X size={10} />
                 </button>
               </div>
@@ -1317,7 +1324,7 @@ export function ChatView({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={cn(
-            "w-full max-w-3xl bg-white dark:bg-[#1a1b1e] rounded-[1.75rem] sm:rounded-[2rem] shadow-xl border border-slate-200/80 dark:border-border/60 px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color] duration-200 ease-out focus-within:ring-2 focus-within:ring-primary/20 relative gpu-accelerated",
+            "pointer-events-auto w-full max-w-3xl bg-white dark:bg-[#1a1b1e] rounded-[1.75rem] sm:rounded-[2rem] shadow-xl border border-slate-200/80 dark:border-border/60 px-3.5 py-2.5 sm:px-[1.125rem] sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color] duration-200 ease-out focus-within:ring-2 focus-within:ring-primary/20 relative gpu-accelerated",
             isDragging && "ring-2 ring-foreground border-foreground bg-slate-50 dark:bg-slate-900/30",
             isListening && "ring-2 ring-rose-500/40 border-rose-400 dark:border-rose-500/60 shadow-lg shadow-rose-500/10"
           )}
@@ -1372,7 +1379,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={() => window.dispatchEvent(new CustomEvent('manus_stop_voice_input'))}
-                  className="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-600 dark:text-rose-300 text-[10px] font-bold cursor-pointer transition-colors"
+                  className="touch-target px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-600 dark:text-rose-300 text-[10px] font-bold cursor-pointer transition-colors"
                   title="Finish speech dictation"
                 >
                   Done
@@ -1487,7 +1494,7 @@ export function ChatView({
                             e.stopPropagation();
                             removeConnectorTag(tagId);
                           }}
-                          className="p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full text-current/70 hover:text-current ml-0.5 shrink-0"
+                          className="touch-target p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full ml-0.5 shrink-0"
                           title="Remove connector"
                         >
                           <X size={13} strokeWidth={2.4} />

@@ -258,7 +258,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {loading ? (
-        <div className="flex h-screen w-full items-center justify-center bg-background text-foreground">
+        <div className="flex h-app w-full items-center justify-center bg-background text-foreground">
           <div className="flex flex-col items-center gap-4 animate-fade-in">
             <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center font-bold text-xl shadow-md animate-pulse">
               M

@@ -69,6 +69,46 @@ module.exports = {
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
       },
+      // duration-250 / duration-350 are used across the app shell, sidebar and
+      // sheets but were not part of Tailwind's default scale, so those classes
+      // silently rendered nothing and animations fell back to the 150ms
+      // tailwindcss-animate default. Declaring them restores the intended
+      // timing for both transitions and animate-in durations.
+      transitionDuration: {
+        "250": "250ms",
+        "350": "350ms",
+      },
+      // The app's spring easing was written as `ease-[cubic-bezier(0.16,1,0.3,1)]`,
+      // but Tailwind 3.3.5 treats that candidate as ambiguous (matches the
+      // transitionTimingFunction and transitionDuration plugin families) and
+      // emits NO rule for it — the easing silently never applied to the sidebar
+      // drawer, dialogs and sheets. A named token emits reliably and keeps the
+      // exact same curve.
+      transitionTimingFunction: {
+        spring: "cubic-bezier(0.16, 1, 0.3, 1)",
+      },
+      animationDuration: {
+        "250": "250ms",
+        "350": "350ms",
+      },
+      // zoom-in-98 is used by the settings dialog; the plugin only ships 0/50/75/90/95/100.
+      animationScale: {
+        "98": "0.98",
+      },
+      // shadow-xs / shadow-2xs and blur-xs are used throughout the UI (chips,
+      // cards, footers, sheet/overlay backdrops) but were never defined in
+      // Tailwind v3, so those classes silently rendered nothing. Tokens below
+      // match the subtle visual intent of the original design.
+      boxShadow: {
+        "2xs": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+        xs: "0 1px 2px 0 rgb(0 0 0 / 0.05), 0 1px 3px 0 rgb(0 0 0 / 0.04)",
+      },
+      blur: {
+        xs: "4px",
+      },
+      backdropBlur: {
+        xs: "4px",
+      },
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "sans-serif"],
         serif: ["var(--font-serif)", "serif"],
