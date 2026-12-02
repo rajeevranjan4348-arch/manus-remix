@@ -198,7 +198,7 @@ export function ImageStudioComposer({
         >
           {/* Active Style Template or Reference Images Strip inside top of composer */}
           {(selectedTemplate || referenceImages.length > 0) && (
-            <div className="flex items-center gap-2 overflow-x-auto px-3.5 pt-3 pb-1 scrollbar-none">
+            <div className="flex items-center gap-2 overflow-x-auto px-3.5 pt-3 pb-1 no-scrollbar">
               {selectedTemplate && (
                 <div className="inline-flex shrink-0 items-center gap-2 rounded-full bg-white/[0.1] pl-1.5 pr-2.5 py-1 text-xs font-medium text-white">
                   <img

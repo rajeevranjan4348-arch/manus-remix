@@ -179,7 +179,7 @@ export function AndroidConnectorsSettings({ onBack }: AndroidConnectorsSettingsP
     mcpServers.filter(s => s.enabled).length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#000000] text-[#FFFFFF] antialiased flex flex-col min-h-[100dvh] selection:bg-[#343538] selection:text-white font-sans overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[#000000] text-[#FFFFFF] antialiased flex flex-col h-[var(--app-viewport-height,100dvh)] min-h-[var(--app-viewport-height,100dvh)] selection:bg-[#343538] selection:text-white font-sans overflow-hidden">
       
       {/* Top Android App Bar - Header extends to very top edge with pt-safe */}
       <header className="fixed top-0 inset-x-0 z-40 bg-[#000000]/85 backdrop-blur-xl pt-[env(safe-area-inset-top,0px)] border-b border-[#333537]/40 shadow-[0_1px_12px_rgba(0,0,0,0.85)]">

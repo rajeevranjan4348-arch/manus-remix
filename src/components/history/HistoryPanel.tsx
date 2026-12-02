@@ -1548,7 +1548,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
             side="right" 
             forceMount
             hideCloseButton
-            className="w-full max-w-[100vw] sm:max-w-xl p-0 flex flex-col h-full h-[100dvh] max-h-[100dvh] bg-transparent border-0 shadow-none data-[state=open]:animate-none data-[state=closed]:animate-none z-50 overflow-visible"
+            className="w-full max-w-[100vw] sm:max-w-xl p-0 flex flex-col h-full h-[var(--app-viewport-height,100dvh)] max-h-[var(--app-viewport-height,100dvh)] bg-transparent border-0 shadow-none data-[state=open]:animate-none data-[state=closed]:animate-none z-50 overflow-visible"
           >
             <motion.div
               key="history-panel-spring-sheet"
@@ -1750,12 +1750,12 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                 title="Filter by custom date range"
                 aria-label="Filter by custom date range"
                 aria-expanded={showDateFilter || dateFilter === 'custom'}
-              >
+              ><span>
                 <Calendar size={16} />
                 {(dateFilter !== 'all' || Boolean(startDate) || Boolean(endDate)) && (
                   <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-current" />
                 )}
-              </button>
+              </span></button>
             </div>
 
             {/* Always-Visible Quick Date Presets */}

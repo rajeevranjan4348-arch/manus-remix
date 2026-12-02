@@ -294,7 +294,7 @@ export function GoogleMapWidgetCard({
           aria-label={`Open ${displayTitle} in Google Maps`}
           className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground bg-muted/40 px-2.5 py-1 rounded-full border border-border/50 transition-colors cursor-pointer shrink-0"
         >
-          <Compass size={12} className="animate-spin-slow text-primary" />
+          <Compass size={12} className="animate-[spin_3s_linear_infinite] text-primary" />
           <span>Google Maps Live</span>
         </a>
       </div>

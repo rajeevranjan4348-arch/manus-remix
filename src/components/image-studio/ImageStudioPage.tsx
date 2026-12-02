@@ -162,93 +162,32 @@ export function ImageStudioPage() {
     return () => window.removeEventListener(STUDIO_IMAGES_UPDATED_EVENT, onUpdated);
   }, [loadCreations, ownerId]);
 
-  // Verify real image generation backend availability on mount (with Netlify function fallback & transient retry)
-  const checkBackendAvailability = useCallback(
-    async (isCancelled: () => boolean) => {
-      const endpoints = ['/api/image-generation', '/.netlify/functions/image-generation'];
-
-      const probeOnce = async (): Promise<{
-        reached: boolean;
-        available: boolean;
-        message?: string;
-      }> => {
-        for (const endpoint of endpoints) {
-          try {
-            const res = await fetch(endpoint, {
-              method: 'GET',
-              cache: 'no-store',
-              headers: { Accept: 'application/json' },
-            });
-            const contentType = (res.headers?.get?.('content-type') || '').toLowerCase();
-            if (!res.ok || !contentType.includes('application/json')) {
-              continue;
-            }
-            const data = await res.json().catch(() => null);
-            if (data && typeof data === 'object' && 'available' in data) {
-              return {
-                reached: true,
-                available: Boolean(data.available),
-                message: typeof data.message === 'string' ? data.message : undefined,
-              };
-            }
-          } catch {
-            // Try next endpoint
-          }
-        }
-        return { reached: false, available: false };
-      };
-
-      let result = await probeOnce();
-      if (!result.reached && !isCancelled()) {
-        await new Promise((resolve) => window.setTimeout(resolve, 800));
-        if (!isCancelled()) {
-          result = await probeOnce();
-        }
-      }
-
-      if (isCancelled()) return;
-
-      if (result.reached) {
-        setBackendStatus({
-          checked: true,
-          available: result.available,
-          message: result.message,
-        });
-      } else {
-        setBackendStatus({
-          checked: true,
-          available: false,
-          message: 'Could not reach the image generation backend.',
-        });
-      }
-    },
-    []
-  );
-
+  // Verify real image generation backend availability on mount
   useEffect(() => {
     let cancelled = false;
-    void checkBackendAvailability(() => cancelled);
-    const handleOnline = () => {
-      if (!cancelled) {
-        void checkBackendAvailability(() => cancelled);
-      }
-    };
-    window.addEventListener('online', handleOnline);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('online', handleOnline);
-    };
-  }, [checkBackendAvailability]);
-
-  // Self-heal transient backend probe failure when entering the studio view
-  useEffect(() => {
-    if (view !== 'studio' || !backendStatus.checked || backendStatus.available) return;
-    let cancelled = false;
-    void checkBackendAvailability(() => cancelled);
+    fetch('/api/image-generation', { method: 'GET' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setBackendStatus({
+          checked: true,
+          available: Boolean(data.available),
+          message: typeof data.message === 'string' ? data.message : undefined,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBackendStatus({
+            checked: true,
+            available: false,
+            message: 'Could not reach the image generation backend.',
+          });
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [view, backendStatus.checked, backendStatus.available, checkBackendAvailability]);
+  }, []);
 
   // Cycle progress stages while generating
   useEffect(() => {
@@ -392,46 +331,24 @@ export function ImageStudioPage() {
       });
 
       try {
-        const requestBody = JSON.stringify({
-          prompt: composedPrompt,
-          aspectRatio: payload.aspectRatio,
-          imageSize: payload.highQuality ? '2K' : '1K',
-          highQuality: payload.highQuality,
-          strictRealGeneration: true,
-          referenceImages: payload.references.map((ref) => ({
-            mimeType: ref.mimeType,
-            data: ref.data,
-          })),
-        });
-
-        let response = await fetch('/api/image-generation', {
+        const response = await fetch('/api/image-generation', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: requestBody,
+          body: JSON.stringify({
+            prompt: composedPrompt,
+            aspectRatio: payload.aspectRatio,
+            imageSize: payload.highQuality ? '2K' : '1K',
+            highQuality: payload.highQuality,
+            strictRealGeneration: true,
+            referenceImages: payload.references.map((ref) => ({
+              mimeType: ref.mimeType,
+              data: ref.data,
+            })),
+          }),
         });
 
-        const primaryContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
-        if (
-          (response.status === 404 || primaryContentType.includes('text/html')) &&
-          !controller.signal.aborted
-        ) {
-          try {
-            response = await fetch('/.netlify/functions/image-generation', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-              signal: controller.signal,
-              body: requestBody,
-            });
-          } catch {
-            // Keep primary response if fallback fetch fails
-          }
-        }
-
-        const finalContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
-        const data = finalContentType.includes('application/json')
-          ? await response.json().catch(() => ({}))
-          : {};
+        const data = await response.json().catch(() => ({}));
 
         if (!response.ok || !data?.success || !data?.imageDataUrl) {
           const errorMessage =
@@ -613,14 +530,14 @@ export function ImageStudioPage() {
               }}
               aria-label="My generated images"
               className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#242426]/90 backdrop-blur-md text-white hover:bg-[#323236] active:scale-95 transition-transform duration-150 shadow-[0_4px_16px_rgba(0,0,0,0.45)] touch-manipulation"
-            >
+            ><span>
               <History className="h-[18px] w-[18px]" />
               {creations.length > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-bold text-black">
                   {creations.length > 99 ? '99+' : creations.length}
                 </span>
               )}
-            </button>
+            </span></button>
           </div>
         </header>
       ) : (
@@ -652,14 +569,14 @@ export function ImageStudioPage() {
                 aria-label="Open My Images"
                 title="My Images"
                 className="relative flex h-11 w-11 items-center justify-center rounded-full bg-[#242426] text-white hover:bg-[#323236] active:scale-95 transition-transform duration-150 touch-manipulation"
-              >
+              ><span>
                 <History className="h-[18px] w-[18px]" />
                 {creations.length > 0 && (
                   <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-bold text-black">
                     {creations.length > 99 ? '99+' : creations.length}
                   </span>
                 )}
-              </button>
+              </span></button>
             ) : (
               <button
                 type="button"
@@ -757,7 +674,7 @@ export function ImageStudioPage() {
                   Create an image
                 </h2>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                   {STUDIO_ASPECT_RATIOS.map((ratio) => (
                     <button
                       key={ratio.value}
@@ -867,7 +784,7 @@ export function ImageStudioPage() {
                               className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90 active:scale-95 transition-transform"
                             >
                               <RefreshCw className="h-3.5 w-3.5" />
-                              Retry
+                              <span>Retry</span>
                             </button>
                           )}
                           <button
@@ -924,7 +841,7 @@ export function ImageStudioPage() {
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#242426] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#323236] active:scale-95 transition-transform"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
-                          Regenerate
+                          <span>Regenerate</span>
                         </button>
 
                         <button
@@ -933,7 +850,7 @@ export function ImageStudioPage() {
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#242426] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#323236] active:scale-95 transition-transform"
                         >
                           <Wand2 className="h-3.5 w-3.5" />
-                          Edit
+                          <span>Edit</span>
                         </button>
 
                         <button
@@ -947,7 +864,7 @@ export function ImageStudioPage() {
                           className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-white/90 active:scale-95 transition-transform"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          Download
+                          <span>Download</span>
                         </button>
 
                         <button
@@ -1186,7 +1103,7 @@ export function ImageStudioPage() {
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#2A2A2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#36363A]"
                 >
                   <Wand2 className="h-3.5 w-3.5" />
-                  Edit
+                  <span>Edit</span>
                 </button>
                 <button
                   type="button"
@@ -1199,7 +1116,7 @@ export function ImageStudioPage() {
                   className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Download
+                  <span>Download</span>
                 </button>
                 <button
                   type="button"
