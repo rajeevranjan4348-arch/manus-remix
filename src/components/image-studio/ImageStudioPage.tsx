@@ -162,32 +162,93 @@ export function ImageStudioPage() {
     return () => window.removeEventListener(STUDIO_IMAGES_UPDATED_EVENT, onUpdated);
   }, [loadCreations, ownerId]);
 
-  // Verify real image generation backend availability on mount
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/image-generation', { method: 'GET' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data) return;
+  // Verify real image generation backend availability on mount (with Netlify function fallback & transient retry)
+  const checkBackendAvailability = useCallback(
+    async (isCancelled: () => boolean) => {
+      const endpoints = ['/api/image-generation', '/.netlify/functions/image-generation'];
+
+      const probeOnce = async (): Promise<{
+        reached: boolean;
+        available: boolean;
+        message?: string;
+      }> => {
+        for (const endpoint of endpoints) {
+          try {
+            const res = await fetch(endpoint, {
+              method: 'GET',
+              cache: 'no-store',
+              headers: { Accept: 'application/json' },
+            });
+            const contentType = (res.headers?.get?.('content-type') || '').toLowerCase();
+            if (!res.ok || !contentType.includes('application/json')) {
+              continue;
+            }
+            const data = await res.json().catch(() => null);
+            if (data && typeof data === 'object' && 'available' in data) {
+              return {
+                reached: true,
+                available: Boolean(data.available),
+                message: typeof data.message === 'string' ? data.message : undefined,
+              };
+            }
+          } catch {
+            // Try next endpoint
+          }
+        }
+        return { reached: false, available: false };
+      };
+
+      let result = await probeOnce();
+      if (!result.reached && !isCancelled()) {
+        await new Promise((resolve) => window.setTimeout(resolve, 800));
+        if (!isCancelled()) {
+          result = await probeOnce();
+        }
+      }
+
+      if (isCancelled()) return;
+
+      if (result.reached) {
         setBackendStatus({
           checked: true,
-          available: Boolean(data.available),
-          message: typeof data.message === 'string' ? data.message : undefined,
+          available: result.available,
+          message: result.message,
         });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setBackendStatus({
-            checked: true,
-            available: false,
-            message: 'Could not reach the image generation backend.',
-          });
-        }
-      });
+      } else {
+        setBackendStatus({
+          checked: true,
+          available: false,
+          message: 'Could not reach the image generation backend.',
+        });
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkBackendAvailability(() => cancelled);
+    const handleOnline = () => {
+      if (!cancelled) {
+        void checkBackendAvailability(() => cancelled);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [checkBackendAvailability]);
+
+  // Self-heal transient backend probe failure when entering the studio view
+  useEffect(() => {
+    if (view !== 'studio' || !backendStatus.checked || backendStatus.available) return;
+    let cancelled = false;
+    void checkBackendAvailability(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [view, backendStatus.checked, backendStatus.available, checkBackendAvailability]);
 
   // Cycle progress stages while generating
   useEffect(() => {
@@ -331,24 +392,46 @@ export function ImageStudioPage() {
       });
 
       try {
-        const response = await fetch('/api/image-generation', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            prompt: composedPrompt,
-            aspectRatio: payload.aspectRatio,
-            imageSize: payload.highQuality ? '2K' : '1K',
-            highQuality: payload.highQuality,
-            strictRealGeneration: true,
-            referenceImages: payload.references.map((ref) => ({
-              mimeType: ref.mimeType,
-              data: ref.data,
-            })),
-          }),
+        const requestBody = JSON.stringify({
+          prompt: composedPrompt,
+          aspectRatio: payload.aspectRatio,
+          imageSize: payload.highQuality ? '2K' : '1K',
+          highQuality: payload.highQuality,
+          strictRealGeneration: true,
+          referenceImages: payload.references.map((ref) => ({
+            mimeType: ref.mimeType,
+            data: ref.data,
+          })),
         });
 
-        const data = await response.json().catch(() => ({}));
+        let response = await fetch('/api/image-generation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          signal: controller.signal,
+          body: requestBody,
+        });
+
+        const primaryContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+        if (
+          (response.status === 404 || primaryContentType.includes('text/html')) &&
+          !controller.signal.aborted
+        ) {
+          try {
+            response = await fetch('/.netlify/functions/image-generation', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              signal: controller.signal,
+              body: requestBody,
+            });
+          } catch {
+            // Keep primary response if fallback fetch fails
+          }
+        }
+
+        const finalContentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+        const data = finalContentType.includes('application/json')
+          ? await response.json().catch(() => ({}))
+          : {};
 
         if (!response.ok || !data?.success || !data?.imageDataUrl) {
           const errorMessage =

@@ -1323,7 +1323,7 @@ export const Sidebar = React.memo(function Sidebar({
               title="Chat options"
               aria-label="Chat options"
             >
-              <MoreHorizontal size={17} strokeWidth={2.2} />
+              <MoreHorizontal size={16} strokeWidth={2.2} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -1341,12 +1341,12 @@ export const Sidebar = React.memo(function Sidebar({
             >
               {isPinnedRow ? (
                 <>
-                  <PinOff size={15} strokeWidth={2} />
+                  <PinOff size={14} strokeWidth={2} />
                   <span>Unpin</span>
                 </>
               ) : (
                 <>
-                  <Pin size={15} strokeWidth={2} />
+                  <Pin size={14} strokeWidth={2} />
                   <span>Pin chat</span>
                 </>
               )}
@@ -1356,7 +1356,7 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={(e) => handleStartRename(task.id, e as any, title)}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Edit3 size={15} strokeWidth={2} />
+              <Edit3 size={14} strokeWidth={2} />
               <span>Rename</span>
             </DropdownMenuItem>
 
@@ -1364,14 +1364,14 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => void handleShareSession(task)}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Share2 size={15} strokeWidth={2} />
+              <Share2 size={14} strokeWidth={2} />
               <span>Share</span>
             </DropdownMenuItem>
 
             {projects.length > 0 ? (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2">
-                  <FolderPlus size={15} strokeWidth={2} />
+                  <FolderPlus size={14} strokeWidth={2} />
                   <span>Add to project</span>
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent
@@ -1406,7 +1406,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => startProjectCreationForTask(task.id)}
                 className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
               >
-                <FolderPlus size={15} strokeWidth={2} />
+                <FolderPlus size={14} strokeWidth={2} />
                 <span>Add to project</span>
               </DropdownMenuItem>
             )}
@@ -1415,7 +1415,7 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={handleOpenPrivacySettings}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Shield size={15} strokeWidth={2} />
+              <Shield size={14} strokeWidth={2} />
               <span>Privacy</span>
             </DropdownMenuItem>
 
@@ -1425,21 +1425,21 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => void handleExportSession(task, 'pdf')}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <FileText size={15} strokeWidth={2} />
+              <FileText size={14} strokeWidth={2} />
               <span>Export as PDF</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => void handleExportSession(task, 'markdown')}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <FileCode size={15} strokeWidth={2} />
+              <FileCode size={14} strokeWidth={2} />
               <span>Export as Markdown</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => void handleExportSession(task, 'docx')}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <FileType size={15} strokeWidth={2} />
+              <FileType size={14} strokeWidth={2} />
               <span>Export as DOCX</span>
             </DropdownMenuItem>
 
@@ -1449,14 +1449,14 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => handleMobileSelect(() => navigate(`/task/${task.id}`))}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <ExternalLink size={15} strokeWidth={2} />
+              <ExternalLink size={14} strokeWidth={2} />
               <span>Open chat</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={(e) => handleCopyTaskId(task.id, e as any)}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Copy size={15} strokeWidth={2} />
+              <Copy size={14} strokeWidth={2} />
               <span>Copy Chat ID</span>
             </DropdownMenuItem>
 
@@ -1465,7 +1465,7 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={(e) => handleDeleteTask(task.id, e as any, title)}
               className="flex items-center gap-2.5 text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-300 focus:bg-red-500/10 cursor-pointer text-xs rounded-lg py-2"
             >
-              <Trash2 size={15} strokeWidth={2} />
+              <Trash2 size={14} strokeWidth={2} />
               <span>Delete</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -1770,7 +1770,7 @@ export const Sidebar = React.memo(function Sidebar({
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
             >
-              <PanelLeft size={21} strokeWidth={2} className="deku-icon-interactive" />
+              <PanelLeft size={20} strokeWidth={2} className="deku-icon-interactive" />
             </button>
 
             <button
@@ -1795,9 +1795,9 @@ export const Sidebar = React.memo(function Sidebar({
               )}
             >
               {isSearchOpen ? (
-                <X key="search-close" size={21} strokeWidth={2.2} className="deku-icon-pop" />
+                <X key="search-close" size={20} strokeWidth={2.2} className="deku-icon-pop" />
               ) : (
-                <Search key="search-open" size={21} strokeWidth={2} className="deku-icon-pop deku-icon-interactive" />
+                <Search key="search-open" size={20} strokeWidth={2} className="deku-icon-pop deku-icon-interactive" />
               )}
             </button>
           </div>
@@ -1925,7 +1925,7 @@ export const Sidebar = React.memo(function Sidebar({
                             )}
                           >
                             <Clock
-                              size={26}
+                              size={24}
                               strokeWidth={1.85}
                               className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
                             />
@@ -1958,7 +1958,7 @@ export const Sidebar = React.memo(function Sidebar({
                             )}
                           >
                             <PluginCircleIcon
-                              size={26}
+                              size={24}
                               strokeWidth={1.9}
                               className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
                             />
@@ -2244,7 +2244,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => handleMobileSelect(handleOpenSettingsNavigation)}
                 className="group flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
               >
-                <Settings2 size={17} strokeWidth={2} className="manus-icon-spring deku-icon-gear shrink-0" />
+                <Settings2 size={16} strokeWidth={2} className="manus-icon-spring deku-icon-gear shrink-0" />
                 <span>Settings</span>
               </DropdownMenuItem>
 
@@ -2252,7 +2252,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => handleMobileSelect(handleOpenCustomizeNavigation)}
                 className="group flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
               >
-                <SlidersHorizontal size={17} strokeWidth={2} className="deku-icon-interactive shrink-0" />
+                <SlidersHorizontal size={16} strokeWidth={2} className="deku-icon-interactive shrink-0" />
                 <span>Personalization</span>
               </DropdownMenuItem>
 
@@ -2261,7 +2261,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => handleMobileSelect(handleOpenTagAnalyticsNavigation)}
                 className="group flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
               >
-                <BarChart3 size={17} strokeWidth={2} className="deku-icon-interactive shrink-0" />
+                <BarChart3 size={16} strokeWidth={2} className="deku-icon-interactive shrink-0" />
                 <span>Tag Analytics</span>
               </DropdownMenuItem>
 

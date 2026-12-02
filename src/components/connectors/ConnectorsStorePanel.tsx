@@ -397,7 +397,7 @@ export function ConnectorsStorePanel({
                 <span className="truncate max-w-[180px]">{userEmail || 'Google Connected'}</span>
               </div>
               <button onClick={handleDisconnectGoogleWorkspace} className="p-1 hover:bg-[#E0E0E0] dark:hover:bg-[#333333] rounded-md shrink-0 cursor-pointer" title="Disconnect Google" aria-label="Disconnect Google">
-                <LogOut size={15} />
+                <LogOut size={14} />
               </button>
             </div>
           ) : (
@@ -407,7 +407,7 @@ export function ConnectorsStorePanel({
               className="gsi-material-button inline-flex items-center justify-center gap-2 px-3 py-2 sm:py-1.5 rounded-xl bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] font-semibold text-xs hover:opacity-90 transition-opacity cursor-pointer shadow-xs w-full sm:w-auto max-w-full min-w-0 shrink-0"
             >
               {isConnectingGoogle ? (
-                <RefreshCw size={15} className="animate-spin shrink-0" />
+                <RefreshCw size={14} className="animate-spin shrink-0" />
               ) : (
                 <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-4 h-4 shrink-0">
                   <path fill="currentColor" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
@@ -576,12 +576,12 @@ export function ConnectorsStorePanel({
                         >
                           {isEnabled ? (
                             <>
-                              <Check size={15} strokeWidth={2.4} className="deku-icon-pop shrink-0" />
+                              <Check size={14} strokeWidth={2.4} className="deku-icon-pop shrink-0" />
                               <span>Enabled</span>
                             </>
                           ) : (
                             <>
-                              <Plus size={15} className="shrink-0" />
+                              <Plus size={14} className="shrink-0" />
                               <span>Install</span>
                             </>
                           )}

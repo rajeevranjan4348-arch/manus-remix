@@ -53,6 +53,14 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
     } catch {}
     return 'manus-1.6-lite';
   });
+  const [activeMode, setActiveMode] = useState<'chat' | 'work'>(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem('manus_chat_work_mode') === 'work' ? 'work' : 'chat';
+      }
+    } catch {}
+    return 'chat';
+  });
   const [isOpen, setIsOpen] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [robotSettings, setRobotSettings] = useState(() => getSettings());
@@ -76,7 +84,9 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
   }, []);
 
   useEffect(() => {
-    if (robotSettings.robotPaused) return;
+    // The home screen renders its own robot, so the header must not run a
+    // second ambient expression cycle there.
+    if (isAtHome || robotSettings.robotPaused) return;
     let stepIndex = 0;
     let timerId: number;
 
@@ -91,7 +101,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
     scheduleNextExpression();
     return () => window.clearTimeout(timerId);
-  }, [robotSettings.robotPaused]);
+  }, [isAtHome, robotSettings.robotPaused]);
 
   useEffect(() => {
     function handlePointerOutside(event: PointerEvent) {
@@ -156,6 +166,17 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
     };
   }, []);
 
+  // The header follows the shared mode event instead of keeping its own
+  // copy of the mode - one source of truth (localStorage + event bus).
+  useEffect(() => {
+    const handleModeChanged = (e: any) => {
+      const mode = e?.detail === 'work' ? 'work' : 'chat';
+      setActiveMode(mode);
+    };
+    window.addEventListener('manus_mode_changed', handleModeChanged);
+    return () => window.removeEventListener('manus_mode_changed', handleModeChanged);
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     const handlePointerOutside = (e: PointerEvent) => {
@@ -205,6 +226,22 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
     toast.success(`Switched to ${name}`);
   };
 
+  /**
+   * Switches the Chat/Work mode from the header side.
+   *
+   * The visible switcher lives on the home screen; this is the header's half
+   * of the two-way sync - it publishes the change on the shared event bus so
+   * the home screen (and anything else listening) follows it.
+   */
+  const handleToggleMode = (mode: 'chat' | 'work') => {
+    setActiveMode(mode);
+    try {
+      localStorage.setItem('manus_chat_work_mode', mode);
+    } catch {}
+    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
+    toast.success(`Switched to ${mode === 'chat' ? 'Chat Mode 💬' : 'Work Mode 💼'}`);
+  };
+
   const ActiveModelIcon = currentModel.icon;
   const dropdownVariants = prefersReducedMotion
     ? WORKSPACE_REDUCED_MOTION_VARIANTS
@@ -212,6 +249,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, onOpenHistor
 
   return (
     <header
+      data-mode={activeMode}
       className="min-h-[64px] bg-manus-cream dark:bg-background px-4 sm:px-6 flex items-center justify-between relative transition-colors z-30 border-b border-border/40 shrink-0"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
