@@ -275,9 +275,9 @@ export default function AuthScreen() {
               <h2>Verify your email</h2>
               <p className="auth-description">We sent a verification link to <strong>{user?.email || email}</strong>. Confirm your address to open your workspace.</p>
               {errorMessage && <div className="auth-message auth-message-error" role="alert">{errorMessage}</div>}
-              {notice && <div className="auth-message auth-message-success" role="status"><CheckCircle2 size={17} />{notice}</div>}
+              {notice && <div className="auth-message auth-message-success" role="status"><CheckCircle2 size={18} />{notice}</div>}
               <button className="auth-primary-button" type="button" onClick={handleCheckVerification} disabled={busy !== null}>
-                {busy === 'check-verification' ? <LoaderCircle className="auth-spinner" size={18} /> : <>I’ve verified my email <ArrowRight size={17} /></>}
+                {busy === 'check-verification' ? <LoaderCircle className="auth-spinner" size={18} /> : <>I’ve verified my email <ArrowRight size={18} /></>}
               </button>
               <button className="auth-text-button auth-resend-button" type="button" onClick={handleResendVerification} disabled={busy !== null || resendCooldown > 0}>
                 {busy === 'verification' ? 'Sending…' : resendCooldown > 0 ? `Resend link in ${resendCooldown}s` : 'Resend verification email'}
@@ -349,16 +349,16 @@ export default function AuthScreen() {
 
 
                 {errorMessage && <div className="auth-message auth-message-error" role="alert">{errorMessage}</div>}
-                {notice && <div className="auth-message auth-message-success" role="status"><CheckCircle2 size={17} />{notice}</div>}
+                {notice && <div className="auth-message auth-message-success" role="status"><CheckCircle2 size={18} />{notice}</div>}
 
                 <button className="auth-primary-button" type="submit" disabled={busy !== null}>
-                  {busy === mode ? <LoaderCircle className="auth-spinner" size={18} /> : <>{mode === 'reset' ? 'Send reset link' : 'Sign in'} <ArrowRight size={17} /></>}
+                  {busy === mode ? <LoaderCircle className="auth-spinner" size={18} /> : <>{mode === 'reset' ? 'Send reset link' : 'Sign in'} <ArrowRight size={18} /></>}
                 </button>
               </form>
 
               {mode === 'sign-in' && (
                 <button className="auth-skip-button" type="button" onClick={handleGuestSignIn} disabled={busy !== null}>
-                  {busy === 'guest' ? <LoaderCircle className="auth-spinner" size={17} /> : <ArrowRight size={16} />}
+                  {busy === 'guest' ? <LoaderCircle className="auth-spinner" size={18} /> : <ArrowRight size={16} />}
                   <span>{busy === 'guest' ? 'Starting a guest session…' : 'Skip for now'}</span>
                 </button>
               )}
@@ -369,7 +369,7 @@ export default function AuthScreen() {
             </div>
           )}
 
-          <footer className="auth-panel-footer"><ShieldCheck size={15} /> Your password is secured by Firebase Authentication.</footer>
+          <footer className="auth-panel-footer"><ShieldCheck size={16} /> Your password is secured by Firebase Authentication.</footer>
         </div>
       </section>
     </main>

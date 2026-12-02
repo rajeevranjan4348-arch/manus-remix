@@ -800,7 +800,11 @@ export function ChatView({
         setActiveComposerTool((prev) => (prev === 'create_image' ? null : 'create_image'));
         setIsStudyMode(false);
         setIsDeepResearchMode(false);
-        setTimeout(() => textareaRef.current?.focus(), 40);
+        if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = window.setTimeout(() => {
+          focusTimerRef.current = null;
+          textareaRef.current?.focus();
+        }, 40);
         break;
       case 'sketch':
         setIsSketchModalOpen(true);
@@ -852,7 +856,11 @@ export function ChatView({
         return prev;
       }
       toast.success(`${plugin.name} attached to prompt`);
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        textareaRef.current?.focus();
+      }, 40);
       return [...prev, plugin.id];
     });
   }, []);
@@ -1025,6 +1033,16 @@ export function ChatView({
   const touchStartYRef = useRef<number | null>(null);
   const speechBaseInputRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const focusTimerRef = useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (focusTimerRef.current) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
+  }, []);
   const lastTextareaHeightRef = useRef<number>(22);
 
   // Auto-resize chat typing area smoothly on animation frame without layout thrashing
@@ -1810,6 +1828,20 @@ export function ChatView({
   }, [taskId]);
 
   // Helper to render each message item in the virtualized list (memoized so typing in composer doesn't re-render messages)
+  /* Single backward pass that resolves, for every message index, the closest
+     preceding user message. Previously this was recomputed with
+     displayMessages.slice(0, index).reverse().find(...) for every assistant
+     message on every render — O(n^2) with a fresh array allocation per message. */
+  const prevUserMessageByIndex = React.useMemo(() => {
+    const map = new Map<number, any>();
+    let lastUser: any;
+    for (let i = 0; i < displayMessages.length; i++) {
+      if (displayMessages[i]?.role === 'user') lastUser = displayMessages[i];
+      map.set(i, lastUser);
+    }
+    return map;
+  }, [displayMessages]);
+
   const renderMessageItem = React.useCallback((index: number, msg: any, explicitWindowStartIndex?: number, groupMeta?: ChatMessageGroupMetadata) => {
     if (!msg) return null;
     const maxWindow = Math.max(24, virtualizationBudget.maxRenderedMessagesWindow || 60);
@@ -1900,7 +1932,7 @@ export function ChatView({
                   title="Message actions"
                   aria-label="Message actions"
                 >
-                  <MoreVertical size={13} />
+                  <MoreVertical size={14} />
                 </button>
               </div>
               <div className="flex flex-col items-end min-w-0">
@@ -2014,7 +2046,7 @@ export function ChatView({
         thoughtDurationsRef.current[msgKey] = elapsedSec;
       }
 
-      const prevUserMsg = displayMessages.slice(0, index).reverse().find((m: any) => m?.role === 'user');
+      const prevUserMsg = prevUserMessageByIndex.get(index - 1);
       const prevUserPromptText = prevUserMsg ? cleanUserMessage(prevUserMsg.content) : cleanUserMessage(prompt);
 
       const writingDetection = detectWritingBlock(parsedSources.cleanedContent, prevUserPromptText);
@@ -2077,7 +2109,7 @@ export function ChatView({
                     aria-label="Save as PDF"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#171717] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.08] text-[11.5px] font-medium text-[#333333] dark:text-[#E5E5E5] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer active:scale-95 shadow-2xs"
                   >
-                    <FileText size={13} strokeWidth={2} className="shrink-0" />
+                    <FileText size={14} className="shrink-0" />
                     <span>Save as PDF</span>
                   </button>
                 )}
@@ -2370,6 +2402,7 @@ export function ChatView({
     messages,
     weatherMap,
     steps,
+    prevUserMessageByIndex,
   ]);
 
   // Helper to extract AI thought process (<think>...</think> or [THOUGHTS]...[/THOUGHTS])
@@ -2515,8 +2548,45 @@ export function ChatView({
     });
   }, [displayMessages, isAssistantWorking, prompt]);
 
+  /* The rendered message list is memoised so that typing in the composer — or
+     any other unrelated state change — does not rebuild and re-render every
+     message bubble in the conversation. */
+  const maxRenderedWindow = Math.max(24, virtualizationBudget.maxRenderedMessagesWindow || 60);
+  const startIdx = Math.max(0, displayMessages.length - maxRenderedWindow);
+
+  const renderedMessageGroups = React.useMemo(() => {
+    const visibleSlice = displayMessages.slice(startIdx);
+    const messageGroups = groupConsecutiveMessages(visibleSlice, startIdx);
+    return messageGroups.map((group) => (
+      <div
+        key={group.groupId}
+        data-testid={`message-group-${group.role}`}
+        data-message-group={group.role}
+        data-group-size={group.messages.length}
+        className={cn(
+          "flex flex-col",
+          group.messages.length > 1
+            ? group.role === 'user'
+              ? "gap-0.5 my-1.5"
+              : "gap-1 my-2"
+            : ""
+        )}
+      >
+        {group.messages.map((item) =>
+          renderMessageItem(item.index, item.message, startIdx, item.meta)
+        )}
+      </div>
+    ));
+  }, [displayMessages, startIdx, renderMessageItem]);
+
   footerRenderRef.current = () => {
-    const latestUserMsg = [...displayMessages].reverse().find((m: any) => m?.role === 'user');
+    let latestUserMsg: any;
+    for (let i = displayMessages.length - 1; i >= 0; i--) {
+      if (displayMessages[i]?.role === 'user') {
+        latestUserMsg = displayMessages[i];
+        break;
+      }
+    }
     const latestUserPromptText = latestUserMsg?.content
       ? cleanUserMessage(latestUserMsg.content)
       : cleanUserMessage(prompt);
@@ -2641,7 +2711,7 @@ export function ChatView({
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-destructive text-white hover:bg-destructive/90 active:scale-95 text-xs font-medium transition-all shadow-xs cursor-pointer"
                 >
-                  <RotateCw size={13} />
+                  <RotateCw size={14} />
                   <span>Retry Request</span>
                 </button>
                 <button
@@ -2741,32 +2811,7 @@ export function ChatView({
           data-virtuoso-scroller="true"
           className="h-full w-full overflow-y-auto relative touch-pan-y custom-scrollbar overscroll-contain pt-2"
         >
-          {(() => {
-            const maxWindow = Math.max(24, virtualizationBudget.maxRenderedMessagesWindow || 60);
-            const startIdx = Math.max(0, displayMessages.length - maxWindow);
-            const visibleSlice = displayMessages.slice(startIdx);
-            const messageGroups = groupConsecutiveMessages(visibleSlice, startIdx);
-            return messageGroups.map((group) => (
-              <div
-                key={group.groupId}
-                data-testid={`message-group-${group.role}`}
-                data-message-group={group.role}
-                data-group-size={group.messages.length}
-                className={cn(
-                  "flex flex-col",
-                  group.messages.length > 1
-                    ? group.role === 'user'
-                      ? "gap-0.5 my-1.5"
-                      : "gap-1 my-2"
-                    : ""
-                )}
-              >
-                {group.messages.map((item) =>
-                  renderMessageItem(item.index, item.message, startIdx, item.meta)
-                )}
-              </div>
-            ));
-          })()}
+          {renderedMessageGroups}
           {footerRenderRef.current()}
         </div>
       </div>
@@ -2792,7 +2837,7 @@ export function ChatView({
                 title="Scroll to latest message"
                 aria-label="Scroll to latest message"
               >
-                <ArrowDown size={14} strokeWidth={2.4} className="shrink-0" />
+                <ArrowDown size={14} className="shrink-0" />
                 <span className="whitespace-nowrap">{isStreamingResponse ? 'Jump to live response' : 'Scroll to bottom'}</span>
                 {isStreamingResponse && (
                   <span className="w-1.5 h-1.5 rounded-full bg-background/90 animate-pulse ml-0.5 shrink-0" aria-hidden="true" />
@@ -2805,7 +2850,7 @@ export function ChatView({
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap max-w-3xl w-full px-2">
             {activeComposerTool === 'create_image' && (
               <div className="manus-tag-pop inline-flex items-center gap-2 px-3 py-1 bg-sky-600 text-white rounded-full text-xs font-semibold shadow-md">
-                <ImageIcon size={13} />
+                <ImageIcon size={14} />
                 <span>Create image</span>
                 <div className="inline-flex items-center gap-1 ml-1">
                   {(['1:1', '16:9', '9:16', '4:3'] as const).map((ratio) => (
@@ -2829,7 +2874,7 @@ export function ChatView({
                   title="Exit Create image mode"
                   aria-label="Exit Create image mode"
                 >
-                  <X size={11} />
+                  <X size={12} />
                 </button>
               </div>
             )}
@@ -2844,13 +2889,13 @@ export function ChatView({
                   title="Remove Thinking mode"
                   aria-label="Remove Thinking mode"
                 >
-                  <X size={10} />
+                  <X size={12} />
                 </button>
               </div>
             )}
             {isDeepResearchMode && (
               <div className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-600 text-white rounded-full text-xs font-semibold shadow-md">
-                <Telescope size={13} />
+                <Telescope size={14} />
                 <span>Deep research</span>
                 <button
                   type="button"
@@ -2859,7 +2904,7 @@ export function ChatView({
                   title="Disable Deep research"
                   aria-label="Disable Deep research"
                 >
-                  <X size={11} />
+                  <X size={12} />
                 </button>
               </div>
             )}
@@ -2868,7 +2913,7 @@ export function ChatView({
                 data-testid="google-search-grounding-chip"
                 className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 text-white rounded-full text-xs font-semibold shadow-md"
               >
-                <Globe size={13} />
+                <Globe size={14} />
                 <span>Google Search</span>
                 <button
                   type="button"
@@ -2877,13 +2922,13 @@ export function ChatView({
                   title="Disable Google Search Grounding"
                   aria-label="Disable Google Search Grounding"
                 >
-                  <X size={11} />
+                  <X size={12} />
                 </button>
               </div>
             )}
             {isStudyMode && (
               <div className="manus-tag-pop inline-flex items-center gap-1.5 px-3 py-1 bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300 border border-sky-400/40 rounded-full text-xs font-semibold shadow-sm">
-                <BookOpen size={13} />
+                <BookOpen size={14} />
                 <span className="max-w-[160px] truncate">
                   Study{studySource ? ` · ${studySource.name}` : ''}
                 </span>
@@ -2894,7 +2939,7 @@ export function ChatView({
                   title="Exit Study Mode"
                   aria-label="Exit Study Mode"
                 >
-                  <X size={11} />
+                  <X size={12} />
                 </button>
               </div>
             )}
@@ -2909,7 +2954,7 @@ export function ChatView({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={cn(
-            "pointer-events-auto manus-input-container w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] sm:rounded-[2rem] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
+            "pointer-events-auto manus-input-container w-full max-w-3xl bg-[#FFFFFF] dark:bg-[#111111] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative gpu-accelerated ultra-smooth-composer",
             isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
             isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
           )}
@@ -3146,7 +3191,7 @@ export function ChatView({
                     title="Open features and options"
                     aria-label="Open features and options"
                   >
-                    <Plus animated={false} size={18} strokeWidth={2.4} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+                    <Plus animated={false} size={18} strokeWidth={2.5} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                   </button>
                 </PlusMenu>
 
@@ -3203,7 +3248,7 @@ export function ChatView({
                     : 'border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] text-[#000000] dark:text-[#FFFFFF]'
                 )}
               >
-                <Globe size={16} strokeWidth={2.2} className="shrink-0" />
+                <Globe size={16} className="shrink-0" />
               </button>
 
               {/* Selected Connector Tags */}
@@ -3236,7 +3281,7 @@ export function ChatView({
                           title="Remove connector"
                           aria-label={`Remove ${displayName} connector`}
                         >
-                          <X size={13} strokeWidth={2.4} />
+                          <X size={14} />
                         </button>
                       </div>
                     );

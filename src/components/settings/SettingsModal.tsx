@@ -463,7 +463,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                               : "border-border/60 hover:border-border text-muted-foreground hover:text-foreground bg-card/50"
                           )}
                         >
-                          <Icon size={13} />
+                          <Icon size={14} />
                           <span>{item.label}</span>
                         </button>
                       );
@@ -495,7 +495,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                               ))}
                             </span>
                             <span className="flex-1">{combo.label}</span>
-                            {selected && <Check size={13} className="text-foreground" />}
+                            {selected && <Check size={14} className="text-foreground" />}
                           </button>
                         );
                       })}
@@ -545,7 +545,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                               <p className="text-xs font-medium leading-tight text-foreground">{option.label}</p>
                               <p className="text-[10px] text-muted-foreground truncate">{option.description}</p>
                             </div>
-                            {isSelected && <Check size={13} className="text-foreground shrink-0" />}
+                            {isSelected && <Check size={14} className="text-foreground shrink-0" />}
                           </button>
                         );
                       })}
@@ -807,7 +807,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                         onClick={() => setActiveTab('connectors')}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border/70 hover:bg-muted text-xs font-medium transition-colors cursor-pointer shrink-0"
                       >
-                        <Github size={13} />
+                        <Github size={14} />
                         <span>Browse Repositories</span>
                       </button>
                     </div>
@@ -1317,7 +1317,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                     <div>
                       <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
                         Voice Input Language (Voice-to-Text)
-                        <Globe size={13} className="text-muted-foreground" />
+                        <Globe size={14} className="text-muted-foreground" />
                       </p>
                       <p className="text-[11px] text-muted-foreground">
                         Select your preferred spoken language for dictating prompts and voice messaging
@@ -1800,12 +1800,12 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       disabled={isExporting}
                       className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-border/80 hover:border-foreground/30 text-xs font-medium text-foreground bg-muted/30 hover:bg-muted/60 transition-colors cursor-pointer"
                     >
-                      <Download size={13} className="text-muted-foreground" />
+                      <Download size={14} className="text-muted-foreground" />
                       <span>Export Backup</span>
                     </button>
 
                     <label className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-border/80 hover:border-foreground/30 text-xs font-medium text-foreground bg-muted/30 hover:bg-muted/60 transition-colors cursor-pointer">
-                      <Upload size={13} className="text-muted-foreground" />
+                      <Upload size={14} className="text-muted-foreground" />
                       <span>Restore Backup</span>
                       <input
                         type="file"

@@ -375,7 +375,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                 aria-label="Open sidebar"
                 className="lg:hidden manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.1] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors cursor-pointer"
               >
-                <Menu size={18} strokeWidth={2} />
+                <Menu size={18} />
               </button>
             )}
             <button
@@ -385,12 +385,12 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               aria-label="Back to chat"
               className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.10] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] active:scale-95 transition-all cursor-pointer"
             >
-              <ArrowLeft size={18} strokeWidth={2} />
+              <ArrowLeft size={18} />
             </button>
 
             <div className="flex items-center gap-2.5 min-w-0 ml-1">
               <div className="w-9 h-9 rounded-2xl bg-[#111111] dark:bg-white/[0.10] dark:ring-1 dark:ring-white/10 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <Clock size={19} strokeWidth={2} />
+                <Clock size={20} />
               </div>
               <div className="min-w-0">
                 <h1 className="text-lg sm:text-xl font-semibold tracking-tight truncate">Scheduled</h1>
@@ -410,7 +410,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               aria-label="Refresh schedules"
               className="manus-touch-target min-w-[40px] min-h-[40px] rounded-full border border-[#E0E0E0] dark:border-white/[0.10] bg-[#F5F5F5] dark:bg-[#202020] text-[#111111] dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] active:scale-95 transition-all cursor-pointer"
             >
-              <RefreshCw size={16} strokeWidth={2} className={cn(isSyncing && 'animate-spin')} />
+              <RefreshCw size={16} className={cn(isSyncing && 'animate-spin')} />
             </button>
 
             <button
@@ -419,7 +419,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               onClick={() => openCreateModal()}
               className="manus-touch-target inline-flex items-center gap-1.5 rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111] px-4 py-2 text-xs sm:text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer shadow-sm"
             >
-              <Plus size={16} strokeWidth={2.5} />
+              <Plus size={16} />
               <span>New Schedule</span>
             </button>
           </div>
@@ -518,9 +518,9 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                           </span>
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#EFEFEF] dark:bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-[#444444] dark:text-[#CFCFCF]">
                             {task.frequency === 'once' ? (
-                              <CalendarClock size={11} strokeWidth={2.2} />
+                              <CalendarClock size={12} />
                             ) : (
-                              <Repeat size={11} strokeWidth={2.2} />
+                              <Repeat size={12} />
                             )}
                             {formatScheduleFrequencyLabel(task)}
                           </span>
@@ -554,9 +554,9 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                             )}
                           >
                             {task.status === 'error' ? (
-                              <AlertTriangle size={13} className="shrink-0" />
+                              <AlertTriangle size={14} className="shrink-0" />
                             ) : (
-                              <Sparkles size={13} className="shrink-0" />
+                              <Sparkles size={14} className="shrink-0" />
                             )}
                             <span className="truncate">{task.lastResultSummary}</span>
                           </div>
@@ -572,7 +572,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                           className="manus-touch-target inline-flex items-center gap-1.5 rounded-xl border border-[#DFDFDF] dark:border-white/[0.12] bg-white dark:bg-[#222222] px-3 py-1.5 text-xs font-semibold text-[#111111] dark:text-white hover:bg-[#F2F2F2] dark:hover:bg-[#2B2B2B] transition-colors cursor-pointer disabled:opacity-50"
                           title="Run schedule now"
                         >
-                          <Zap size={13} className={cn(isRunning && 'animate-pulse')} />
+                          <Zap size={14} className={cn(isRunning && 'animate-pulse')} />
                           <span>{isRunning ? 'Running…' : 'Run'}</span>
                         </button>
 
@@ -583,7 +583,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                             className="manus-touch-target inline-flex items-center gap-1.5 rounded-xl border border-[#DFDFDF] dark:border-white/[0.12] bg-white dark:bg-[#222222] px-3 py-1.5 text-xs font-semibold text-[#111111] dark:text-white hover:bg-[#F2F2F2] dark:hover:bg-[#2B2B2B] transition-colors cursor-pointer"
                             title={isPaused ? 'Resume schedule' : 'Pause schedule'}
                           >
-                            {isPaused ? <Play size={13} /> : <Pause size={13} />}
+                            {isPaused ? <Play size={14} /> : <Pause size={14} />}
                             <span>{isPaused ? 'Resume' : 'Pause'}</span>
                           </button>
                         )}
@@ -640,7 +640,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
               className="rounded-3xl border border-dashed border-[#DADADA] dark:border-white/[0.12] bg-[#FAFAFA] dark:bg-[#151515] px-6 py-10 text-center space-y-4"
             >
               <div className="w-12 h-12 rounded-2xl bg-[#EFEFEF] dark:bg-white/[0.08] mx-auto flex items-center justify-center text-[#111111] dark:text-white">
-                <CalendarClock size={24} strokeWidth={1.9} />
+                <CalendarClock size={24} />
               </div>
               <div className="space-y-1 max-w-md mx-auto">
                 <h2 className="text-base font-semibold text-[#111111] dark:text-white">
@@ -656,7 +656,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                   onClick={() => openCreateModal()}
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                 >
-                  <Plus size={14} strokeWidth={2.5} />
+                  <Plus size={14} />
                   Create Schedule
                 </button>
               </div>
@@ -675,7 +675,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                           {tpl.title}
                         </span>
                         <Plus
-                          size={13}
+                          size={14}
                           className="text-[#777777] group-hover:text-[#111111] dark:group-hover:text-white shrink-0"
                         />
                       </div>
@@ -699,7 +699,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
         >
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold flex items-center gap-2">
-              <Clock size={19} strokeWidth={2} />
+              <Clock size={20} />
               <span>{editingTaskId ? 'Edit Scheduled Task' : 'New Scheduled Task'}</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-[#666666] dark:text-[#9AA0A6]">

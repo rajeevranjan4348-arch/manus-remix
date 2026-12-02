@@ -895,7 +895,7 @@ export function Grok3DAvatar({
       {/* Experimental Frame Rate Boost FPS Badge */}
       {experimentalFrameRateBoost && (
         <div className="absolute top-1 right-2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md border border-amber-500/40 text-[10px] font-mono text-amber-300 font-semibold shadow-lg animate-in fade-in duration-300">
-          <Zap size={11} className="text-amber-400 animate-pulse fill-amber-400/30" />
+          <Zap size={12} className="text-amber-400 animate-pulse fill-amber-400/30" />
           <span>{measuredFps > 0 ? `${measuredFps} FPS` : 'Measuring FPS'}</span>
         </div>
       )}

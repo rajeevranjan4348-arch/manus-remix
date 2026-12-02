@@ -52,8 +52,8 @@ export function FileCard({ file }: FileCardProps) {
     }
   };
 
-  return (
-    <div className="flex items-center gap-3 p-3 bg-white border border-border/60 rounded-xl hover:shadow-sm transition-shadow cursor-pointer min-w-[240px] group">
+  const body = (
+    <>
       {getIcon()}
       <div className="flex-1 min-w-0">
         <div className="font-medium text-sm truncate text-foreground/90 group-hover:text-primary transition-colors">
@@ -65,8 +65,31 @@ export function FileCard({ file }: FileCardProps) {
           <span>{file.size}</span>
         </div>
       </div>
-    </div>
+      {file.url && (
+        <Download size={16} className="shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
+      )}
+    </>
   );
+
+  const shell =
+    'flex items-center gap-3 p-3 bg-white border border-border/60 rounded-xl hover:shadow-sm transition-shadow group';
+
+  if (file.url) {
+    return (
+      <a
+        href={file.url}
+        download={file.name}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`${shell} cursor-pointer`}
+        title={`Download ${file.name}`}
+      >
+        {body}
+      </a>
+    );
+  }
+
+  return <div className={shell}>{body}</div>;
 }
 
 interface FileAttachmentsProps {
@@ -74,20 +97,32 @@ interface FileAttachmentsProps {
 }
 
 export function FileAttachments({ files }: FileAttachmentsProps) {
+  const [showAll, setShowAll] = React.useState(false);
   if (!files || files.length === 0) return null;
+
+  const PREVIEW_COUNT = 4;
+  const canExpand = files.length > PREVIEW_COUNT;
+  const visibleFiles = canExpand && !showAll ? files.slice(0, PREVIEW_COUNT) : files;
 
   return (
     <div className="mt-6 animate-in fade-in slide-in-from-bottom-2 duration-500 delay-150">
       <div className="flex flex-wrap gap-3 mb-4">
-        {files.map((file, i) => (
-          <FileCard key={i} file={file} />
+        {visibleFiles.map((file, i) => (
+          <FileCard key={`${file.name}-${i}`} file={file} />
         ))}
       </div>
-      
-      <button className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-border/50 bg-white hover:bg-manus-soft/50 transition-colors text-sm font-medium text-muted-foreground hover:text-foreground group">
-        <File size={16} className="group-hover:scale-110 transition-transform" />
-        View all files in this task
-      </button>
+
+      {canExpand && (
+        <button
+          type="button"
+          onClick={() => setShowAll((prev) => !prev)}
+          aria-expanded={showAll}
+          className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-border/50 bg-white hover:bg-manus-soft/50 transition-colors text-sm font-medium text-muted-foreground hover:text-foreground group"
+        >
+          <File size={16} className="group-hover:scale-110 transition-transform" />
+          {showAll ? 'Show fewer files' : `View all files in this task (${files.length})`}
+        </button>
+      )}
     </div>
   );
 }

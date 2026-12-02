@@ -121,7 +121,7 @@ export function WorkspaceToolCard({ type, data, onSuccess }: WorkspaceToolCardPr
 
         {status === 'loading' && (
           <div className="pt-2 flex items-center gap-2 text-xs text-blue-500 font-medium">
-            <Loader2 size={15} className="animate-spin" />
+            <Loader2 size={16} className="animate-spin" />
             <span>Adding event to Google Calendar...</span>
           </div>
         )}
@@ -149,7 +149,7 @@ export function WorkspaceToolCard({ type, data, onSuccess }: WorkspaceToolCardPr
         {status === 'error' && (
           <div className="pt-2 space-y-2">
             <div className="text-xs text-destructive flex items-center gap-1.5">
-              <AlertCircle size={15} />
+              <AlertCircle size={16} />
               <span>{errorMessage}</span>
             </div>
             <button
@@ -210,7 +210,7 @@ export function WorkspaceToolCard({ type, data, onSuccess }: WorkspaceToolCardPr
 
         {status === 'loading' && (
           <div className="pt-2 flex items-center gap-2 text-xs text-red-500 font-medium">
-            <Loader2 size={15} className="animate-spin" />
+            <Loader2 size={16} className="animate-spin" />
             <span>Saving draft to Gmail...</span>
           </div>
         )}
@@ -236,7 +236,7 @@ export function WorkspaceToolCard({ type, data, onSuccess }: WorkspaceToolCardPr
         {status === 'error' && (
           <div className="pt-2 space-y-2">
             <div className="text-xs text-destructive flex items-center gap-1.5">
-              <AlertCircle size={15} />
+              <AlertCircle size={16} />
               <span>{errorMessage}</span>
             </div>
             <button
@@ -298,7 +298,7 @@ export function WorkspaceToolCard({ type, data, onSuccess }: WorkspaceToolCardPr
 
         {status === 'loading' && (
           <div className={cn("pt-2 flex items-center gap-2 text-xs font-medium", config.color)}>
-            <Loader2 size={15} className="animate-spin" />
+            <Loader2 size={16} className="animate-spin" />
             <span>Processing Google Workspace action...</span>
           </div>
         )}
@@ -326,7 +326,7 @@ export function WorkspaceToolCard({ type, data, onSuccess }: WorkspaceToolCardPr
         {status === 'error' && (
           <div className="pt-2 space-y-2">
             <div className="text-xs text-destructive flex items-center gap-1.5">
-              <AlertCircle size={15} />
+              <AlertCircle size={16} />
               <span>{errorMessage}</span>
             </div>
             <button

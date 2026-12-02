@@ -19,6 +19,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ConversationActionBar } from './ConversationActionBar';
 import { ExportChatDropdown } from './ExportChatDropdown';
 import { ChatExportFormat } from '@/lib/chatExport';
+import { shareTextContent } from '@/lib/messageShare';
 
 interface AgentViewProps {
   prompt: string;
@@ -28,13 +29,16 @@ interface AgentViewProps {
   status: 'running' | 'completed' | 'error';
   onReset: () => void;
   onExport?: (format?: ChatExportFormat) => void;
+  onReRun?: (refinement: { format: string; chartStyle: string; options: any }) => void;
   options: any;
   chartData?: any;
 }
 
-export function AgentView({ prompt, steps, onReorderSteps, result, status, onReset, onExport, options, chartData }: AgentViewProps) {
+export function AgentView({ prompt, steps, onReorderSteps, result, status, onReset, onExport, onReRun, options, chartData }: AgentViewProps) {
   const [showSettings, setShowSettings] = React.useState(false);
   const [isRefining, setIsRefining] = React.useState(false);
+  const [refineFormat, setRefineFormat] = React.useState('Report');
+  const [chartStyle, setChartStyle] = React.useState('Bar');
   const resultRef = React.useRef<HTMLDivElement>(null);
   const sidebarRef = React.useRef<HTMLDivElement>(null);
 
@@ -57,7 +61,9 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
       <div className="h-16 bg-white/50 dark:bg-card/50 backdrop-blur-md px-8 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-6">
           <button 
+            type="button"
             onClick={onReset}
+            aria-label="Back to workspace"
             className="p-2 -ml-2 hover:bg-manus-soft rounded-full transition-colors text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft size={20} />
@@ -101,7 +107,17 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
               </button>
             </>
           )}
-          <button className="p-2 hover:bg-manus-soft rounded-full transition-colors text-muted-foreground hover:text-foreground">
+          <button
+            type="button"
+            onClick={() => {
+              void shareTextContent({
+                title: 'Deku AI Response',
+                text: typeof result?.content === 'string' ? result.content : prompt,
+              });
+            }}
+            aria-label="Share result"
+            className="p-2 hover:bg-manus-soft rounded-full transition-colors text-muted-foreground hover:text-foreground"
+          >
             <Share2 size={18} />
           </button>
         </div>
@@ -139,12 +155,17 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                 <div className="manus-card space-y-4 animate-fade-in bg-white shadow-lg border-primary/20">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-bold uppercase tracking-wider">Refine Task</h4>
-                    <button onClick={() => setShowSettings(false)}><X size={14} /></button>
+                    <button type="button" onClick={() => setShowSettings(false)} aria-label="Close refine panel"><X size={14} /></button>
                   </div>
                   <div className="space-y-3">
                     <div className="space-y-1">
                       <label className="text-[10px] font-bold text-muted-foreground uppercase">Format</label>
-                      <select className="w-full bg-white border border-border rounded-lg text-xs p-2 focus:ring-0 focus:outline-none">
+                      <select
+                        value={refineFormat}
+                        onChange={(e) => setRefineFormat(e.target.value)}
+                        aria-label="Output format"
+                        className="w-full bg-white border border-border rounded-lg text-xs p-2 focus:ring-0 focus:outline-none"
+                      >
                         <option>Report</option>
                         <option>Slides</option>
                         <option>Website</option>
@@ -154,13 +175,35 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                       <label className="text-[10px] font-bold text-muted-foreground uppercase">Chart Style</label>
                       <div className="grid grid-cols-3 gap-1">
                         {['Bar', 'Line', 'Pie'].map(c => (
-                          <button key={c} className="text-[10px] py-1 border border-border rounded bg-white hover:bg-primary hover:text-white transition-colors">
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setChartStyle(c)}
+                            aria-pressed={chartStyle === c}
+                            aria-label={`Chart style: ${c}`}
+                            className={cn(
+                              'text-[10px] py-1 border rounded transition-colors',
+                              chartStyle === c
+                                ? 'bg-primary text-white border-primary'
+                                : 'bg-white border-border hover:bg-primary hover:text-white'
+                            )}
+                          >
                             {c}
                           </button>
                         ))}
                       </div>
                     </div>
-                    <button className="w-full py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition-all shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onReRun) {
+                          onReRun({ format: refineFormat, chartStyle, options });
+                        } else {
+                          onReset();
+                        }
+                      }}
+                      className="w-full py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition-all shadow-sm"
+                    >
                       Re-run Analysis
                     </button>
                   </div>
@@ -245,8 +288,13 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                 </div>
               ) : (
                 <div className="text-center py-20 space-y-4">
-                  <FileText size={48} className="mx-auto text-muted-foreground/20" />
-                  <p className="text-muted-foreground">No result generated yet.</p>
+                  <FileText size={32} className="mx-auto text-muted-foreground/25" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-foreground">No result generated yet</p>
+                    <p className="text-xs text-muted-foreground">
+                      The agent&rsquo;s output will appear here once a run completes.
+                    </p>
+                  </div>
                 </div>
               )}
             </div>

@@ -269,7 +269,8 @@ function AppContent() {
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
       (window as any).requestIdleCallback(() => configureHighQualityTTS());
     } else {
-      setTimeout(() => configureHighQualityTTS(), 250);
+      const timer = setTimeout(() => configureHighQualityTTS(), 250);
+      return () => clearTimeout(timer);
     }
   }, []);
 
@@ -482,7 +483,7 @@ function AppContent() {
     isInitializing
   } = useWebsiteBuilder();
 
-  const handleStartTask = async (prompt: string, options: any = {}) => {
+  const handleStartTask = useCallback(async (prompt: string, options: any = {}) => {
     if (options?.format === 'website') {
       const websiteName = options.websiteName || prompt.split(' ').slice(0, 3).join(' ') + ' Website';
       startBuilding(prompt, websiteName);
@@ -502,7 +503,7 @@ function AppContent() {
         navigate(`/task/${newTaskId}`);
       }
     }
-  };
+  }, [startBuilding, startTask, navigate]);
 
   const handleReset = useCallback(() => {
     setActivePanel(null);
@@ -539,6 +540,29 @@ function AppContent() {
   const handleOpenTagAnalytics = useCallback(() => {
     openWorkspacePanel('analytics');
   }, [openWorkspacePanel]);
+
+  // Stable identities so React.memo children (Topbar, HistoryPanel) are not
+  // re-rendered on every streamed token.
+  const handleSelectTask = useCallback((id: string) => {
+    navigate(`/task/${id}`);
+  }, [navigate]);
+
+  const handleNavigateHome = useCallback(() => {
+    navigate('/');
+  }, [navigate]);
+
+  const handleNavigateSettings = useCallback(() => {
+    navigate('/settings');
+  }, [navigate]);
+
+  const handleHistorySelectTask = useCallback((id: string) => {
+    setActivePanel(null);
+    navigate(`/task/${id}`);
+  }, [navigate]);
+
+  const handleRunPromptInChat = useCallback((prompt: string) => {
+    void handleStartTask(prompt);
+  }, [handleStartTask]);
 
   const activeTaskInfo = useMemo(() => ({
     taskId: agentTask.taskId,
@@ -599,7 +623,7 @@ function AppContent() {
           <Topbar 
             onToggleSidebar={handleToggleSidebar}
             onOpenHistory={handleOpenHistory}
-            onSelectTask={(id) => navigate(`/task/${id}`)}
+            onSelectTask={handleSelectTask}
             onNewTask={handleReset}
             onOpenSettings={handleOpenSettings}
             onExport={agentTask.exportToPDF}
@@ -641,31 +665,31 @@ function AppContent() {
                     <Route 
                       path="/settings" 
                       element={
-                        <SettingsModal isOpen={true} onClose={() => navigate('/')} onBack={() => navigate('/')} />
+                        <SettingsModal isOpen={true} onClose={handleNavigateHome} onBack={handleNavigateHome} />
                       } 
                     />
                     <Route 
                       path="/settings/voice" 
                       element={
-                        <AndroidVoiceSettings onBack={() => navigate('/settings')} />
+                        <AndroidVoiceSettings onBack={handleNavigateSettings} />
                       } 
                     />
                     <Route 
                       path="/settings/connectors" 
                       element={
-                        <AndroidConnectorsSettings onBack={() => navigate('/settings')} />
+                        <AndroidConnectorsSettings onBack={handleNavigateSettings} />
                       } 
                     />
                     <Route 
                       path="/chat" 
                       element={
-                        <MyAIChat onBack={() => navigate('/')} />
-                      } 
+                        <MyAIChat onBack={handleNavigateHome} />
+                      }
                     />
-                    <Route 
-                      path="/my-ai" 
+                    <Route
+                      path="/my-ai"
                       element={
-                        <MyAIChat onBack={() => navigate('/')} />
+                        <MyAIChat onBack={handleNavigateHome} />
                       } 
                     />
                     <Route
@@ -681,7 +705,7 @@ function AppContent() {
                       element={
                         <ScheduledTasksPage
                           onOpenSidebar={handleToggleSidebar}
-                          onRunPromptInChat={(prompt) => void handleStartTask(prompt)}
+                          onRunPromptInChat={handleRunPromptInChat}
                         />
                       }
                     />
@@ -701,10 +725,7 @@ function AppContent() {
             isOpen={isHistoryOpen} 
             onClose={closeWorkspacePanel}
             initialTab={historyInitialTab}
-            onSelectTask={(id) => {
-              setActivePanel(null);
-              navigate(`/task/${id}`);
-            }}
+            onSelectTask={handleHistorySelectTask}
           />
         </Suspense>
       )}
