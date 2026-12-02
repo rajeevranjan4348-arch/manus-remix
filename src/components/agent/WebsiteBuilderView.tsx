@@ -95,7 +95,9 @@ export function WebsiteBuilderView({
       <div className="h-14 bg-white/50 dark:bg-card/50 backdrop-blur px-6 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-4">
           <button 
+            type="button"
             onClick={onReset}
+            aria-label="Back to workspace"
             className="p-2 hover:bg-manus-soft rounded-full transition-colors"
           >
             <ArrowLeft size={20} />
@@ -112,6 +114,9 @@ export function WebsiteBuilderView({
             <>
               <div className="flex items-center gap-1 px-2 py-1 bg-white border border-border rounded-full">
                 <button
+                  type="button"
+                  aria-label="Desktop preview"
+                  aria-pressed={viewMode === 'desktop'}
                   onClick={() => setViewMode('desktop')}
                   className={cn(
                     "p-1.5 rounded-full transition-colors",
@@ -121,6 +126,9 @@ export function WebsiteBuilderView({
                   <Monitor size={14} />
                 </button>
                 <button
+                  type="button"
+                  aria-label="Mobile preview"
+                  aria-pressed={viewMode === 'mobile'}
                   onClick={() => setViewMode('mobile')}
                   className={cn(
                     "p-1.5 rounded-full transition-colors",

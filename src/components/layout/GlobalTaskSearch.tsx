@@ -204,7 +204,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
         aria-expanded={isOpen}
         title="Search past tasks (Ctrl/Cmd+K)"
       >
-        <Search size={19} strokeWidth={2.2} />
+        <Search size={20} />
       </button>
 
       {/* Desktop / Tablet Compact Search Input (md+) */}
@@ -237,7 +237,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
             aria-label="Clear search filters"
             title="Clear search"
           >
-            <X size={13} />
+            <X size={14} />
           </button>
         ) : (
           <kbd className="absolute right-2.5 text-[10px] font-mono text-[#888888] pointer-events-none select-none">
@@ -263,7 +263,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
             {/* Mobile Input inside dropdown */}
             <div className="md:hidden p-3 border-b border-[#E0E0E0] dark:border-[#262626]">
               <div className="relative flex items-center">
-                <Search size={15} className="absolute left-3 text-[#777777] pointer-events-none" />
+                <Search size={16} className="absolute left-3 text-[#777777] pointer-events-none" />
                 <input
                   ref={mobileInputRef}
                   type="text"
@@ -282,7 +282,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
                     className="absolute right-2.5 p-1 text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF]"
                     aria-label="Clear search"
                   >
-                    <X size={15} />
+                    <X size={16} />
                   </button>
                 )}
               </div>
@@ -293,7 +293,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
               {/* Date Filters */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#777777] shrink-0 mr-1">
-                  <Calendar size={11} />
+                  <Calendar size={12} />
                   Date
                 </span>
                 {DATE_FILTER_OPTIONS.map((opt) => {
@@ -327,7 +327,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
               {/* Tag Filters */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#777777] shrink-0 mr-1">
-                  <Tag size={11} />
+                  <Tag size={12} />
                   Tag
                 </span>
                 <button
@@ -368,12 +368,17 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
             {/* Results List */}
             <div className="max-h-[340px] overflow-y-auto divide-y divide-[#EFEFEF] dark:divide-[#1E1E1E]">
               {isLoading && tasks.length === 0 ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#777777]">
-                  <Loader2 size={14} className="animate-spin" />
-                  <span>Loading past tasks...</span>
+                <div className="py-4 px-4 space-y-2" aria-busy="true" aria-label="Loading past tasks">
+                  {[0, 1, 2].map((idx) => (
+                    <div key={idx} className="rounded-lg border border-border/50 bg-muted/20 animate-pulse p-2.5 space-y-1.5">
+                      <div className="h-2.5 w-2/5 rounded bg-muted" />
+                      <div className="h-2 w-4/5 rounded bg-muted/80" />
+                    </div>
+                  ))}
                 </div>
               ) : visibleResults.length === 0 ? (
                 <div className="py-10 px-4 text-center space-y-1.5">
+                  <Search size={20} className="mx-auto mb-1 text-muted-foreground/40" />
                   <p className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF]">
                     {hasActiveFilters ? 'No matching past tasks' : 'No saved tasks yet'}
                   </p>
@@ -418,7 +423,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
                           {item.task.title}
                         </span>
                         <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#777777] shrink-0 tabular-nums">
-                          <Clock size={10} />
+                          <Clock size={12} />
                           {formatRelativeDate(item.task.created_at)}
                         </span>
                       </div>
@@ -443,7 +448,7 @@ export function GlobalTaskSearch({ onSelectTask, onOpenHistory }: GlobalTaskSear
                         ))}
                         {hasNote && (
                           <span className="inline-flex items-center gap-0.5 text-[#000000] dark:text-[#FFFFFF] font-medium ml-auto">
-                            <FileText size={10} />
+                            <FileText size={12} />
                             Notes
                           </span>
                         )}

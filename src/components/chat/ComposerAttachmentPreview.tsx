@@ -78,25 +78,25 @@ export function AttachmentTypeIcon({
     case 'document':
       return (
         <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/18 text-sky-400">
-          <FileText size={iconSize} strokeWidth={2.2} />
+          <FileText size={iconSize} />
         </span>
       );
     case 'spreadsheet':
       return (
         <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/18 text-emerald-400">
-          <FileSpreadsheet size={iconSize} strokeWidth={2.2} />
+          <FileSpreadsheet size={iconSize} />
         </span>
       );
     case 'presentation':
       return (
         <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-orange-500/18 text-orange-400">
-          <Presentation size={iconSize} strokeWidth={2.2} />
+          <Presentation size={iconSize} />
         </span>
       );
     case 'code':
       return (
         <span className="inline-flex items-center gap-1 rounded-xl bg-violet-500/18 px-2 py-1 text-violet-300">
-          <Code2 size={compact ? 15 : 17} strokeWidth={2.3} />
+          <Code2 size={compact ? 15 : 17} />
           {codeLanguage && (
             <span className="text-[10px] font-bold tracking-wide">{codeLanguage}</span>
           )}
@@ -105,19 +105,19 @@ export function AttachmentTypeIcon({
     case 'audio':
       return (
         <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-pink-500/18 text-pink-400">
-          <FileAudio2 size={iconSize} strokeWidth={2.2} />
+          <FileAudio2 size={iconSize} />
         </span>
       );
     case 'video':
       return (
         <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/18 text-indigo-400">
-          <FileVideo2 size={iconSize} strokeWidth={2.2} />
+          <FileVideo2 size={iconSize} />
         </span>
       );
     default:
       return (
         <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-500/20 text-zinc-300">
-          <File size={iconSize} strokeWidth={2.2} />
+          <File size={iconSize} />
         </span>
       );
   }
@@ -185,7 +185,7 @@ export function ComposerAttachmentPreview({
                     title={`Remove ${item.name}`}
                     className="absolute right-1.5 top-1.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-all hover:bg-black/80 active:scale-90 cursor-pointer"
                   >
-                    <X size={13} strokeWidth={2.6} />
+                    <X size={14} />
                   </button>
 
                   {isImage && thumbUrl ? (
@@ -261,7 +261,7 @@ export function ComposerAttachmentPreview({
                         }}
                         className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[10.5px] font-semibold text-white hover:bg-white/25 cursor-pointer"
                       >
-                        <RotateCw size={10} />
+                        <RotateCw size={12} />
                         Retry
                       </button>
                     </div>
@@ -294,7 +294,7 @@ export function ComposerAttachmentPreview({
                 aria-label="Close image preview"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 active:scale-95 transition-all cursor-pointer"
               >
-                <X size={15} />
+                <X size={16} />
               </button>
             </div>
             <div className="flex items-center justify-center bg-black/40 p-2">
@@ -399,7 +399,7 @@ export function MessageAttachmentCards({
                 aria-label="Close image preview"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 active:scale-95 transition-all cursor-pointer"
               >
-                <X size={15} />
+                <X size={16} />
               </button>
             </div>
             <div className="flex items-center justify-center bg-black/40 p-2">

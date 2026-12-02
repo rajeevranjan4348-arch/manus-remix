@@ -403,6 +403,24 @@ function toLocalYmd(date: Date): string {
 }
 
 /**
+ * Normalizes a tag filter value into its canonical tag id.
+ * Returns null when no tag filter is applied.
+ */
+function normalizeSelectedTagFilter(selectedTag?: string): TaskTag | null {
+  if (!selectedTag || selectedTag === 'all') return null;
+  return normalizeClientTaskTags([selectedTag])[0] || (selectedTag as TaskTag);
+}
+
+/**
+ * True when the task carries the (already normalized) tag filter.
+ * Supports both canonical tags like 'Analysis' and display labels like 'Data Analysis'.
+ */
+function taskMatchesTagFilter(task: TaskHistoryItem, normalizedSelectedTag: TaskTag | null): boolean {
+  if (!normalizedSelectedTag) return true;
+  return resolveTaskTags(task).includes(normalizedSelectedTag);
+}
+
+/**
  * Filters past tasks by search query (name, title, prompt, content, summary, or date)
  * and date range presets/custom dates. Supports combined multi-token name + date queries
  * (e.g. "dashboard today", "oct 14 backend") and inline `date:` directives (e.g. "date:2026-10-14").
@@ -450,19 +468,14 @@ export function filterTasks(
 
   const effectiveDateFilter = inlineDatePreset || dateFilter;
 
-  const normalizedSelectedTag =
-    selectedTag && selectedTag !== 'all'
-      ? normalizeClientTaskTags([selectedTag])[0] || (selectedTag as TaskTag)
-      : null;
+  const normalizedSelectedTag = normalizeSelectedTagFilter(selectedTag);
 
   return tasks.filter(task => {
     const resolvedTags = resolveTaskTags(task);
 
     // Tag Filter (supports both canonical tags like 'Analysis' and display labels like 'Data Analysis')
-    if (normalizedSelectedTag) {
-      if (!resolvedTags.includes(normalizedSelectedTag)) {
-        return false;
-      }
+    if (normalizedSelectedTag && !resolvedTags.includes(normalizedSelectedTag)) {
+      return false;
     }
 
     const created = new Date(task.created_at || referenceDate);
@@ -663,6 +676,11 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     setScrollContainerEl(node);
   }, []);
   const pullStartRef = useRef<{ x: number; y: number } | null>(null);
+  // Library reload guards: collapse concurrent loads and ignore the event echo
+  // produced by the library sync this panel triggers itself.
+  const libraryLoadInFlightRef = useRef(false);
+  const libraryLoadQueuedRef = useRef(false);
+  const librarySyncEchoRef = useRef(false);
   const [pullDistancePx, setPullDistancePx] = useState(0);
   const [pullReady, setPullReady] = useState(false);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
@@ -794,6 +812,12 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     }
 
     const handleLibraryUpdate = () => {
+      // Ignore the echo of the library sync this panel just performed — the freshly
+      // synced items are already in state, so reloading would only duplicate work.
+      if (librarySyncEchoRef.current) {
+        librarySyncEchoRef.current = false;
+        return;
+      }
       loadLibraryData();
     };
     const handleTagsUpdate = () => {
@@ -831,7 +855,14 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     return () => window.removeEventListener('keydown', handleFocusShortcut);
   }, [isOpen]);
 
-  const loadLibraryData = async () => {
+  const loadLibraryData = async (): Promise<void> => {
+    // Collapse concurrent loads: a full reload reads every message of every
+    // conversation, so overlapping calls must never run side by side.
+    if (libraryLoadInFlightRef.current) {
+      libraryLoadQueuedRef.current = true;
+      return;
+    }
+    libraryLoadInFlightRef.current = true;
     setIsLoading(true);
     try {
       // 1. Pre-load all messages to build a quick content index for full-text task searching
@@ -912,7 +943,14 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
 
       // Automatically convert task artifacts & shared docs into Library items
       if (combined.length > 0) {
-        syncTasksToLibrary(combined);
+        // `syncTasksToLibrary` dispatches `manus_library_updated` synchronously; flag it
+        // so the listener above recognises the echo and does not reload the panel.
+        librarySyncEchoRef.current = true;
+        try {
+          syncTasksToLibrary(combined);
+        } finally {
+          librarySyncEchoRef.current = false;
+        }
         void autoTagSessionBatch(combined);
       }
 
@@ -943,7 +981,15 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
       console.error('Failed to load library', error);
       setLibraryItems(DEFAULT_LIBRARY_ITEMS);
     } finally {
-      setIsLoading(false);
+      libraryLoadInFlightRef.current = false;
+      if (libraryLoadQueuedRef.current) {
+        // A reload was requested while this one was running — run exactly one more
+        // afterwards so the newest data is never dropped.
+        libraryLoadQueuedRef.current = false;
+        void loadLibraryData();
+      } else {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -1409,13 +1455,23 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     }));
   }, [tasks, sessionSummaries, sessionTags]);
 
+  // Single source of truth for the search/date filtered list. `filterTasks` resolves
+  // tags and dates for every task, so it must run once per filter change — not twice.
+  const dateAndSearchFilteredTasks = useMemo(() => {
+    return filterTasks(tasksWithSummaries, searchQuery, dateFilter, startDate, endDate, new Date(), 'all');
+  }, [tasksWithSummaries, searchQuery, dateFilter, startDate, endDate]);
+
   const filteredTasks = useMemo(() => {
-    return filterTasks(tasksWithSummaries, searchQuery, dateFilter, startDate, endDate, new Date(), selectedTagFilter);
-  }, [tasksWithSummaries, searchQuery, dateFilter, startDate, endDate, selectedTagFilter]);
+    // The tag filter is a pure predicate on top of the date/search result, so it is
+    // applied here instead of running the whole filter pipeline a second time.
+    const normalizedSelectedTag = normalizeSelectedTagFilter(selectedTagFilter);
+    if (!normalizedSelectedTag) return dateAndSearchFilteredTasks;
+    return dateAndSearchFilteredTasks.filter(task => taskMatchesTagFilter(task, normalizedSelectedTag));
+  }, [dateAndSearchFilteredTasks, selectedTagFilter]);
 
   // Compute tag summaries for Tag Distribution based on active date range & search filter
   const inlineTagSummaries: TagSummaryMetric[] = useMemo(() => {
-    const dateFilteredTasks = filterTasks(tasksWithSummaries, searchQuery, dateFilter, startDate, endDate, new Date(), 'all');
+    const dateFilteredTasks = dateAndSearchFilteredTasks;
     const available = getAvailableTags();
     const counts: Record<TaskTag, number> = available.reduce((acc, t) => {
       acc[t] = 0;
@@ -1444,7 +1500,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
         color: getTagColorHex(tag),
       }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-  }, [tasksWithSummaries, sessionTags, searchQuery, dateFilter, startDate, endDate, visibleChartTags]);
+  }, [dateAndSearchFilteredTasks, sessionTags, visibleChartTags]);
 
   // Group task sessions either by inferred prompt category ('Coding', 'Research', 'Design', 'Data Analysis', ...)
   // or chronologically by date periods ('Today', 'This Week', 'Older')
@@ -1465,9 +1521,18 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
   }, [groupedTasks]);
 
   const topTagMetric = inlineTagSummaries[0];
-  const photosCount = libraryItems.filter(i => i.type === 'photo').length;
-  const videosCount = libraryItems.filter(i => i.type === 'video' || i.type === 'audio').length;
-  const filesCount = libraryItems.filter(i => i.type === 'doc' || i.type === 'graph').length;
+  // Single pass over the library items instead of three separate scans per render
+  const { photosCount, videosCount, filesCount } = useMemo(() => {
+    let photos = 0;
+    let videos = 0;
+    let files = 0;
+    for (const item of libraryItems) {
+      if (item.type === 'photo') photos++;
+      else if (item.type === 'video' || item.type === 'audio') videos++;
+      else if (item.type === 'doc' || item.type === 'graph') files++;
+    }
+    return { photosCount: photos, videosCount: videos, filesCount: files };
+  }, [libraryItems]);
 
   const handleHistorySwipeEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
     if (shouldDismissRightDrawerOnSwipe(info)) {
@@ -1540,7 +1605,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   aria-label="Close History & Library"
                   className="w-9 h-9 rounded-full border border-[#E0E0E0] dark:border-white/[0.12] bg-[#F2F2F2] dark:bg-[#141414] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center hover:bg-[#E8E8E8] dark:hover:bg-[#1F1F1F] active:scale-95 transition-all cursor-pointer shrink-0"
                 >
-                  <X size={15} />
+                  <X size={16} />
                 </button>
               </div>
             </div>
@@ -1583,7 +1648,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
             </div>
           )}
           {/* Compact 4 Statistic Cards */}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
               { id: 'sessions', label: 'Past Tasks', count: tasks.length },
               { id: 'photos', label: 'Photos', count: photosCount },
@@ -1653,7 +1718,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                     title="Clear search query"
                     aria-label="Clear search query"
                   >
-                    <X size={13} />
+                    <X size={14} />
                   </button>
                 ) : (
                   <kbd
@@ -1686,7 +1751,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                 aria-label="Filter by custom date range"
                 aria-expanded={showDateFilter || dateFilter === 'custom'}
               >
-                <Calendar size={15} />
+                <Calendar size={16} />
                 {(dateFilter !== 'all' || Boolean(startDate) || Boolean(endDate)) && (
                   <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-current" />
                 )}
@@ -1742,7 +1807,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
               >
                 <div className="flex items-center justify-between text-[11px] text-[#777777] font-medium px-0.5">
                   <span className="flex items-center gap-1">
-                    <Filter size={11} /> Custom Date Range
+                    <Filter size={12} /> Custom Date Range
                   </span>
                   {(dateFilter !== 'all' || searchQuery || startDate || endDate) && (
                     <button
@@ -1956,7 +2021,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                             {/* File Icon & Main Details */}
                             <div className="flex items-center gap-3 min-w-0 flex-1">
                               <div className={cn("w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-medium", typeBadge.bg, typeBadge.text)}>
-                                <TypeIcon size={17} />
+                                <TypeIcon size={18} />
                               </div>
 
                               <div className="min-w-0 flex-1 space-y-0.5">
@@ -1995,7 +2060,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                   className="p-1.5 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A] text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer"
                                   title={item.type === 'photo' ? 'View Photo' : 'Play Media'}
                                 >
-                                  {item.type === 'photo' ? <Eye size={15} /> : <Play size={15} />}
+                                  {item.type === 'photo' ? <Eye size={16} /> : <Play size={16} />}
                                 </button>
                               )}
 
@@ -2066,7 +2131,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                       className="p-2 rounded-full bg-[#FFFFFF] text-[#000000] shadow-md cursor-pointer"
                                       title="View Photo"
                                     >
-                                      <Eye size={15} />
+                                      <Eye size={16} />
                                     </button>
                                     <button
                                       type="button"
@@ -2075,13 +2140,13 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                       className="p-2 rounded-full bg-[#FFFFFF] text-[#000000] shadow-md cursor-pointer"
                                       title="Download Photo"
                                     >
-                                      <Download size={15} />
+                                      <Download size={16} />
                                     </button>
                                   </div>
                                 </div>
                               ) : item.type === 'video' ? (
                                 <div className="relative aspect-video rounded-lg bg-[#111111] flex items-center justify-center mb-2.5 overflow-hidden group border border-[#262626]">
-                                  <Film size={26} className="text-[#777777]" />
+                                  <Film size={28} className="text-[#777777]" />
                                   <div className="absolute top-2 left-2 flex items-center gap-1 z-10">
                                     <span className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold uppercase", typeBadge.bg, typeBadge.text)}>
                                       {typeBadge.label}
@@ -2091,10 +2156,11 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                     type="button"
                                     data-size="icon"
                                     onClick={() => setPreviewMedia(item)}
+                                    aria-label="Play media preview"
                                     className="absolute inset-0 flex items-center justify-center bg-black/40 group-hover:bg-black/60 transition-colors cursor-pointer"
                                   >
                                     <div className="w-10 h-10 rounded-full bg-[#FFFFFF] text-[#000000] flex items-center justify-center shadow-lg">
-                                      <Play size={17} className="ml-0.5" />
+                                      <Play size={18} className="ml-0.5" />
                                     </div>
                                   </button>
                                 </div>
@@ -2179,7 +2245,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                             ? "bg-[#000000] dark:bg-[#FFFFFF] border-[#000000] dark:border-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000]"
                             : "border-[#777777] bg-transparent"
                         )}>
-                          {selectedTaskIds.size === filteredTasks.length && filteredTasks.length > 0 && <Check size={11} strokeWidth={3} />}
+                          {selectedTaskIds.size === filteredTasks.length && filteredTasks.length > 0 && <Check size={12} />}
                         </div>
                         <span>
                           {selectedTaskIds.size === filteredTasks.length && filteredTasks.length > 0
@@ -2208,7 +2274,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                       >
                         {isBatchSummarizing ? (
                           <>
-                            <Loader2 size={11} className="animate-spin" />
+                            <Loader2 size={12} className="animate-spin" />
                             <span>
                               {batchSummaryProgress
                                 ? `${batchSummaryProgress.completed}/${batchSummaryProgress.total}`
@@ -2217,7 +2283,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                           </>
                         ) : (
                           <>
-                            <Sparkles size={11} />
+                            <Sparkles size={12} />
                             <span>Summarize ({selectedTaskIds.size})</span>
                           </>
                         )}
@@ -2230,7 +2296,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                         className="flex items-center gap-1 h-7 px-2.5 rounded-lg border border-[#000000] dark:border-[#FFFFFF] bg-[#FFFFFF] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] text-[11px] font-semibold cursor-pointer disabled:opacity-40"
                         title="Delete selected tasks"
                       >
-                        <Trash2 size={11} />
+                        <Trash2 size={12} />
                         <span>Delete ({selectedTaskIds.size})</span>
                       </button>
                       <button
@@ -2247,7 +2313,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                 ) : (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAFAFA] dark:bg-[#111111] border border-[#E0E0E0] dark:border-[#262626]">
                     <div className="flex items-center gap-1.5 text-xs text-[#777777] dark:text-[#888888] font-medium shrink-0">
-                      <Clock size={13} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
+                      <Clock size={14} className="text-[#000000] dark:text-[#FFFFFF] shrink-0" />
                       <span>
                         {searchQuery.trim() ? (
                           <>
@@ -2272,7 +2338,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                         >
                           {isBatchSummarizing ? (
                             <>
-                              <Loader2 size={11} className="animate-spin" />
+                              <Loader2 size={12} className="animate-spin" />
                               <span>
                                 {batchSummaryProgress
                                   ? `Summarizing ${batchSummaryProgress.completed}/${batchSummaryProgress.total}`
@@ -2281,7 +2347,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                             </>
                           ) : (
                             <>
-                              <Sparkles size={11} />
+                              <Sparkles size={12} />
                               <span>Summarize All</span>
                             </>
                           )}
@@ -2295,7 +2361,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                           className="flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] border border-[#E0E0E0] dark:border-[#262626] text-[11px] font-medium hover:border-[#000000] dark:hover:border-[#FFFFFF] transition-colors cursor-pointer shrink-0"
                           title="Select multiple tasks to summarize or delete"
                         >
-                          <CheckSquare size={11} />
+                          <CheckSquare size={12} />
                           <span>Select</span>
                         </button>
                       )}
@@ -2306,7 +2372,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                         className="flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] border border-[#E0E0E0] dark:border-[#262626] text-[11px] font-medium hover:border-[#000000] dark:hover:border-[#FFFFFF] transition-colors cursor-pointer shrink-0"
                         title="Export conversation history to JSON backup"
                       >
-                        <Download size={11} />
+                        <Download size={12} />
                         <span>Backup</span>
                       </button>
                       <button
@@ -2316,7 +2382,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                         className="flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] border border-[#E0E0E0] dark:border-[#262626] text-[11px] font-medium hover:border-[#000000] dark:hover:border-[#FFFFFF] transition-colors cursor-pointer shrink-0"
                         title="Restore conversations from a backup file"
                       >
-                        <Upload size={11} />
+                        <Upload size={12} />
                         <span>Recover</span>
                       </button>
                     </div>
@@ -2345,7 +2411,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                           className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-[#E0E0E0] dark:border-[#262626] bg-[#FFFFFF] dark:bg-[#171717] text-[10px] font-medium text-[#555555] dark:text-[#AAAAAA] hover:text-[#000000] dark:hover:text-[#FFFFFF] transition-colors cursor-pointer whitespace-nowrap"
                           title={showTagBars ? 'Hide category distribution' : 'Show category distribution'}
                         >
-                          <BarChart3 size={11} />
+                          <BarChart3 size={12} />
                           <span>{showTagBars ? 'Hide Stats' : 'Stats'}</span>
                         </button>
                       </div>
@@ -2606,13 +2672,13 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                 )}
                                 title={isSelected ? "Deselect task" : "Select task"}
                               >
-                                {isSelected && <Check size={11} strokeWidth={3} />}
+                                {isSelected && <Check size={12} />}
                               </div>
 
                               <div className="flex-1 min-w-0 space-y-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#F2F2F2] dark:bg-[#1A1A1A] text-[#000000] dark:text-[#FFFFFF] font-medium">
-                                    <MessageSquare animated={false} size={10} /> {((task as any).mode === 'work' || task.outputFormat === 'website' || Boolean(task.websiteName)) ? 'Work' : 'Chat'}
+                                    <MessageSquare animated={false} size={12} /> {((task as any).mode === 'work' || task.outputFormat === 'website' || Boolean(task.websiteName)) ? 'Work' : 'Chat'}
                                   </span>
                                   {resolvedTaskTags.map((tag: string) => {
                                     const style = getTagStyle(tag);
@@ -2648,7 +2714,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                         className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#000000] dark:text-[#FFFFFF] hover:underline cursor-pointer"
                                         title={collapsedSummaryIds[task.id] ? 'Show summary' : 'Hide summary'}
                                       >
-                                        <Sparkles size={11} className="shrink-0" />
+                                        <Sparkles size={12} className="shrink-0" />
                                         <span>AI Summary</span>
                                         <span className="text-[9px] text-[#777777] font-normal">
                                           ({collapsedSummaryIds[task.id] ? 'Expand' : 'Hide'})
@@ -2665,9 +2731,9 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                           aria-label="Copy summary"
                                         >
                                           {copiedSummaryId === task.id ? (
-                                            <Check size={11} />
+                                            <Check size={12} />
                                           ) : (
-                                            <Copy size={11} />
+                                            <Copy size={12} />
                                           )}
                                         </button>
                                         <button
@@ -2679,7 +2745,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                           title="Clear summary"
                                           aria-label="Clear summary"
                                         >
-                                          <X size={11} />
+                                          <X size={12} />
                                         </button>
                                       </div>
                                     </div>
@@ -2719,12 +2785,12 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                   >
                                     {isSummarizing ? (
                                       <>
-                                        <Loader2 size={11} className="animate-spin shrink-0" />
+                                        <Loader2 size={12} className="animate-spin shrink-0" />
                                         <span className="hidden sm:inline">Summarizing...</span>
                                       </>
                                     ) : (
                                       <>
-                                        <Sparkles size={11} className="shrink-0" />
+                                        <Sparkles size={12} className="shrink-0" />
                                         <span className="hidden sm:inline">Generate Summary</span>
                                       </>
                                     )}
@@ -2737,7 +2803,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                                     className="p-1.5 rounded-lg text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A] transition-colors cursor-pointer"
                                     title="Delete session"
                                   >
-                                    <Trash2 size={13} />
+                                    <Trash2 size={14} />
                                   </button>
                                 </div>
                               )}
@@ -2826,6 +2892,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
                   type="button"
                   data-size="icon"
                   onClick={() => setPreviewMedia(null)}
+                  aria-label="Close preview"
                   className="p-1 rounded-lg hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A] text-[#777777]"
                 >
                   <X size={18} />
@@ -2949,7 +3016,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
               >
                 {isBulkDeleting ? (
                   <>
-                    <Loader2 size={13} className="animate-spin" />
+                    <Loader2 size={14} className="animate-spin" />
                     <span>Deleting {selectedTaskIds.size}...</span>
                   </>
                 ) : (

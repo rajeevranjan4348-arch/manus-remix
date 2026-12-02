@@ -27,7 +27,6 @@ import {
   Compass,
   Pin,
   PinOff,
-  Loader2,
 } from 'lucide-react';
 import {
   MessageSquarePlus,
@@ -319,8 +318,19 @@ export const Sidebar = React.memo(function Sidebar({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressTriggeredRef = useRef(false);
+  // Reload guards: collapse overlapping task reloads and discard stale responses
+  const loadTasksInFlightRef = useRef(false);
+  const loadTasksQueuedRef = useRef(false);
+  const loadTasksRequestIdRef = useRef(0);
+  // Debounced timer for chat/task database events (fires on every persisted message)
+  const tasksReloadTimerRef = useRef<number | null>(null);
+  // Deferred focus timer for the conversation search input
+  const searchFocusTimerRef = useRef<number | null>(null);
 
   const { isAuthenticated, user } = useBlinkAuth();
+  // Stable primitive identity for the signed-in blink user. The auth context hands back a
+  // fresh `user` object on every render, which used to re-trigger the whole task reload.
+  const blinkUserId = user?.id ?? null;
   const { user: fbUser, signInWithGoogle } = useFirebase();
   const { resolvedTheme } = useTheme();
   const navigate = useNavigate();
@@ -333,7 +343,17 @@ export const Sidebar = React.memo(function Sidebar({
     setProjects(getProjects());
   }, []);
 
-  const loadTasks = useCallback(async () => {
+  const loadTasks = useCallback(async (): Promise<void> => {
+    // Never run two loads concurrently: a burst of `chat_db_updated` events would
+    // otherwise start several overlapping 200-item + title-repair reads at once.
+    if (loadTasksInFlightRef.current) {
+      loadTasksQueuedRef.current = true;
+      return;
+    }
+    loadTasksInFlightRef.current = true;
+    const requestId = ++loadTasksRequestIdRef.current;
+    const isStaleRequest = () => loadTasksRequestIdRef.current !== requestId;
+
     setIsLoadingTasks(true);
     try {
       const [localConvsResult, blinkTasksResult, firestoreConvsResult] = await Promise.allSettled([
@@ -423,6 +443,8 @@ export const Sidebar = React.memo(function Sidebar({
       const sorted = Array.from(mergedById.values()).sort(
         (a, b) => getTaskSortTimestamp(b) - getTaskSortTimestamp(a)
       );
+      // Stale-response guard: a slower earlier load must never overwrite a newer result
+      if (isStaleRequest()) return;
       setTasks(sorted);
 
       // Repair any stored conversations whose title leaked a system prompt or contains raw Markdown
@@ -470,14 +492,25 @@ export const Sidebar = React.memo(function Sidebar({
     } catch (error) {
       console.error('Failed to load conversations', error);
     } finally {
-      setIsLoadingTasks(false);
+      loadTasksInFlightRef.current = false;
+      if (loadTasksQueuedRef.current) {
+        // A reload was requested while this one was running — run exactly one more
+        // afterwards so the newest data is never dropped.
+        loadTasksQueuedRef.current = false;
+        void loadTasks();
+      } else if (!isStaleRequest()) {
+        setIsLoadingTasks(false);
+      }
     }
   }, [fbUser]);
 
+  // `activeTaskId` is intentionally NOT a dependency: it only drives the active-row
+  // highlight (rendered straight from the prop) and every mutation of the listed data is
+  // already broadcast through `chat_db_updated` / `manus_tasks_updated`.
   useEffect(() => {
     void loadTasks();
     loadProjects();
-  }, [isAuthenticated, user, fbUser, activeTaskId, loadTasks, loadProjects]);
+  }, [isAuthenticated, blinkUserId, fbUser, loadTasks, loadProjects]);
 
   useEffect(() => {
     const syncPinned = () => setPinnedConversationIds(getPinnedConversationIds());
@@ -491,7 +524,18 @@ export const Sidebar = React.memo(function Sidebar({
 
   useEffect(() => {
     const handleProjectsUpdated = () => loadProjects();
-    const handleChatDbUpdated = () => void loadTasks();
+    // `chat_db_updated` fires on every persisted message (and `manus_tasks_updated` on
+    // every task write), so a busy chat would otherwise trigger a full 200-item +
+    // 30-message reload per save. Debounce the reload into a single trailing call.
+    const handleChatDbUpdated = () => {
+      if (tasksReloadTimerRef.current !== null) {
+        window.clearTimeout(tasksReloadTimerRef.current);
+      }
+      tasksReloadTimerRef.current = window.setTimeout(() => {
+        tasksReloadTimerRef.current = null;
+        void loadTasks();
+      }, 300);
+    };
     window.addEventListener('manus_projects_updated', handleProjectsUpdated);
     window.addEventListener('chat_db_updated', handleChatDbUpdated);
     window.addEventListener('manus_tasks_updated', handleChatDbUpdated);
@@ -499,6 +543,10 @@ export const Sidebar = React.memo(function Sidebar({
       window.removeEventListener('manus_projects_updated', handleProjectsUpdated);
       window.removeEventListener('chat_db_updated', handleChatDbUpdated);
       window.removeEventListener('manus_tasks_updated', handleChatDbUpdated);
+      if (tasksReloadTimerRef.current !== null) {
+        window.clearTimeout(tasksReloadTimerRef.current);
+        tasksReloadTimerRef.current = null;
+      }
     };
   }, [loadProjects, loadTasks]);
 
@@ -507,9 +555,17 @@ export const Sidebar = React.memo(function Sidebar({
   }, [searchQuery, activeProjectId]);
 
   useEffect(() => {
-    if (isSearchOpen) {
-      window.setTimeout(() => searchInputRef.current?.focus(), 60);
-    }
+    if (!isSearchOpen) return;
+    searchFocusTimerRef.current = window.setTimeout(() => {
+      searchFocusTimerRef.current = null;
+      searchInputRef.current?.focus();
+    }, 60);
+    return () => {
+      if (searchFocusTimerRef.current !== null) {
+        window.clearTimeout(searchFocusTimerRef.current);
+        searchFocusTimerRef.current = null;
+      }
+    };
   }, [isSearchOpen]);
 
   const clearLongPressTimer = useCallback(() => {
@@ -1200,7 +1256,7 @@ export const Sidebar = React.memo(function Sidebar({
           {isPinnedRow ? (
             <MessageSquare
               size={18}
-              strokeWidth={1.9}
+              strokeWidth={2}
               className={cn(
                 'manus-icon-spring shrink-0 transition-colors',
                 isActive
@@ -1230,7 +1286,7 @@ export const Sidebar = React.memo(function Sidebar({
               title="Chat options"
               aria-label="Chat options"
             >
-              <MoreHorizontal size={17} strokeWidth={2.2} />
+              <MoreHorizontal size={18} strokeWidth={2.25} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -1248,12 +1304,12 @@ export const Sidebar = React.memo(function Sidebar({
             >
               {isPinnedRow ? (
                 <>
-                  <PinOff size={15} strokeWidth={2} />
+                  <PinOff size={16} />
                   <span>Unpin</span>
                 </>
               ) : (
                 <>
-                  <Pin size={15} strokeWidth={2} />
+                  <Pin size={16} />
                   <span>Pin chat</span>
                 </>
               )}
@@ -1263,7 +1319,7 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={(e) => handleStartRename(task.id, e as any, title)}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Edit3 size={15} strokeWidth={2} />
+              <Edit3 size={16} strokeWidth={2} />
               <span>Rename</span>
             </DropdownMenuItem>
 
@@ -1271,14 +1327,14 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => void handleShareSession(task)}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Share2 size={15} strokeWidth={2} />
+              <Share2 size={16} strokeWidth={2} />
               <span>Share</span>
             </DropdownMenuItem>
 
             {projects.length > 0 ? (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2">
-                  <FolderPlus size={15} strokeWidth={2} />
+                  <FolderPlus size={16} />
                   <span>Add to project</span>
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent
@@ -1294,7 +1350,7 @@ export const Sidebar = React.memo(function Sidebar({
                     >
                       <span className="truncate">{project.name}</span>
                       {task.projectId === project.id && (
-                        <Check size={14} strokeWidth={2.5} className="text-[#3366F5]" />
+                        <Check size={14} className="text-[#3366F5]" />
                       )}
                     </DropdownMenuItem>
                   ))}
@@ -1313,7 +1369,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => startProjectCreationForTask(task.id)}
                 className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
               >
-                <FolderPlus size={15} strokeWidth={2} />
+                <FolderPlus size={16} />
                 <span>Add to project</span>
               </DropdownMenuItem>
             )}
@@ -1322,7 +1378,7 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={handleOpenPrivacySettings}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Shield size={15} strokeWidth={2} />
+              <Shield size={16} />
               <span>Privacy</span>
             </DropdownMenuItem>
 
@@ -1332,21 +1388,21 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => void handleExportSession(task, 'pdf')}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <FileText size={15} strokeWidth={2} />
+              <FileText size={16} />
               <span>Export as PDF</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => void handleExportSession(task, 'markdown')}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <FileCode size={15} strokeWidth={2} />
+              <FileCode size={16} />
               <span>Export as Markdown</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => void handleExportSession(task, 'docx')}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <FileType size={15} strokeWidth={2} />
+              <FileType size={16} />
               <span>Export as DOCX</span>
             </DropdownMenuItem>
 
@@ -1356,14 +1412,14 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={() => handleMobileSelect(() => navigate(`/task/${task.id}`))}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <ExternalLink size={15} strokeWidth={2} />
+              <ExternalLink size={16} />
               <span>Open chat</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={(e) => handleCopyTaskId(task.id, e as any)}
               className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
             >
-              <Copy size={15} strokeWidth={2} />
+              <Copy size={16} strokeWidth={2} />
               <span>Copy Chat ID</span>
             </DropdownMenuItem>
 
@@ -1372,7 +1428,7 @@ export const Sidebar = React.memo(function Sidebar({
               onClick={(e) => handleDeleteTask(task.id, e as any, title)}
               className="flex items-center gap-2.5 text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-300 focus:bg-red-500/10 cursor-pointer text-xs rounded-lg py-2"
             >
-              <Trash2 size={15} strokeWidth={2} />
+              <Trash2 size={16} strokeWidth={2} />
               <span>Delete</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -1480,7 +1536,7 @@ export const Sidebar = React.memo(function Sidebar({
                             : 'text-[#666666] hover:bg-black/[0.06] hover:text-[#141414] dark:text-[#9B9B9B] dark:hover:bg-white/[0.08] dark:hover:text-white'
                         )}
                       >
-                        <MessageSquare size={18} strokeWidth={1.9} />
+                        <MessageSquare size={18} strokeWidth={2} />
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="right" className="max-w-xs">
@@ -1652,7 +1708,7 @@ export const Sidebar = React.memo(function Sidebar({
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
             >
-              <PanelLeft size={19} strokeWidth={2} />
+              <PanelLeft size={20} strokeWidth={2} />
             </button>
 
             <button
@@ -1677,7 +1733,7 @@ export const Sidebar = React.memo(function Sidebar({
               )}
             >
               {isSearchOpen ? (
-                <X size={20} strokeWidth={2.2} />
+                <X size={20} />
               ) : (
                 <Search size={20} strokeWidth={2} />
               )}
@@ -1689,7 +1745,7 @@ export const Sidebar = React.memo(function Sidebar({
         {isSearchOpen && (
           <div className="shrink-0 px-4 pb-3 animate-in fade-in slide-in-from-top-1 duration-150">
             <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-white dark:bg-[#2B2B2B] border border-black/[0.1] dark:border-white/[0.12] focus-within:border-black/30 dark:focus-within:border-white/25 rounded-2xl transition-colors">
-              <Search size={17} strokeWidth={2} className="text-[#737373] dark:text-[#9B9B9B] shrink-0" />
+              <Search size={18} strokeWidth={2} className="text-[#737373] dark:text-[#9B9B9B] shrink-0" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -1706,7 +1762,7 @@ export const Sidebar = React.memo(function Sidebar({
                   className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] -m-2 sm:m-0 rounded-full text-[#737373] hover:text-[#141414] hover:bg-black/10 dark:text-[#9B9B9B] dark:hover:text-white dark:hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
                   aria-label="Clear search"
                 >
-                  <X size={15} strokeWidth={2.2} />
+                  <X size={16} />
                 </button>
               )}
             </div>
@@ -1807,8 +1863,7 @@ export const Sidebar = React.memo(function Sidebar({
                             )}
                           >
                             <Clock
-                              size={26}
-                              strokeWidth={1.85}
+                              size={28}
                               className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
                             />
                             <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-[#141414] dark:text-white flex-1 text-left">
@@ -1840,7 +1895,7 @@ export const Sidebar = React.memo(function Sidebar({
                             )}
                           >
                             <PluginCircleIcon
-                              size={26}
+                              size={28}
                               strokeWidth={1.9}
                               className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
                             />
@@ -1887,7 +1942,7 @@ export const Sidebar = React.memo(function Sidebar({
                                   )}
                                 >
                                   <IconComp
-                                    size={17}
+                                    size={18}
                                     strokeWidth={1.9}
                                     className="shrink-0 text-[#666666] dark:text-[#BDBDBD]"
                                   />
@@ -1908,7 +1963,7 @@ export const Sidebar = React.memo(function Sidebar({
                                       title="Project options"
                                       aria-label="Project options"
                                     >
-                                      <MoreHorizontal size={15} strokeWidth={2.2} />
+                                      <MoreHorizontal size={16} strokeWidth={2.25} />
                                     </button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent
@@ -1921,7 +1976,7 @@ export const Sidebar = React.memo(function Sidebar({
                                       onClick={() => setSelectedProjectView(proj)}
                                       className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
                                     >
-                                      <FolderKanban size={15} strokeWidth={2} />
+                                      <FolderKanban size={16} />
                                       <span>View Details</span>
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
@@ -1931,7 +1986,7 @@ export const Sidebar = React.memo(function Sidebar({
                                       }}
                                       className="flex items-center gap-2 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
                                     >
-                                      <Edit3 size={15} strokeWidth={2} />
+                                      <Edit3 size={16} strokeWidth={2} />
                                       <span>Edit Project</span>
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator className="bg-black/[0.08] dark:bg-white/[0.08]" />
@@ -1939,7 +1994,7 @@ export const Sidebar = React.memo(function Sidebar({
                                       onClick={() => setProjectToDelete(proj)}
                                       className="flex items-center gap-2 text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-300 focus:bg-red-500/10 cursor-pointer text-xs rounded-lg py-2"
                                     >
-                                      <Trash2 size={15} strokeWidth={2} />
+                                      <Trash2 size={16} strokeWidth={2} />
                                       <span>Delete Project</span>
                                     </DropdownMenuItem>
                                   </DropdownMenuContent>
@@ -1959,7 +2014,7 @@ export const Sidebar = React.memo(function Sidebar({
                             }}
                             className="manus-touch-target w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 text-[14px] text-[#555555] hover:text-[#141414] hover:bg-black/[0.05] dark:text-[#BDBDBD] dark:hover:text-white dark:hover:bg-white/[0.06] rounded-xl transition-colors cursor-pointer font-medium"
                           >
-                            <Plus size={16} strokeWidth={2.2} className="text-[#141414] dark:text-white" />
+                            <Plus size={16} strokeWidth={2.25} className="text-[#141414] dark:text-white" />
                             <span>New project</span>
                           </button>
                         </div>
@@ -1983,7 +2038,7 @@ export const Sidebar = React.memo(function Sidebar({
                   title="Clear project filter"
                   aria-label="Clear project filter"
                 >
-                  <X size={14} strokeWidth={2.2} />
+                  <X size={14} />
                 </button>
               </div>
             </div>
@@ -2027,9 +2082,16 @@ export const Sidebar = React.memo(function Sidebar({
             )}
 
             {isLoadingTasks && tasks.length === 0 && (
-              <div className="px-3 py-6 flex items-center justify-center gap-2 text-xs text-[#6B6B6B] dark:text-[#8E8E8E]">
-                <Loader2 size={14} className="animate-spin" />
-                <span>Loading chats...</span>
+              <div className="px-3 py-4 space-y-2" aria-busy="true" aria-label="Loading chats">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx} className="flex items-center gap-2.5 animate-pulse">
+                    <div className="h-7 w-7 shrink-0 rounded-lg bg-black/[0.06] dark:bg-white/[0.07]" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="h-2.5 w-3/5 rounded bg-black/[0.07] dark:bg-white/[0.09]" />
+                      <div className="h-2 w-2/5 rounded bg-black/[0.05] dark:bg-white/[0.06]" />
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -2066,7 +2128,7 @@ export const Sidebar = React.memo(function Sidebar({
             onClick={() => handleMobileSelect(handleStartNewChat)}
             className="manus-touch-target min-w-[44px] min-h-[44px] h-[52px] px-7 rounded-full bg-[#3366F5] hover:bg-[#2958E0] active:scale-[0.97] text-white font-semibold text-[16px] tracking-[-0.01em] inline-flex items-center justify-center gap-2.5 shadow-[0_6px_18px_rgba(51,102,245,0.28)] hover:shadow-[0_8px_22px_rgba(51,102,245,0.38)] transition-[background-color,transform,box-shadow] duration-200 cursor-pointer"
           >
-            <MessageSquarePlus size={20} strokeWidth={2.1} className="shrink-0" />
+            <MessageSquarePlus size={20} strokeWidth={2} className="shrink-0" />
             <span>Chat</span>
           </button>
 
@@ -2138,7 +2200,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => handleMobileSelect(handleOpenCustomizeNavigation)}
                 className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
               >
-                <SlidersHorizontal size={16} strokeWidth={2} className="shrink-0" />
+                <SlidersHorizontal size={16} className="shrink-0" />
                 <span>Personalization</span>
               </DropdownMenuItem>
 
@@ -2147,7 +2209,7 @@ export const Sidebar = React.memo(function Sidebar({
                 onClick={() => handleMobileSelect(handleOpenTagAnalyticsNavigation)}
                 className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 transition-colors"
               >
-                <BarChart3 size={16} strokeWidth={2} className="shrink-0" />
+                <BarChart3 size={16} className="shrink-0" />
                 <span>Tag Analytics</span>
               </DropdownMenuItem>
 
@@ -2158,7 +2220,7 @@ export const Sidebar = React.memo(function Sidebar({
                     onClick={() => signInWithGoogle()}
                     className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 font-medium"
                   >
-                    <Cloud size={16} strokeWidth={2} className="shrink-0" />
+                    <Cloud size={16} className="shrink-0" />
                     <span>Sign in with Google</span>
                   </DropdownMenuItem>
                 </>

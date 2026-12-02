@@ -65,49 +65,49 @@ function PluginIconBadge({ iconKey }: { iconKey: PluginIconKey }) {
   const iconClass = 'h-[18px] w-[18px] shrink-0';
   switch (iconKey) {
     case 'gmail':
-      return <Mail className={iconClass} strokeWidth={2.1} />;
+      return <Mail className={iconClass} />;
     case 'calendar':
-      return <Calendar className={iconClass} strokeWidth={2.1} />;
+      return <Calendar className={iconClass} />;
     case 'drive':
-      return <HardDrive className={iconClass} strokeWidth={2.1} />;
+      return <HardDrive className={iconClass} />;
     case 'docs':
-      return <FileText className={iconClass} strokeWidth={2.1} />;
+      return <FileText className={iconClass} />;
     case 'sheets':
-      return <FileSpreadsheet className={iconClass} strokeWidth={2.1} />;
+      return <FileSpreadsheet className={iconClass} />;
     case 'slides':
-      return <Presentation className={iconClass} strokeWidth={2.1} />;
+      return <Presentation className={iconClass} />;
     case 'tasks':
-      return <CheckSquare className={iconClass} strokeWidth={2.1} />;
+      return <CheckSquare className={iconClass} />;
     case 'forms':
-      return <FileCheck className={iconClass} strokeWidth={2.1} />;
+      return <FileCheck className={iconClass} />;
     case 'contacts':
-      return <Contact className={iconClass} strokeWidth={2.1} />;
+      return <Contact className={iconClass} />;
     case 'chat':
-      return <MessageCircle className={iconClass} strokeWidth={2.1} />;
+      return <MessageCircle className={iconClass} />;
     case 'meet':
-      return <Video className={iconClass} strokeWidth={2.1} />;
+      return <Video className={iconClass} />;
     case 'keep':
-      return <StickyNote className={iconClass} strokeWidth={2.1} />;
+      return <StickyNote className={iconClass} />;
     case 'web_search':
-      return <Globe className={iconClass} strokeWidth={2.1} />;
+      return <Globe className={iconClass} />;
     case 'code_sandbox':
-      return <Terminal className={iconClass} strokeWidth={2.1} />;
+      return <Terminal className={iconClass} />;
     case 'charts':
-      return <BarChart2 className={iconClass} strokeWidth={2.1} />;
+      return <BarChart2 className={iconClass} />;
     case 'figma':
-      return <Figma className={iconClass} strokeWidth={2.1} />;
+      return <Figma className={iconClass} />;
     case 'github':
-      return <Github className={iconClass} strokeWidth={2.1} />;
+      return <Github className={iconClass} />;
     case 'notion':
-      return <FileText className={iconClass} strokeWidth={2.1} />;
+      return <FileText className={iconClass} />;
     case 'slack':
-      return <MessageCircle className={iconClass} strokeWidth={2.1} />;
+      return <MessageCircle className={iconClass} />;
     case 'voice':
-      return <AudioLines className={iconClass} strokeWidth={2.1} />;
+      return <AudioLines className={iconClass} />;
     case '3d':
-      return <Box className={iconClass} strokeWidth={2.1} />;
+      return <Box className={iconClass} />;
     default:
-      return <Plug className={iconClass} strokeWidth={2.1} />;
+      return <Plug className={iconClass} />;
   }
 }
 
@@ -445,7 +445,7 @@ export function AttachmentMenu({
                       <span className="inline-flex h-2 w-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
                     ) : selected ? (
                       <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111] shrink-0">
-                        <Check size={12} strokeWidth={3} />
+                        <Check size={12} />
                       </span>
                     ) : null}
                   </button>
@@ -506,7 +506,7 @@ export function AttachmentMenu({
                         <span className="inline-flex items-center gap-1.5 shrink-0">
                           {isAttached ? (
                             <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111]">
-                              <Check size={12} strokeWidth={3} />
+                              <Check size={12} />
                             </span>
                           ) : (
                             <span
@@ -542,7 +542,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                  <PhoneCall size={17} strokeWidth={2.2} />
+                  <PhoneCall size={18} />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Voice call</span>
@@ -559,7 +559,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <Camera size={17} strokeWidth={2.2} />
+                  <Camera size={18} />
                 </div>
                 <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Camera</span>
               </button>
@@ -574,7 +574,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <MonitorUp size={17} strokeWidth={2.2} />
+                  <MonitorUp size={18} />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Live screen share</span>
@@ -593,7 +593,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <AudioLines size={17} strokeWidth={2.2} />
+                  <AudioLines size={18} />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Live transcribe</span>
@@ -611,7 +611,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <Image size={17} strokeWidth={2.2} />
+                  <Image size={18} />
                 </div>
                 <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Photos</span>
               </button>
@@ -626,7 +626,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform text-[#000000] dark:text-[#FFFFFF]">
-                  <Paperclip size={17} strokeWidth={2.2} />
+                  <Paperclip size={18} strokeWidth={2.25} />
                 </div>
                 <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Files</span>
               </button>
@@ -654,7 +654,7 @@ export function AttachmentMenu({
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-[#F2F2F2] dark:bg-white/[0.08] text-[#000000] dark:text-[#FFFFFF] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                  <Plug size={17} strokeWidth={2.2} className="text-[#000000] dark:text-[#FFFFFF]" />
+                  <Plug size={18} className="text-[#000000] dark:text-[#FFFFFF]" />
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-semibold text-[14.5px] text-[#000000] dark:text-[#FFFFFF] tracking-tight">Connectors</span>

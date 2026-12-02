@@ -16,6 +16,7 @@ import { getSettings } from '@/lib/settingsStore';
 import { getFirebaseAuthorizationHeader } from '@/lib/firebaseAuthorization';
 import { speakCleanHumanVoice } from '@/lib/speechSynthesis';
 import { hasActiveTextSelection } from '@/lib/clipboard';
+import { createAdaptiveStreamBatcher } from '@/lib/performanceEngine';
 import { auth } from '@/lib/firebase';
 import {
   longTermMemory,
@@ -190,12 +191,23 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const isUserTouchingMainRef = useRef(false);
   const isSubmittingRef = useRef(false);
   const submitTapGuardRef = useRef(createActionTapGuard(400));
+  // Only one scroll animation frame may be pending at a time — during streaming the
+  // previous implementation queued a fresh rAF for every single token.
+  const scrollRafPendingRef = useRef<{ force: boolean } | null>(null);
 
   const scrollToBottom = (force = false) => {
+    if (scrollRafPendingRef.current) {
+      // A frame is already queued — promote it to a forced scroll if one is requested.
+      if (force) scrollRafPendingRef.current.force = true;
+      return;
+    }
+    const pending = { force };
+    scrollRafPendingRef.current = pending;
     requestAnimationFrame(() => {
+      scrollRafPendingRef.current = null;
       const el = mainRef.current;
       if (!el || hasActiveTextSelection(el)) return;
-      if (!force && (userScrolledUpRef.current || isUserTouchingMainRef.current)) return;
+      if (!pending.force && (userScrolledUpRef.current || isUserTouchingMainRef.current)) return;
       el.scrollTop = el.scrollHeight;
     });
   };
@@ -649,6 +661,16 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
 
     let accumulated = '';
     let responseModel: ResponseModelMetadata | null = null;
+    // Coalesce the raw SSE token deltas into frame-budgeted React commits. The first
+    // token still commits immediately, so time-to-first-token is unchanged.
+    const streamBatcher = createAdaptiveStreamBatcher<string>((batchedText) => {
+      if (activeRequestIdRef.current !== reqId) return;
+      setMessages(prev => {
+        const next = [...prev];
+        next[next.length - 1] = { role: 'assistant', content: batchedText, responseModel: responseModel || undefined };
+        return next;
+      });
+    });
     try {
       const activeUserId = auth?.currentUser?.uid || 'usr_manus_default';
       const captureRes = await longTermMemory.captureFromUserMessage({
@@ -770,12 +792,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
           const deltaText = parsed.textDelta ?? parsed.delta ?? parsed.content ?? '';
           if (deltaText && parsed.type !== 'finish') {
             accumulated += String(deltaText);
-            setMessages(prev => {
-              if (activeRequestIdRef.current !== reqId) return prev;
-              const next = [...prev];
-              next[next.length - 1] = { role: 'assistant', content: accumulated, responseModel: responseModel || undefined };
-              return next;
-            });
+            streamBatcher.schedule(accumulated);
             scrollToBottom();
           } else if (parsed.type === 'error' && parsed.error && !accumulated) {
             accumulated = String(parsed.error);
@@ -830,6 +847,8 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         }
       }
     } catch (err) {
+      // Preserve any coalesced content that was still pending when the stream failed
+      streamBatcher.flushNow();
       if (activeRequestIdRef.current === reqId && !accumulated.trim()) {
         setMessages(prev => {
           const next = [...prev];
@@ -841,6 +860,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         });
       }
     } finally {
+      streamBatcher.cancel();
       isSubmittingRef.current = false;
       if (inactivityTimerId !== null) clearTimeout(inactivityTimerId);
       if (abortControllerRef.current === controller) {
@@ -856,7 +876,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const showWelcome = messages.length === 0;
 
   return (
-    <div className="h-screen h-[100dvh] h-[var(--app-viewport-height,100dvh)] flex flex-col overflow-hidden bg-background text-foreground antialiased font-sans">
+    <div className="h-[var(--app-viewport-height,100dvh)] flex flex-col overflow-hidden bg-background text-foreground antialiased font-sans">
       {/* Header */}
       <header
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
@@ -964,7 +984,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                               title="Message actions"
                               aria-label="Message actions"
                             >
-                              <MoreVertical size={13} />
+                              <MoreVertical size={14} />
                             </button>
                           </div>
                         )}
@@ -1057,7 +1077,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
           data-listening={isListening ? 'true' : 'false'}
           data-video-search-trigger={isListening && isVideoSearchTriggerActive ? 'true' : 'false'}
           data-generating={isGenerating ? 'true' : 'false'}
-          className="manus-input-container max-w-[760px] mx-auto flex flex-col gap-2 border border-[#E4E4E4] dark:border-white/[0.12] rounded-[24px] px-3.5 py-2 bg-[#FFFFFF] dark:bg-[#171717] shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:shadow-[0_10px_28px_-12px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] focus-within:border-[#C8C8C8] dark:focus-within:border-white/25 transition-[border-color,box-shadow] duration-200"
+          className="manus-input-container max-w-[760px] mx-auto flex flex-col gap-2 border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2 bg-[#FFFFFF] dark:bg-[#171717] shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:shadow-[0_10px_28px_-12px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.04)] focus-within:border-[#C8C8C8] dark:focus-within:border-white/25 transition-[border-color,box-shadow] duration-200"
         >
           {editingTarget && (
             <MessageEditController
@@ -1120,7 +1140,11 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                   : 'text-muted-foreground hover:text-foreground hover:bg-neutral-200/60 dark:hover:bg-neutral-800'
               }`}
             >
-              {isListening ? <MicOff size={19} /> : <Mic size={19} />}
+              {isListening ? (
+                <MicOff size={20} className="manus-icon-swap-in" />
+              ) : (
+                <Mic size={20} className="manus-icon-swap-in" />
+              )}
             </button>
 
             <DynamicComposerActionButton

@@ -358,7 +358,7 @@ export function EditorialImageMosaic({
           <button
             type="button"
             onClick={() => setLightboxIndex(0)}
-            className="group relative col-span-7 h-[200px] sm:h-[256px] overflow-hidden bg-[#ECECEC] dark:bg-[#171717] focus:outline-none cursor-pointer"
+            className="group relative col-span-12 sm:col-span-7 h-[200px] sm:h-[256px] overflow-hidden bg-[#ECECEC] dark:bg-[#171717] focus:outline-none cursor-pointer"
             aria-label={`View image: ${displayImages[0].title || subjectLabel || 'Visual reference'}`}
           >
             {!loadedIds[displayImages[0].id] && (
@@ -386,7 +386,7 @@ export function EditorialImageMosaic({
             </span>
           </button>
 
-          <div className="col-span-5 flex flex-col gap-1.5 sm:gap-2 h-[200px] sm:h-[256px]">
+          <div className="col-span-12 sm:col-span-5 flex flex-col gap-1.5 sm:gap-2 h-[200px] sm:h-[256px]">
             {[displayImages[1], displayImages[2]].map((img, subIdx) => {
               const realIdx = subIdx + 1;
               return (
@@ -489,7 +489,7 @@ export function EditorialImageMosaic({
             )}
           />
           <span className="absolute bottom-2.5 right-2.5 p-1.5 rounded-full bg-black/55 text-white opacity-0 group-hover:opacity-100 transition-opacity">
-            <Maximize2 size={13} />
+            <Maximize2 size={14} />
           </span>
         </button>
       )}
@@ -509,7 +509,7 @@ export function EditorialImageMosaic({
               className="shrink-0 inline-flex items-center gap-1 font-mono text-[10px] opacity-80 hover:opacity-100 hover:underline underline-offset-2"
             >
               <span>{singleImageSource.sourceName}</span>
-              <ExternalLink size={9} />
+              <ExternalLink size={12} />
             </a>
           )}
         </div>
@@ -587,7 +587,7 @@ export function EditorialImageMosaic({
                   className="inline-flex items-center gap-1 shrink-0 text-white/85 hover:text-white underline underline-offset-2"
                 >
                   <span>{activeLightboxSource.sourceName}</span>
-                  <ExternalLink size={11} />
+                  <ExternalLink size={12} />
                 </a>
               )}
             </div>
