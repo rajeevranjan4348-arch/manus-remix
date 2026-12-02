@@ -2096,11 +2096,11 @@ export function ChatView({
             assistantSpringState === 'enter'
               ? "chat-message-enter chat-message-assistant-enter"
               : "chat-message-spring-settled",
-            isGroupedWithPrev ? "mt-1" : "mt-3",
-            isGroupedWithNext ? "mb-1" : "mb-3"
+            isGroupedWithPrev ? "mt-0.5" : "mt-2",
+            isGroupedWithNext ? "mb-0.5" : "mb-2"
           )}
         >
-          <div className="chat-bubble-hover-assistant flex-1 space-y-3 min-w-0 -mx-2.5 px-2.5 py-1.5 -my-1.5 rounded-2xl">
+          <div className="chat-bubble-hover-assistant flex-1 space-y-2.5 min-w-0 -mx-2.5 px-2.5 rounded-2xl">
             {!isGroupedWithPrev && (
               <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
                 <ManusLogo showBadge={true} />
@@ -2556,11 +2556,7 @@ export function ChatView({
         data-group-size={group.messages.length}
         className={cn(
           "flex flex-col",
-          group.messages.length > 1
-            ? group.role === 'user'
-              ? "gap-0.5 my-1.5"
-              : "gap-1 my-2"
-            : ""
+          group.messages.length > 1 ? "gap-0.5 my-1.5" : ""
         )}
       >
         {group.messages.map((item) =>
