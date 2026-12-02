@@ -129,6 +129,10 @@ export function saveSettings(updates: Partial<UserSettings>): UserSettings {
     // Also sync default mode if updated
     if (updates.defaultMode) {
       localStorage.setItem('manus_chat_work_mode', updates.defaultMode);
+      // Notify mode subscribers so the header / agent hook follow the new default
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: updates.defaultMode }));
+      }
     }
 
     // Also sync theme key if updated

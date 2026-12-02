@@ -26,7 +26,8 @@ import {
   Minimize2,
   BookOpen,
   Image as ImageIcon,
-  Telescope
+  Telescope,
+  RefreshCw
 } from 'lucide-react';
 import { Plus } from 'pulsoicon-react';
 import { cn } from '@/lib/utils';
@@ -34,6 +35,7 @@ import { gsap } from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
 import {
+  WORKSPACE_MODE_PILL_SPRING,
   WORKSPACE_SECTION_REVEAL_VARIANTS,
   WORKSPACE_REDUCED_MOTION_VARIANTS,
 } from '@/lib/panelMotion';
@@ -98,9 +100,13 @@ import {
   preloadChatView,
 } from '@/lib/instantPreload';
 import {
+  clearScreenScrollPosition,
   createActionTapGuard,
+  evaluatePullToRefreshGesture,
   getScreenScrollPosition,
+  isWithinHorizontalScrollable,
   saveScreenScrollPosition,
+  triggerLightHaptic,
 } from '@/lib/touchOptimization';
 
 const ConnectorsStorePanel = React.lazy(loadConnectorsStorePanel);
@@ -187,7 +193,7 @@ interface HomeProps {
   onPersonalityChange?: (mode: PersonalityMode) => void;
 }
 
-export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, personality, onPersonalityChange }: HomeProps) {
+function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonalityChange }: HomeProps) {
   const prefersReducedMotion = useReducedMotion();
   const initialSettings = getSettings();
   const [prompt, setPrompt] = useState<string>(() => getDraftPrompt());
@@ -209,6 +215,14 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
   const [indiaClockDate, setIndiaClockDate] = useState('');
   const robotTapCountRef = useRef(0);
   const manualOverrideTimerRef = useRef<number | null>(null);
+
+  // Timers must not outlive the component.
+  React.useEffect(() => {
+    return () => {
+      if (manualOverrideTimerRef.current) window.clearTimeout(manualOverrideTimerRef.current);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+    };
+  }, []);
   const typingTimerRef = useRef<number | null>(null);
 
   // Ambient multi-expression cycle (normal/idle -> thinking 🤔 -> happy 😊 -> searching -> working)
@@ -392,7 +406,11 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
         setActiveComposerTool((prev) => (prev === 'create_image' ? null : 'create_image'));
         setIsStudyMode(false);
         setIsDeepResearchMode(false);
-        setTimeout(() => textareaRef.current?.focus(), 40);
+        if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = window.setTimeout(() => {
+          focusTimerRef.current = null;
+          textareaRef.current?.focus();
+        }, 40);
         break;
       case 'sketch':
         setIsSketchModalOpen(true);
@@ -455,7 +473,11 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
         return prev;
       }
       toast.success(`${plugin.name} attached to prompt`);
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        textareaRef.current?.focus();
+      }, 40);
       return [...prev, plugin.id];
     });
   }, []);
@@ -502,11 +524,51 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
   const [isDragging, setIsDragging] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const focusTimerRef = useRef<number | null>(null);
   const dragCounterRef = useRef(0);
   const speechBasePromptRef = useRef<string>('');
 
   const containerRef = React.useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Stable vertical centring for the home composition (hero + composer +
+  // Chat/Work switch + action chips). The Work-mode gallery is rendered inside
+  // the same block but is mode-dependent, so it must not take part in the
+  // centring calculation - otherwise adding it collapses the leftover flex
+  // space and snaps the whole composition (and the message composer) upward.
+  const homeCompositionRef = React.useRef<HTMLDivElement>(null);
+  const homeComposerBlockRef = React.useRef<HTMLDivElement>(null);
+  const [homeTopOffset, setHomeTopOffset] = React.useState(0);
+
+  const recomputeHomeTopOffset = React.useCallback(() => {
+    const container = containerRef.current;
+    const composition = homeCompositionRef.current;
+    if (!container || !composition) return;
+    const containerStyle = window.getComputedStyle(container);
+    const padTop = parseFloat(containerStyle.paddingTop) || 0;
+    const padBottom = parseFloat(containerStyle.paddingBottom) || 0;
+    const stageHeight = Math.max(0, container.clientHeight - padTop - padBottom);
+    const composerBlock = homeComposerBlockRef.current;
+    // The stable part of the composition is everything up to and including the
+    // composer block (hero + composer + Chat/Work switch + action chips). The
+    // Work-mode gallery below it is mode-dependent and is excluded on purpose.
+    const compositionHeight = composerBlock
+      ? composerBlock.offsetTop + composerBlock.offsetHeight
+      : composition.offsetHeight;
+    const next = Math.max(0, Math.round((stageHeight - compositionHeight) / 2));
+    setHomeTopOffset((prev) => (prev === next ? prev : next));
+  }, []);
+
+  React.useLayoutEffect(() => {
+    recomputeHomeTopOffset();
+    const container = containerRef.current;
+    const composition = homeCompositionRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => recomputeHomeTopOffset());
+    observer.observe(container);
+    if (composition) observer.observe(composition);
+    return () => observer.disconnect();
+  }, [recomputeHomeTopOffset, chatWorkMode]);
 
   const wordCount = React.useMemo(() => {
     const trimmed = prompt.trim();
@@ -520,24 +582,14 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
     }
     const el = textareaRef.current;
     if (!el) return;
-    if (!prompt) {
-      if (el.style.height) {
-        el.style.height = '';
-      }
-      return;
-    }
     const rafId = window.requestAnimationFrame(() => {
       const node = textareaRef.current;
       if (!node) return;
       node.style.height = 'auto';
       const scrollHeight = node.scrollHeight;
-      const minHeight = window.innerWidth >= 640 ? 56 : 52;
       const maxHeight = isExpanded ? 460 : 280;
-      const targetHeight = Math.max(Math.min(scrollHeight, maxHeight), minHeight);
-      const nextHeight = `${targetHeight}px`;
-      if (node.style.height !== nextHeight) {
-        node.style.height = nextHeight;
-      }
+      const targetHeight = Math.max(Math.min(scrollHeight, maxHeight), 28);
+      node.style.height = `${targetHeight}px`;
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [prompt, wordCount, isExpanded]);
@@ -819,48 +871,20 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
     }
   };
 
-  const chatWorkModeRef = useRef<PersonalityMode>(chatWorkMode);
-  chatWorkModeRef.current = chatWorkMode;
-
-  const handleChatWorkMode = React.useCallback((mode: PersonalityMode) => {
-    if (chatWorkModeRef.current === mode) return;
-    chatWorkModeRef.current = mode;
+  const handleChatWorkMode = (mode: PersonalityMode) => {
     setChatWorkMode(mode);
-    try {
-      localStorage.setItem('manus_chat_work_mode', mode);
-    } catch {}
+    localStorage.setItem('manus_chat_work_mode', mode);
+    // Broadcast the switch so every listener converges on the same mode.
+    // The only other dispatcher lived in an unreachable header handler, so
+    // subscribers (agent hook, header status chip) never fired and went stale.
+    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
     if (mode === 'chat') {
       setActiveIntent(null);
       setSelectedFormat(null);
       setSelectedChart(null);
     }
-    window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }));
     onPersonalityChange?.(mode);
-  }, [onPersonalityChange]);
-
-  React.useEffect(() => {
-    if (personality && personality !== chatWorkModeRef.current) {
-      chatWorkModeRef.current = personality;
-      setChatWorkMode(personality);
-    }
-  }, [personality]);
-
-  React.useEffect(() => {
-    const handleExternalModeChange = (event: Event) => {
-      const nextMode = (event as CustomEvent).detail;
-      if (nextMode !== 'chat' && nextMode !== 'work') return;
-      if (chatWorkModeRef.current === nextMode) return;
-      chatWorkModeRef.current = nextMode;
-      setChatWorkMode(nextMode);
-      if (nextMode === 'chat') {
-        setActiveIntent(null);
-        setSelectedFormat(null);
-        setSelectedChart(null);
-      }
-    };
-    window.addEventListener('manus_mode_changed', handleExternalModeChange);
-    return () => window.removeEventListener('manus_mode_changed', handleExternalModeChange);
-  }, []);
+  };
 
   const startTapGuardRef = useRef(createActionTapGuard(450));
 
@@ -880,6 +904,177 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
       el.removeEventListener('scroll', onScroll);
     };
   }, []);
+
+  const [pullToRefresh, setPullToRefresh] = useState({
+    active: false,
+    pullDistancePx: 0,
+    readyToTrigger: false,
+    progress: 0,
+  });
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const pullRefreshingRef = useRef(false);
+  const pullTimerRef = useRef<number | null>(null);
+
+  const resetHomeWorkspace = React.useCallback(() => {
+    if (isListening) {
+      window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
+    }
+    clearDraftPrompt();
+    setPrompt('');
+    speechBasePromptRef.current = '';
+    setInterimSpeech('');
+    setIsListening(false);
+    setIsVideoSearchTriggerActive(false);
+    setIsExpanded(false);
+    setUploadedFile(null);
+    setFileData(null);
+    clearHomeAttachments(true);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    setActiveIntent(null);
+    setSelectedFormat(null);
+    setSelectedChart(null);
+    setIsThinkHarder(false);
+    setActiveComposerTool(null);
+    setIsDeepResearchMode(false);
+    setIsStudyMode(false);
+    setStudySource(null);
+    setActiveConnectorTags([]);
+    setShowMentionPicker(false);
+    setMentionQuery('');
+    setMentionIndex(0);
+    setToolStates(createInitialToolStates());
+    setShowIndiaClock(false);
+    setManualOverrideState(null);
+    setIsHappyExpression(false);
+    clearScreenScrollPosition('screen:home');
+    containerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    onResetWorkspace?.();
+    triggerLightHaptic(14);
+    toast.success('Workspace refreshed');
+  }, [clearHomeAttachments, isListening, onResetWorkspace]);
+
+  React.useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    let tracking = false;
+    let startX = 0;
+    let startY = 0;
+    let readyToTrigger = false;
+    let didTriggerThresholdHaptic = false;
+
+    const resetPullVisuals = () => {
+      tracking = false;
+      readyToTrigger = false;
+      didTriggerThresholdHaptic = false;
+      setPullToRefresh((prev) =>
+        prev.active || prev.pullDistancePx !== 0 || prev.readyToTrigger
+          ? { active: false, pullDistancePx: 0, readyToTrigger: false, progress: 0 }
+          : prev
+      );
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (pullRefreshingRef.current || e.touches.length !== 1 || el.scrollTop > 1) {
+        tracking = false;
+        return;
+      }
+      if (isWithinHorizontalScrollable(e.target)) {
+        tracking = false;
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [data-testid="message-context-menu"]'
+        )
+      ) {
+        tracking = false;
+        return;
+      }
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      readyToTrigger = false;
+      didTriggerThresholdHaptic = false;
+      tracking = true;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking || pullRefreshingRef.current || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const evaluation = evaluatePullToRefreshGesture({
+        scrollTop: el.scrollTop,
+        deltaX: touch.clientX - startX,
+        deltaY: touch.clientY - startY,
+        isRefreshing: pullRefreshingRef.current,
+      });
+
+      if (!evaluation.active) {
+        if (readyToTrigger || el.scrollTop > 1) {
+          resetPullVisuals();
+        }
+        return;
+      }
+
+      if (evaluation.readyToTrigger && !didTriggerThresholdHaptic) {
+        didTriggerThresholdHaptic = true;
+        triggerLightHaptic(8);
+      } else if (!evaluation.readyToTrigger) {
+        didTriggerThresholdHaptic = false;
+      }
+
+      readyToTrigger = evaluation.readyToTrigger;
+      setPullToRefresh(evaluation);
+    };
+
+    const onTouchEnd = () => {
+      if (!tracking) return;
+      const shouldTrigger = readyToTrigger && !pullRefreshingRef.current;
+      tracking = false;
+      readyToTrigger = false;
+      didTriggerThresholdHaptic = false;
+
+      if (!shouldTrigger) {
+        setPullToRefresh({ active: false, pullDistancePx: 0, readyToTrigger: false, progress: 0 });
+        return;
+      }
+
+      pullRefreshingRef.current = true;
+      setIsPullRefreshing(true);
+      setPullToRefresh({ active: true, pullDistancePx: 52, readyToTrigger: true, progress: 1 });
+      resetHomeWorkspace();
+
+      if (pullTimerRef.current) {
+        window.clearTimeout(pullTimerRef.current);
+      }
+      pullTimerRef.current = window.setTimeout(() => {
+        pullRefreshingRef.current = false;
+        setIsPullRefreshing(false);
+        setPullToRefresh({ active: false, pullDistancePx: 0, readyToTrigger: false, progress: 0 });
+      }, 360);
+    };
+
+    const onTouchCancel = () => {
+      resetPullVisuals();
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+      if (pullTimerRef.current) {
+        window.clearTimeout(pullTimerRef.current);
+      }
+    };
+  }, [resetHomeWorkspace]);
 
   const handleStart = (overridePrompt?: string | React.MouseEvent) => {
     if (!startTapGuardRef.current.canFire()) return;
@@ -1002,21 +1197,66 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
     chatWorkMode,
   });
 
+  const showPullIndicator = pullToRefresh.active || isPullRefreshing;
+  const contentPullOffsetPx =
+    !prefersReducedMotion && showPullIndicator
+      ? isPullRefreshing
+        ? 44
+        : Math.round(pullToRefresh.pullDistancePx * 0.65)
+      : 0;
+
   return (
     <div
       ref={containerRef}
-      data-testid="home-scroll-container"
-      data-mode={chatWorkMode}
-      style={{
-        WebkitOverflowScrolling: 'touch',
-        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
-      }}
-      className="relative flex flex-col w-full h-full min-h-0 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 sm:px-6 bg-manus-cream dark:bg-background"
+      data-pull-refreshing={isPullRefreshing ? 'true' : 'false'}
+      style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
+      className="relative w-full h-full overflow-y-auto overscroll-y-contain touch-pan-y flex flex-col items-center px-4 py-6 sm:px-6 md:py-10 bg-manus-cream dark:bg-background"
     >
+      {showPullIndicator && (
+        <div
+          data-testid="home-pull-to-refresh-indicator"
+          role="status"
+          aria-live="polite"
+          style={{
+            transform: `translate3d(-50%, ${Math.max(8, Math.min(28, Math.round(pullToRefresh.pullDistancePx * 0.35)))}px, 0)`,
+            opacity: isPullRefreshing ? 1 : Math.min(1, Math.max(0.25, pullToRefresh.progress)),
+          }}
+          className="pointer-events-none fixed left-1/2 top-14 z-30 inline-flex items-center gap-2 rounded-full border border-[#E0E0E0] dark:border-[#333333] bg-[#FFFFFF]/95 dark:bg-[#171717]/95 px-3.5 py-1.5 text-xs font-medium text-[#000000] dark:text-[#FFFFFF] shadow-md backdrop-blur-md will-change-transform"
+        >
+          <RefreshCw
+            className={cn('h-3.5 w-3.5 shrink-0', isPullRefreshing && 'animate-spin')}
+            style={
+              isPullRefreshing
+                ? undefined
+                : { transform: `rotate(${Math.round(pullToRefresh.progress * 180)}deg)` }
+            }
+          />
+          <span>
+            {isPullRefreshing
+              ? 'Resetting workspace...'
+              : pullToRefresh.readyToTrigger
+                ? 'Release to clear workspace'
+                : 'Pull to reset workspace'}
+          </span>
+        </div>
+      )}
+
       <div
+        ref={homeCompositionRef}
+        style={{
+          // The vertical offset is measured from the stable composition only
+          // (hero + composer + mode switch + chips). It deliberately ignores
+          // the Work-mode gallery below, which is mode-dependent: deriving it
+          // from leftover flex space made the whole composition - and with it
+          // the message composer - jump ~165px on every Chat/Work switch.
+          marginTop: homeTopOffset,
+          ...(contentPullOffsetPx > 0
+            ? { transform: `translate3d(0, ${contentPullOffsetPx}px, 0)` }
+            : {}),
+        }}
         className={cn(
-          "mx-auto my-auto w-full max-w-4xl min-w-0 space-y-4 sm:space-y-6",
-          chatWorkMode === 'work' ? "pt-5 pb-14 sm:pt-8 sm:pb-16" : "py-6 sm:py-8"
+          'relative w-full max-w-4xl space-y-5 sm:space-y-7 will-change-transform',
+          !pullToRefresh.active && 'transition-transform duration-200 ease-out motion-reduce:transition-none'
         )}
       >
         <div className="flex flex-col items-center animate-on-load" aria-label="Deku AI robot assistant">
@@ -1065,7 +1305,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
           </div>
         </div>
 
-        <div className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-6 animate-on-load">
+        <div ref={homeComposerBlockRef} className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-6 animate-on-load">
           <div 
             data-testid="manus-input-container"
             data-listening={isListening ? "true" : "false"}
@@ -1075,7 +1315,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             className={cn(
-              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] rounded-[1.75rem] border border-[#E4E4E4] dark:border-white/[0.12] px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col gap-2 sm:gap-2.5 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
+              "manus-input-container w-full bg-[#FFFFFF] dark:bg-[#111111] border border-[#E4E4E4] dark:border-white/[0.12] px-3.5 py-2.5 sm:px-4.5 sm:py-3 flex flex-col gap-1.5 sm:gap-2 transition-[box-shadow,border-color,background-color,transform] duration-200 ease-out focus-within:ring-2 focus-within:ring-[#000000]/15 dark:focus-within:ring-[#FFFFFF]/15 relative z-[2] gpu-accelerated ultra-smooth-composer",
               isDragging && "ring-2 ring-foreground border-foreground bg-[#FAFAFA] dark:bg-[#171717]",
               isListening && "ring-2 ring-[#000000]/30 dark:ring-[#FFFFFF]/30 border-[#000000] dark:border-[#FFFFFF] shadow-lg"
             )}
@@ -1091,7 +1331,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
 
             {isDragging && (
               <div className="absolute inset-0 bg-slate-100/95 dark:bg-slate-900/95 border-2 border-dashed border-foreground rounded-[1.75rem] flex items-center justify-center gap-3 z-30 backdrop-blur-xs transition-all animate-in fade-in zoom-in duration-200 pointer-events-none">
-                <Upload strokeWidth={2.4} className="w-6 h-6 text-foreground animate-bounce" />
+                <Upload className="w-6 h-6 text-foreground animate-bounce" />
                 <span className="font-semibold text-sm text-foreground">Drop files, images or datasets here</span>
               </div>
             )}
@@ -1133,7 +1373,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
             />
 
             {/* Top Row: Textarea */}
-            <div className="w-full flex flex-col min-h-[52px] sm:min-h-[56px]">
+            <div className="w-full flex flex-col min-h-[28px]">
               <textarea 
                 ref={textareaRef}
                 value={prompt}
@@ -1185,7 +1425,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                   }
                 }}
                 className={cn(
-                  "w-full bg-transparent border-none outline-none resize-none text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] dark:placeholder:text-[#AAAAAA] text-base leading-snug sm:leading-relaxed p-0 focus:ring-0 focus:outline-none min-h-[52px] sm:min-h-[56px] custom-scrollbar",
+                  "w-full bg-transparent border-none outline-none resize-none text-[#000000] dark:text-[#FFFFFF] placeholder:text-[#777777] dark:placeholder:text-[#AAAAAA] text-base leading-snug sm:leading-relaxed p-0 focus:ring-0 focus:outline-none min-h-[28px] custom-scrollbar",
                   isExpanded ? "max-h-[460px]" : "max-h-[280px]"
                 )}
                 rows={1}
@@ -1247,12 +1487,11 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       type="button"
                       disabled={isExtracting}
                       data-testid="composer-plus-button"
-                      aria-expanded={isPlusMenuOpen}
                       className="manus-touch-target group w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full border border-[#E0E0E0] dark:border-[#333333] bg-[#F2F2F2] dark:bg-[#171717] hover:bg-[#E0E0E0] dark:hover:bg-[#333333] transition-colors flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] shadow-2xs cursor-pointer active:scale-95 shrink-0"
                       title="Open features and options"
                       aria-label="Open features and options"
                     >
-                      <Plus animated={false} size={20} strokeWidth={2.35} data-open={isPlusMenuOpen ? 'true' : 'false'} className="manus-plus-rotate deku-icon-plus text-[#000000] dark:text-[#FFFFFF] shrink-0"/>
+                      <Plus animated={false} size={18} strokeWidth={2.5} className="manus-plus-rotate text-[#000000] dark:text-[#FFFFFF] shrink-0"/>
                     </button>
                   </PlusMenu>
 
@@ -1264,6 +1503,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                     }
                     activeConnectors={activePlugins}
                     activeConnectorRecords={backendActiveConnectors}
+                    onlyActive={true}
                     onToggleConnector={(id) => {
                       handleTogglePlugin(id);
                       const currentlyEnabled = activePlugins.includes(id);
@@ -1309,11 +1549,11 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                               e.stopPropagation();
                               removeConnectorTag(tagId);
                             }}
-                            className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full text-current/70 hover:text-current ml-0.5 shrink-0 inline-flex items-center justify-center"
+                            className="manus-touch-target min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -m-2 sm:m-0 p-0.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full opacity-70 hover:opacity-100 ml-0.5 shrink-0 inline-flex items-center justify-center"
                             title="Remove connector"
                             aria-label={`Remove ${displayName} connector`}
                           >
-                            <X size={13} strokeWidth={2.4} />
+                            <X size={14} />
                           </button>
                         </div>
                       );
@@ -1343,14 +1583,14 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       title="Clear intent"
                       aria-label="Clear intent"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
 
                 {isThinkHarder && (
                   <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
-                    <Brain size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <Brain size={14} className="text-current shrink-0" />
                     <span className="shrink-0">Deep reasoning</span>
                     <button 
                       type="button"
@@ -1359,14 +1599,14 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       title="Remove deep reasoning"
                       aria-label="Remove deep reasoning"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
 
                 {activeComposerTool === 'create_image' && (
                   <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
-                    <ImageIcon size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <ImageIcon size={14} className="text-current shrink-0" />
                     <span className="shrink-0">Create image</span>
                     <button
                       type="button"
@@ -1375,14 +1615,14 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       title="Exit Create image mode"
                       aria-label="Exit Create image mode"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
 
                 {isDeepResearchMode && (
                   <div className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap">
-                    <Telescope size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <Telescope size={14} className="text-current shrink-0" />
                     <span className="shrink-0">Deep research</span>
                     <button
                       type="button"
@@ -1391,7 +1631,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       title="Disable Deep research mode"
                       aria-label="Disable Deep research mode"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
@@ -1402,7 +1642,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                     className="manus-tag-pop inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#000000] border border-[#000000] dark:border-[#FFFFFF] rounded-full text-xs font-semibold shrink-0 max-w-full select-none whitespace-nowrap cursor-pointer"
                     title="Click to select or change Study source"
                   >
-                    <BookOpen size={14} strokeWidth={2.4} className="text-current shrink-0" />
+                    <BookOpen size={14} className="text-current shrink-0" />
                     <span className="shrink-0 truncate max-w-[140px]">
                       {studySource ? `Study: ${studySource.name}` : 'Study Mode'}
                     </span>
@@ -1417,7 +1657,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       title="Exit Study mode"
                       aria-label="Exit Study mode"
                     >
-                      <X size={13} strokeWidth={2.4} />
+                      <X size={14} />
                     </button>
                   </div>
                 )}
@@ -1429,11 +1669,11 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                   <button
                     type="button"
                     onClick={() => setIsExpanded(prev => !prev)}
-                    className="group manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full hover:bg-slate-100 dark:hover:bg-accent transition-colors flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer animate-in fade-in zoom-in-95 duration-150 shrink-0"
+                    className="manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full hover:bg-slate-100 dark:hover:bg-accent transition-colors flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer animate-in fade-in zoom-in-95 duration-150 shrink-0"
                     title={isExpanded ? "Collapse typing area" : "Expand typing area"}
                     aria-label={isExpanded ? "Collapse typing area" : "Expand typing area"}
                   >
-                    {isExpanded ? <Minimize2 key="min" size={20} strokeWidth={2.1} className="deku-icon-pop deku-icon-interactive shrink-0" /> : <Maximize2 key="max" size={20} strokeWidth={2.1} className="deku-icon-pop deku-icon-interactive shrink-0" />}
+                    {isExpanded ? <Minimize2 size={18} className="shrink-0" /> : <Maximize2 size={18} className="shrink-0" />}
                   </button>
                 )}
                 <VoiceInputButton 
@@ -1467,7 +1707,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                     }
                   }}
                   className="manus-touch-target w-11 h-11 sm:w-9 sm:h-9 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 rounded-full hover:bg-[#F2F2F2] dark:hover:bg-[#171717] transition-colors flex items-center justify-center text-[#000000] dark:text-[#FFFFFF] cursor-pointer shrink-0"
-                  size={20}
+                  size={18}
                 />
                 <DynamicComposerActionButton
                   text={prompt}
@@ -1504,28 +1744,13 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
               </div>
             )}
 
-            {/* Chat / Work mode switch centered in the middle with persistent GPU-composited sliding active pill */}
+            {/* Chat / Work mode switch centered in the middle with spring-gliding active pill */}
             <div className="flex justify-center w-full px-2">
-              <div
-                data-testid="home-mode-switcher"
-                className="relative inline-grid grid-cols-2 items-center p-1 rounded-full border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] select-none max-w-full"
+              <div 
+                className="relative inline-flex items-center p-1 rounded-full border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] select-none max-w-full"
                 role="radiogroup"
                 aria-label="Agent personality mode"
               >
-                <span
-                  data-testid="home-mode-active-pill"
-                  data-active-mode={chatWorkMode}
-                  aria-hidden="true"
-                  style={{
-                    transform: chatWorkMode === 'work' ? 'translate3d(100%, 0, 0)' : 'translate3d(0%, 0, 0)',
-                  }}
-                  className={cn(
-                    "pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-[#000000] dark:bg-[#FFFFFF] shadow-sm will-change-transform",
-                    prefersReducedMotion
-                      ? "transition-none"
-                      : "transition-transform duration-[220ms] ease-in-out"
-                  )}
-                />
                 {CHAT_WORK_MODES.map((mode) => {
                   const Icon = mode.icon;
                   const active = chatWorkMode === mode.id;
@@ -1534,19 +1759,25 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       key={mode.id}
                       type="button"
                       role="radio"
-                      data-testid={`home-mode-btn-${mode.id}`}
-                      data-active={active ? 'true' : 'false'}
                       onClick={() => handleChatWorkMode(mode.id)}
                       title={mode.desc}
                       aria-checked={active}
                       className={cn(
-                        "group relative z-10 w-full min-w-[96px] sm:min-w-[108px] inline-flex items-center justify-center gap-2 px-4 py-2 sm:px-5 sm:py-2 rounded-full text-xs sm:text-sm font-semibold transition-colors duration-[200ms] ease-in-out cursor-pointer whitespace-nowrap select-none outline-none focus-visible:ring-2 focus-visible:ring-[#000000] dark:focus-visible:ring-[#FFFFFF]",
+                        "group relative z-10 inline-flex items-center justify-center gap-2 px-4 py-2 sm:px-5 sm:py-2 rounded-full text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-[#000000] dark:focus-visible:ring-[#FFFFFF]",
                         active
                           ? "text-[#FFFFFF] dark:text-[#000000]"
                           : "text-[#000000]/80 dark:text-[#FFFFFF]/80 hover:text-[#000000] dark:hover:text-[#FFFFFF]"
                       )}
                     >
-                      <Icon size={17} strokeWidth={2.1} className="deku-icon-interactive shrink-0" />
+                      {active && (
+                        <motion.span
+                          layoutId="home-mode-active-pill"
+                          transition={prefersReducedMotion ? { duration: 0.01 } : WORKSPACE_MODE_PILL_SPRING}
+                          className="absolute inset-0 -z-10 rounded-full bg-[#000000] dark:bg-[#FFFFFF] shadow-sm"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <Icon size={16} strokeWidth={2.2} className="manus-icon-spring shrink-0" />
                       <span className="shrink-0 leading-none">{mode.label}</span>
                     </button>
                   );
@@ -1556,18 +1787,11 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
 
             {/* Work actions plus the writing shortcut in Chat mode */}
             <>
-              <div
-                data-testid="home-action-chips"
-                className={cn(
-                  "flex flex-wrap min-w-0 w-full max-w-full box-border items-center gap-2 sm:gap-2.5 px-1 sm:px-2 py-1.5",
-                  chatWorkMode === 'chat' ? "justify-start" : "justify-center"
-                )}
-              >
+              <div className="flex min-w-0 w-full box-border items-center justify-start sm:justify-center gap-2 sm:gap-2.5 overflow-x-auto overscroll-x-contain scroll-px-2 no-scrollbar px-2 sm:px-4 py-1.5 whitespace-nowrap">
                 {ACTION_CHIPS.filter((chip) => chatWorkMode === 'work' || chip.label === 'Write for me').map((chip, chipIdx) => (
                   <button
                     key={chip.label}
-                    type="button"
-                    style={{ animationDelay: `${chipIdx * 30}ms` }}
+                    style={{ animationDelay: `${chipIdx * 40}ms` }}
                     onClick={() => {
                       const defaults = getHomeActionDefaults(chip.label);
                       setSelectedFormat(defaults.format);
@@ -1610,9 +1834,9 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                         setPrompt('');
                       }
                     }}
-                    className="manus-chip-stagger group shrink-0 max-w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] text-muted-foreground hover:text-foreground hover:border-black/25 dark:hover:border-white/25 hover:bg-white dark:hover:bg-[#1D1D1F] hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-sm active:scale-95 select-none"
+                    className="manus-chip-stagger group shrink-0 inline-flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-[#E4E4E4] dark:border-white/[0.12] bg-[#FFFFFF] dark:bg-[#141414] text-muted-foreground hover:text-foreground hover:border-black/25 dark:hover:border-white/25 hover:bg-white dark:hover:bg-[#1D1D1F] hover:-translate-y-0.5 transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out cursor-pointer whitespace-nowrap shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:shadow-sm active:scale-95 select-none"
                   >
-                    <chip.icon size={17} strokeWidth={2.1} className="deku-icon-interactive shrink-0 text-primary/80" />
+                    <chip.icon size={16} strokeWidth={2.2} className="shrink-0 w-4 h-4 text-primary/80 transition-transform duration-150 ease-out group-hover:scale-105" />
                     <span className="shrink-0 leading-none">{chip.label}</span>
                   </button>
                 ))}
@@ -1625,7 +1849,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                     initial="hidden"
                     animate="visible"
                     exit="exit"
-                    className="flex flex-wrap min-w-0 w-full max-w-full items-center justify-center gap-2 px-2 py-1"
+                    className="flex min-w-0 w-full items-center justify-center gap-2 overflow-x-auto overscroll-x-contain no-scrollbar px-2 py-1"
                     role="group"
                     aria-label="Writing starters"
                   >
@@ -1658,27 +1882,23 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
           {chatWorkMode === 'work' && activeIntent?.label !== 'Writing assistant' && (
             <motion.div
               key="work-mode-gallery"
-              data-testid="work-mode-gallery"
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-              transition={{
-                duration: prefersReducedMotion ? 0.01 : 0.2,
-                ease: [0.4, 0, 0.2, 1],
-              }}
-              className="grid w-full max-w-full min-w-0 grid-cols-1 md:grid-cols-2 gap-6 md:gap-8"
+              variants={prefersReducedMotion ? WORKSPACE_REDUCED_MOTION_VARIANTS : WORKSPACE_SECTION_REVEAL_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 will-change-transform"
             >
-              <div className="space-y-3.5 min-w-0">
+              <div className="space-y-3.5">
                 <h3 className="font-sans text-xs font-bold text-muted-foreground uppercase tracking-widest px-1">Choose output format</h3>
-                <div className="grid w-full max-w-full min-w-0 grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
-                  {OUTPUT_FORMATS.map((format) => (
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
+                  {OUTPUT_FORMATS.map((format, formatIdx) => (
                     <button
                       key={format.id}
-                      type="button"
+                      style={{ animationDelay: `${formatIdx * 45}ms` }}
                       onClick={() => setSelectedFormat(format.id)}
                       aria-pressed={selectedFormat === format.id}
                       className={cn(
-                        "manus-hover-lift flex min-w-0 items-start gap-2.5 sm:gap-3.5 p-3 sm:p-4 rounded-2xl border text-left group cursor-pointer",
+                        "manus-card-stagger manus-hover-lift flex min-w-0 items-start gap-2.5 sm:gap-3.5 p-3 sm:p-4 rounded-2xl border text-left group cursor-pointer",
                         selectedFormat === format.id 
                           ? "bg-white dark:bg-card border-primary shadow-md ring-1 ring-primary/15 -translate-y-0.5" 
                           : "bg-white dark:bg-card border-border hover:border-foreground/35 shadow-xs"
@@ -1701,17 +1921,17 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                 </div>
               </div>
 
-              <div className="space-y-3.5 min-w-0">
+              <div className="space-y-3.5">
                 <h3 className="font-sans text-xs font-bold text-muted-foreground uppercase tracking-widest px-1">Preferred charts gallery</h3>
-                <div className="grid w-full max-w-full min-w-0 grid-cols-3 gap-2.5 sm:gap-3">
-                  {CHART_TYPES.map((chart) => (
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+                  {CHART_TYPES.map((chart, chartIdx) => (
                     <button
                       key={chart.id}
-                      type="button"
+                      style={{ animationDelay: `${chartIdx * 40}ms` }}
                       onClick={() => setSelectedChart(chart.id)}
                       aria-pressed={selectedChart === chart.id}
                       className={cn(
-                        "manus-hover-lift flex min-w-0 flex-col items-center justify-center gap-2 p-2.5 sm:p-4 rounded-2xl border bg-white dark:bg-card group cursor-pointer",
+                        "manus-card-stagger manus-hover-lift flex min-w-0 flex-col items-center justify-center gap-2 p-2.5 sm:p-4 rounded-2xl border bg-white dark:bg-card group cursor-pointer",
                         selectedChart === chart.id 
                           ? "border-primary shadow-md ring-1 ring-primary/15 -translate-y-0.5" 
                           : "border-border hover:border-foreground/35 shadow-xs"
@@ -1725,7 +1945,7 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
                       )}>
                         <chart.icon size={24} strokeWidth={2.3} className="manus-icon-spring" />
                       </div>
-                      <span className="max-w-full truncate text-[11px] font-bold uppercase tracking-wider text-muted-foreground group-hover:text-foreground">{chart.label}</span>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground group-hover:text-foreground">{chart.label}</span>
                     </button>
                   ))}
                 </div>
@@ -1844,4 +2064,8 @@ export const Home = React.memo(function Home({ onStartTask, onResetWorkspace, pe
       )}
     </div>
   );
-});
+}
+
+// Memoised so the landing page (and its WebGL avatar) is not re-rendered on
+// every streamed token from the agent.
+export const Home = React.memo(HomeComponent);

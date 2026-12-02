@@ -121,6 +121,10 @@ module.exports = {
         "icon-6xl": "var(--icon-size-6xl)",
       },
       opacity: {
+        // 15 is missing from Tailwind 3.x's default opacity scale, so every
+        // /15 modifier (bg-white/15, border-white/15, hover:bg-amber-500/15 …)
+        // was silently dropped by the compiler and never reached the bundle.
+        "15": "0.15",
         "8": "0.08",
         "12": "0.12",
         "14": "0.14",

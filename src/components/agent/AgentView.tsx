@@ -101,10 +101,10 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                   "flex items-center gap-2 px-4 py-2 rounded-full border transition-all text-xs font-medium",
                   showSettings ? "bg-primary text-primary-foreground border-primary" : "bg-white border-border hover:bg-manus-soft"
                 )}
-              >
+              ><span>
                 <Settings2 size={14} />
                 Refine
-              </button>
+              </span></button>
             </>
           )}
           <button
@@ -257,10 +257,10 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                         <button 
                           onClick={() => setShowSettings(!showSettings)}
                           className="text-xs text-muted-foreground hover:text-foreground transition-colors font-medium flex items-center gap-1"
-                        >
+                        ><span>
                           <Settings2 size={12} />
                           Customize
-                        </button>
+                        </span></button>
                       </div>
                       <div className="p-6 h-[400px] bg-white">
                         <ChartResult 
@@ -278,7 +278,7 @@ export function AgentView({ prompt, steps, onReorderSteps, result, status, onRes
                       <MarkdownRenderer 
                         content={result.content || 'Processing analysis...'} 
                       />
-                      {status === 'completed' && Boolean(result.content?.trim()) && (
+                      {result.content && (
                         <div className="pt-4 border-t border-border/40 mt-4">
                           <ConversationActionBar content={result.content} />
                         </div>
