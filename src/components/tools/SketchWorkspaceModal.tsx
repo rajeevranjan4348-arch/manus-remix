@@ -326,10 +326,10 @@ export default function SketchWorkspaceModal({
                   ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
                   : 'bg-white text-zinc-700 hover:bg-zinc-100 dark:bg-white/10 dark:text-zinc-200'
               }`}
-            >
+            ><span>
               <Pen className="h-3.5 w-3.5 shrink-0" />
               Pen
-            </button>
+            </span></button>
             <button
               type="button"
               onClick={() => setTool('eraser')}
@@ -338,20 +338,20 @@ export default function SketchWorkspaceModal({
                   ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
                   : 'bg-white text-zinc-700 hover:bg-zinc-100 dark:bg-white/10 dark:text-zinc-200'
               }`}
-            >
+            ><span>
               <Eraser className="h-3.5 w-3.5 shrink-0" />
               Eraser
-            </button>
+            </span></button>
             <button
               type="button"
               onClick={() => referenceInputRef.current?.click()}
               disabled={referenceImages.length >= 3}
               title="Attach reference image"
               className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12.5px] font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-45 dark:border-white/10 dark:bg-white/10 dark:text-zinc-200"
-            >
+            ><span>
               <ImagePlus className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
               Reference{referenceImages.length > 0 ? ` (${referenceImages.length})` : ''}
-            </button>
+            </span></button>
           </div>
 
           {/* Colors */}
@@ -459,7 +459,7 @@ export default function SketchWorkspaceModal({
                 className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-rose-700"
               >
                 <RefreshCw className="h-3 w-3" />
-                Retry
+                <span>Retry</span>
               </button>
             </div>
           )}
@@ -483,7 +483,7 @@ export default function SketchWorkspaceModal({
                 className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-indigo-400/40 px-2.5 py-1 text-[11.5px] font-semibold hover:bg-indigo-500/15"
               >
                 <Square className="h-3 w-3 fill-current" />
-                Cancel
+                <span>Cancel</span>
               </button>
             </div>
           )}
@@ -520,7 +520,7 @@ export default function SketchWorkspaceModal({
                   className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/10 dark:text-zinc-200"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Download
+                  <span>Download</span>
                 </button>
               </div>
               <div className="bg-black/80 p-2">
@@ -568,7 +568,7 @@ export default function SketchWorkspaceModal({
               className="inline-flex flex-1 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none"
             >
               <Send className="h-4 w-4 shrink-0" />
-              Submit Sketch
+              <span>Submit Sketch</span>
             </button>
           </div>
         </div>

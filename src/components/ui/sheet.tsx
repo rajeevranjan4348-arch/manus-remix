@@ -38,9 +38,9 @@ const sheetVariants = cva(
         top: "inset-x-0 top-0 max-h-[92dvh] border-b workspace-sheet-spring-top",
         bottom:
           "inset-x-0 bottom-0 max-h-[92dvh] border-t workspace-sheet-spring-bottom",
-        left: "inset-y-0 left-0 h-full h-[100dvh] max-h-[100dvh] w-[88vw] max-w-[100vw] border-r workspace-sheet-spring-left sm:max-w-sm",
+        left: "inset-y-0 left-0 h-full h-[var(--app-viewport-height,100dvh)] max-h-[var(--app-viewport-height,100dvh)] w-[88vw] max-w-[100vw] border-r workspace-sheet-spring-left sm:max-w-sm",
         right:
-          "inset-y-0 right-0 h-full h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] border-l workspace-sheet-spring-right sm:max-w-sm",
+          "inset-y-0 right-0 h-full h-[var(--app-viewport-height,100dvh)] max-h-[var(--app-viewport-height,100dvh)] w-full max-w-[100vw] border-l workspace-sheet-spring-right sm:max-w-sm",
       },
     },
     defaultVariants: {

@@ -392,7 +392,7 @@ export default function GameStudioWorkspace({
               }`}
             >
               <Play className="h-3.5 w-3.5 shrink-0" />
-              Live Preview
+              <span>Live Preview</span>
             </button>
             <button
               type="button"
@@ -402,10 +402,10 @@ export default function GameStudioWorkspace({
                   ? 'bg-teal-600 text-white'
                   : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/10 dark:text-zinc-200'
               }`}
-            >
+            ><span>
               <Code2 className="h-3.5 w-3.5 shrink-0" />
               Code
-            </button>
+            </span></button>
             <button
               type="button"
               onClick={onClose}
@@ -427,10 +427,10 @@ export default function GameStudioWorkspace({
                 disabled={isGenerating}
                 onClick={() => void runGameStudioBackend('generate', tpl.prompt)}
                 className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:border-teal-400 hover:text-teal-700 disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:border-teal-400/50 dark:hover:text-teal-300"
-              >
+              ><span>
                 <Sparkles className="h-3 w-3 shrink-0 text-teal-500" />
                 {tpl.label}
-              </button>
+              </span></button>
             ))}
           </div>
 
@@ -440,19 +440,19 @@ export default function GameStudioWorkspace({
               onClick={() => void handleSandboxCheck()}
               disabled={runningSandbox || isGenerating}
               className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-45 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
-            >
+            ><span>
               <Terminal className="h-3.5 w-3.5 shrink-0 text-sky-500" />
               {runningSandbox ? 'Checking...' : 'Check Syntax'}
-            </button>
+            </span></button>
             <button
               type="button"
               onClick={handleDebugIterate}
               disabled={isGenerating}
               className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-45 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
-            >
+            ><span>
               <Bug className="h-3.5 w-3.5 shrink-0 text-amber-500" />
               Debug / Iterate
-            </button>
+            </span></button>
           </div>
         </div>
 
@@ -478,7 +478,7 @@ export default function GameStudioWorkspace({
                   className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-teal-400/40 px-2.5 py-1 text-[11.5px] font-semibold text-teal-200 hover:bg-teal-500/15"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                  Cancel
+                  <span>Cancel</span>
                 </button>
               </div>
             ) : errorMessage ? (
@@ -494,7 +494,7 @@ export default function GameStudioWorkspace({
                     className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-rose-700"
                   >
                     <RefreshCw className="h-3 w-3" />
-                    Retry
+                    <span>Retry</span>
                   </button>
                 )}
               </div>
@@ -578,7 +578,7 @@ export default function GameStudioWorkspace({
               className="inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-100 px-3.5 py-2.5 text-[13px] font-semibold text-zinc-800 transition-colors hover:bg-zinc-200 disabled:opacity-45 dark:border-white/10 dark:bg-white/10 dark:text-zinc-100 dark:hover:bg-white/15"
             >
               <Send className="h-3.5 w-3.5 shrink-0" />
-              Chat
+              <span>Chat</span>
             </button>
           </div>
         </div>

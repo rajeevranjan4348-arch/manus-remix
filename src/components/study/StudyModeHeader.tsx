@@ -116,10 +116,10 @@ export function StudyModeHeader({
                   onOpenSourcePicker();
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-white/10"
-              >
+              ><span>
                 <FolderSync className="h-4 w-4 text-sky-500" />
                 Switch study source
-              </button>
+              </span></button>
               <button
                 type="button"
                 role="menuitem"
@@ -130,7 +130,7 @@ export function StudyModeHeader({
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-white/10"
               >
                 <Upload className="h-4 w-4 text-emerald-500" />
-                Upload PDF / DOCX / TXT / Image
+                <span>Upload PDF / DOCX / TXT / Image</span>
               </button>
               <button
                 type="button"
@@ -142,7 +142,7 @@ export function StudyModeHeader({
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-white/10"
               >
                 <RefreshCw className="h-4 w-4 text-indigo-500" />
-                Refresh connectors
+                <span>Refresh connectors</span>
               </button>
               {selectedSource && (
                 <button
@@ -153,10 +153,10 @@ export function StudyModeHeader({
                     onClearSource();
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-white/10"
-                >
+                ><span>
                   <Trash2 className="h-4 w-4 text-amber-500" />
                   Clear selected source
-                </button>
+                </span></button>
               )}
               <div className="my-1 border-t border-zinc-200 dark:border-white/10" />
               <button
@@ -169,7 +169,7 @@ export function StudyModeHeader({
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
               >
                 <LogOut className="h-4 w-4" />
-                Exit Study Mode
+                <span>Exit Study Mode</span>
               </button>
             </div>
           )}

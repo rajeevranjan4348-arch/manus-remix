@@ -279,7 +279,7 @@ export function StudySourcePickerModal({
             }`}
           >
             <Upload className="h-3.5 w-3.5 shrink-0" />
-            Local Upload
+            <span>Local Upload</span>
           </button>
 
           {activeStudyConnectors.map((conn) => (
@@ -295,10 +295,10 @@ export function StudySourcePickerModal({
                   ? 'bg-indigo-600 text-white dark:bg-sky-500 dark:text-slate-950'
                   : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.07] dark:text-zinc-200 dark:hover:bg-white/[0.12]'
               }`}
-            >
+            ><span>
               <Cloud className="h-3.5 w-3.5 shrink-0" />
               {conn.name}
-            </button>
+            </span></button>
           ))}
         </div>
 
@@ -369,7 +369,7 @@ export function StudySourcePickerModal({
                     className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900"
                   >
                     <Settings className="h-3.5 w-3.5 shrink-0" />
-                    Connectors
+                    <span>Connectors</span>
                   </button>
                 </div>
               )}
