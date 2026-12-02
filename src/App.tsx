@@ -6,6 +6,7 @@ import { Home } from './pages/Home';
 import { ChatView } from './components/agent/ChatView';
 import { WebsiteBuilderView } from './components/agent/WebsiteBuilderView';
 import { HistoryPanel } from './components/history/HistoryPanel';
+import { DekuTerminal } from './components/terminal/DekuTerminal';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { AndroidVoiceSettings } from './components/settings/AndroidVoiceSettings';
 import { AndroidConnectorsSettings } from './components/settings/AndroidConnectorsSettings';
@@ -73,6 +74,7 @@ function AppContent() {
   const [historyInitialTab, setHistoryInitialTab] = React.useState<'sessions' | 'all' | 'photos' | 'videos' | 'docs'>('sessions');
   const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = React.useState<'general' | 'robot' | 'ai' | 'personalization' | 'voice' | 'data' | 'about'>('general');
+  const [isTerminalOpen, setIsTerminalOpen] = React.useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isLoading: isAuthLoading } = useBlinkAuth();
@@ -80,6 +82,14 @@ function AppContent() {
   // Data analysis hook
   const agentTask = useAgentTask();
   const { startTask, resetTask } = agentTask;
+
+  // Deku Computer auto-opens on every transition into a running task.
+  // Closing it mid-run keeps it closed until the next task starts.
+  React.useEffect(() => {
+    if (agentTask.taskStatus === 'running') {
+      setIsTerminalOpen(true);
+    }
+  }, [agentTask.taskStatus]);
 
   // Non-blocking initialization of Web Speech API & audio pipeline
   React.useEffect(() => {
@@ -238,6 +248,7 @@ function AppContent() {
         onNewTask={handleReset}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenTerminal={() => setIsTerminalOpen(true)}
         activeTaskId={location.pathname.startsWith('/task/') ? location.pathname.split('/')[2] : undefined}
       />
       <div className="flex-1 flex flex-col min-w-0">
@@ -250,6 +261,7 @@ function AppContent() {
             }} 
             onNewTask={handleReset}
             onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenTerminal={() => setIsTerminalOpen(true)}
             onExport={agentTask.exportToPDF}
             showNewTask={hasSentMessage}
           />
@@ -326,6 +338,14 @@ function AppContent() {
           setIsHistoryOpen(false);
           navigate(`/task/${id}`);
         }}
+      />
+
+      {/* Deku Computer — hybrid sandbox terminal (auto-opens while tasks run) */}
+      <DekuTerminal
+        isOpen={isTerminalOpen}
+        onClose={() => setIsTerminalOpen(false)}
+        steps={agentTask.steps}
+        taskStatus={agentTask.taskStatus}
       />
 
       {/* Global Settings & Preferences Modal */}
