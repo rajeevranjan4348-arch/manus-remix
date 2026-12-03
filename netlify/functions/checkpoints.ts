@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import { verifyBearerToken } from '../../src/middleware/auth';
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 
 export interface ServerCheckpointData {
   id: string;
@@ -20,18 +22,31 @@ export interface ServerCheckpointData {
 
 // Serverless memory is only a best-effort cache; Firestore remains the durable client store.
 // The key is always derived from verified identity, never from a caller-supplied user ID.
+// SECURITY: the store is bounded — a fixed maximum entry count with oldest-entry
+// eviction prevents an authenticated user from growing instance memory without
+// limit (serverless containers persist across warm requests).
 const checkpointStore = new Map<string, ServerCheckpointData>();
+const CHECKPOINT_STORE_MAX_ENTRIES = 2000;
+
+function evictCheckpointStoreIfFull(): void {
+  while (checkpointStore.size >= CHECKPOINT_STORE_MAX_ENTRIES) {
+    const oldestKey = checkpointStore.keys().next().value;
+    if (oldestKey === undefined) break;
+    checkpointStore.delete(oldestKey);
+  }
+}
 const statuses = ['in_progress', 'completed', 'interrupted', 'failed'] as const;
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(value);
 
-const jsonResponse = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+const jsonResponse = (data: unknown, status = 200, extraHeaders?: Record<string, string>) => new Response(JSON.stringify(data), {
   status,
   headers: {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
+    ...(extraHeaders || {}),
   },
 });
 
@@ -45,19 +60,22 @@ function storeKey(userId: string, taskId: string): string {
 }
 
 async function parseBody(req: Request): Promise<{ body?: any; response?: Response }> {
-  const contentLength = Number(req.headers.get('content-length') || 0);
-  if (Number.isFinite(contentLength) && contentLength > 1024 * 1024) {
-    return { response: jsonResponse({ error: 'Payload exceeds the 1MB limit.', code: 'PAYLOAD_TOO_LARGE' }, 413) };
+  // SECURITY: parseJsonBodyLimited counts the bytes actually received, so the
+  // 1 MB cap can no longer be bypassed with chunked transfer encoding.
+  const parsed = await parseJsonBodyLimited(req, 1024 * 1024);
+  if (!parsed.ok) {
+    return {
+      response: jsonResponse(
+        { error: parsed.status === 413 ? 'Payload exceeds the 1MB limit.' : parsed.error, code: parsed.code },
+        parsed.status
+      ),
+    };
   }
-  try {
-    const body = await req.json();
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return { response: jsonResponse({ error: 'Expected a JSON object.', code: 'INVALID_PAYLOAD' }, 400) };
-    }
-    return { body };
-  } catch {
-    return { response: jsonResponse({ error: 'Malformed JSON payload.', code: 'BAD_REQUEST' }, 400) };
+  const body = parsed.value;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { response: jsonResponse({ error: 'Expected a JSON object.', code: 'INVALID_PAYLOAD' }, 400) };
   }
+  return { body };
 }
 
 function hasValidToolCalls(value: unknown): value is ServerCheckpointData['completedToolCalls'] {
@@ -76,6 +94,16 @@ export default async (req: Request) => {
     return jsonResponse({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }, 401);
   }
   const userId = decodedToken.uid;
+
+  // SECURITY: per-user rate limit on a stateful, in-memory-backed endpoint.
+  const rateLimit = await checkSharedRateLimit(`checkpoints:${userId}`, 60, 60);
+  if (rateLimit.unavailable) {
+    return jsonResponse({ error: 'Checkpoint service temporarily unavailable.', code: 'RATE_LIMIT_UNAVAILABLE' }, 503, { 'Retry-After': String(rateLimit.retryAfterSeconds) });
+  }
+  if (!rateLimit.allowed) {
+    return jsonResponse({ error: 'Too many checkpoint requests. Please wait a moment.', code: 'RATE_LIMITED' }, 429, { 'Retry-After': String(rateLimit.retryAfterSeconds) });
+  }
+
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/\.netlify\/functions\/checkpoints/, '').replace(/^\/api\/checkpoints/, '');
 
@@ -144,6 +172,7 @@ export default async (req: Request) => {
       timestamp: new Date().toISOString(),
     };
     checkpointStore.set(key, checkpoint);
+    evictCheckpointStoreIfFull();
     return jsonResponse({ success: true, checkpoint });
   }
 

@@ -1,5 +1,6 @@
 import { validateAndProcessUploadedAttachment } from '../../server/attachmentUploadService';
 import { verifyBearerToken } from '../../src/middleware/auth';
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
 
 function getHeader(headers: Record<string, string | undefined>, name: string): string {
   const lower = name.toLowerCase();
@@ -39,6 +40,23 @@ export const handler = async (event: any) => {
       };
     }
 
+    // SECURITY: upload endpoint quota (uploads are memory- and CPU-intensive).
+    const rateLimit = await checkSharedRateLimit(`attachments:${decoded.uid}`, 20, 60);
+    if (rateLimit.unavailable) {
+      return {
+        statusCode: 503,
+        headers: { ...responseHeaders, 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        body: JSON.stringify({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Attachment service temporarily unavailable.' }),
+      };
+    }
+    if (!rateLimit.allowed) {
+      return {
+        statusCode: 429,
+        headers: { ...responseHeaders, 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        body: JSON.stringify({ ok: false, code: 'RATE_LIMITED', error: 'Too many uploads. Please wait a moment.' }),
+      };
+    }
+
     const rawBody = String(event?.body || '');
     if (rawBody.length > 18 * 1024 * 1024) {
       return {
@@ -68,13 +86,15 @@ export const handler = async (event: any) => {
       body: JSON.stringify(result),
     };
   } catch (err: any) {
+    // SECURITY: log server-side, return generic error (upload validation internals stay private).
+    console.error('[attachments] upload failed:', err instanceof Error ? err.message : 'unknown error');
     return {
       statusCode: 500,
       headers: responseHeaders,
       body: JSON.stringify({
         ok: false,
         code: 'UNREADABLE',
-        error: err?.message || 'Failed to validate uploaded attachment.',
+        error: 'Failed to validate uploaded attachment.',
       }),
     };
   }
