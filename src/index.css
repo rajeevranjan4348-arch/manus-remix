@@ -1362,6 +1362,165 @@
   }
 }
 
+/* =========================================================================
+   From Uiverse.io by dexter-st - https://uiverse.io/dexter-st/wicked-elephant-4
+   MIT License, Copyright (c) dexter-st
+
+   "Generating" text loader: a striped rainbow sparkle burst sweeps behind the
+   word while each letter pops in sequence.
+
+   NOTE: every selector here is scoped with a `wel-` prefix on purpose. This
+   repo already ships global `.loader`, `.loader-wrapper` and `.loader-letter`
+   rules for a different Uiverse element (the 3D Sphere Loader) and already
+   owns the `loader-letter-anim` keyframe name, so the original class names
+   would collide.
+   ========================================================================= */
+
+.wel-loader {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  width: auto;
+  margin: var(--wel-margin, 0);
+
+  font-family: var(--wel-font, "Poppins", var(--font-sans), "Inter", system-ui, sans-serif);
+  font-size: var(--wel-font-size, 1.6em);
+  font-weight: 600;
+  user-select: none;
+  color: var(--wel-color, #fff);
+
+  scale: var(--wel-scale, 1);
+}
+
+.wel-spark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 100%;
+  z-index: 1;
+
+  background-color: transparent;
+  -webkit-mask: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 6px,
+    black 7px,
+    black 8px
+  );
+  mask: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 6px,
+    black 7px,
+    black 8px
+  );
+}
+
+.wel-spark::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+
+  background-image: radial-gradient(circle at 50% 50%, var(--wel-spark-1, #ff0) 0%, transparent 50%),
+    radial-gradient(circle at 45% 45%, var(--wel-spark-2, #f00) 0%, transparent 45%),
+    radial-gradient(circle at 55% 55%, var(--wel-spark-3, #0ff) 0%, transparent 45%),
+    radial-gradient(circle at 45% 55%, var(--wel-spark-4, #0f0) 0%, transparent 45%),
+    radial-gradient(circle at 55% 45%, var(--wel-spark-5, #00f) 0%, transparent 45%);
+  -webkit-mask: radial-gradient(
+    circle at 50% 50%,
+    transparent 0%,
+    transparent 10%,
+    black 25%
+  );
+  mask: radial-gradient(
+    circle at 50% 50%,
+    transparent 0%,
+    transparent 10%,
+    black 25%
+  );
+  animation:
+    wel-spark-transform 2s infinite alternate,
+    wel-spark-opacity 4s infinite;
+  animation-timing-function: cubic-bezier(0.6, 0.8, 0.5, 1);
+}
+
+@keyframes wel-spark-transform {
+  0% {
+    transform: translate(-55%);
+  }
+  100% {
+    transform: translate(55%);
+  }
+}
+
+@keyframes wel-spark-opacity {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  65% {
+    opacity: 0;
+  }
+}
+
+.wel-letter {
+  display: inline-block;
+  opacity: 0;
+  animation: wel-letter-anim 4s infinite linear;
+  z-index: 2;
+}
+
+@keyframes wel-letter-anim {
+  0% {
+    opacity: 0;
+  }
+  5% {
+    opacity: 1;
+    text-shadow: 0 0 4px #fff;
+    transform: scale(1.1) translateY(-2px);
+  }
+  20% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Reduced Motion Compliance for the Generating Loader */
+@media (prefers-reduced-motion: reduce) {
+  .wel-spark::after {
+    animation: none !important;
+    opacity: 0.45;
+  }
+
+  .wel-letter {
+    animation: none !important;
+    opacity: 0.85 !important;
+    transform: none !important;
+  }
+}
+
+/* Low FPS / Saver Mode Animation Throttling for Battery Saving */
+[data-anim-fps="low"] .wel-spark::after,
+[data-perf-mode="saver"] .wel-spark::after {
+  animation-duration: 4s !important;
+}
+
+[data-anim-fps="low"] .wel-letter,
+[data-perf-mode="saver"] .wel-letter {
+  animation-duration: 4s !important;
+}
+
 /* Contextual Thinking Indicator */
 .contextual-thinking {
   display: inline-flex;

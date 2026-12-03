@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useBlinkAuth } from '@blinkdotnew/react';
+import { UiverseGeneratingLoader } from '@/components/ui/UiverseGeneratingLoader';
 import { useFirebase } from '@/context/FirebaseContext';
 import { cn } from '@/lib/utils';
 import { saveLibraryItem } from '@/lib/libraryStore';
@@ -828,8 +829,8 @@ export function ImageStudioPage() {
                     >
                       <div className="absolute inset-0 bg-gradient-to-br from-white/[0.06] via-white/[0.02] to-transparent animate-pulse motion-reduce:animate-none" />
                       <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
-                          <Sparkles className="h-6 w-6 text-white animate-pulse" />
+                        <div className="mb-3 flex justify-center">
+                          <UiverseGeneratingLoader />
                         </div>
                         <p className="text-[15px] font-semibold text-white">
                           {PROGRESS_STAGES[progressStageIndex]}
