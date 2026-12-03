@@ -10,6 +10,7 @@ import {
   type DurableRequestContext,
 } from '../../server/sandbox/durableStore';
 import { verifyBearerToken } from '../../src/middleware/auth';
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
 
 const SECURITY_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -56,6 +57,16 @@ export async function handlePermissionsRequest(
     return jsonResponse({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }, 401);
   }
   const authenticatedUserId = decodedToken.uid;
+
+  // SECURITY: permission decisions mutate durable policy state; per-user quota.
+  const rateLimit = await checkSharedRateLimit(`permissions:${authenticatedUserId}`, 60, 60);
+  if (rateLimit.unavailable) {
+    return jsonResponse({ error: 'Permissions service temporarily unavailable.', code: 'RATE_LIMIT_UNAVAILABLE' }, 503);
+  }
+  if (!rateLimit.allowed) {
+    return jsonResponse({ error: 'Too many permission requests. Please wait a moment.', code: 'RATE_LIMITED' }, 429);
+  }
+
   const url = new URL(req.url);
   const path = url.pathname
     .replace(/^\/\.netlify\/functions\/permissions/, '')

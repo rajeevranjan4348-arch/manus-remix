@@ -4,6 +4,8 @@
  * This reports configuration presence, not proof that a third-party service is healthy
  * or that a capability is fully implemented. It deliberately never returns secret values.
  */
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+
 const configured = (...names: string[]) => names.some((name) => Boolean(process.env[name]?.trim()));
 
 export default async (req: Request) => {
@@ -22,6 +24,17 @@ export default async (req: Request) => {
       code: 'METHOD_NOT_ALLOWED',
       requestId,
     }), { status: 405, headers });
+  }
+
+  // SECURITY: public readiness surface is IP-throttled to prevent scraping/enumeration.
+  const forwardedFor = req.headers.get('x-nf-client-connection-ip') || req.headers.get('x-forwarded-for') || 'unknown';
+  const clientIp = forwardedFor.split(',')[0].trim().slice(0, 64) || 'unknown';
+  const rateLimit = await checkSharedRateLimit(`agent-status:${clientIp}`, 30, 60);
+  if (rateLimit.unavailable) {
+    return new Response(JSON.stringify({ ok: false, error: 'Service temporarily unavailable.', code: 'RATE_LIMIT_UNAVAILABLE', requestId }), { status: 503, headers: { ...headers, 'Retry-After': String(rateLimit.retryAfterSeconds) } });
+  }
+  if (!rateLimit.allowed) {
+    return new Response(JSON.stringify({ ok: false, error: 'Too many requests. Please wait a moment.', code: 'RATE_LIMITED', requestId }), { status: 429, headers: { ...headers, 'Retry-After': String(rateLimit.retryAfterSeconds) } });
   }
 
   const env = {
