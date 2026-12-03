@@ -22,9 +22,9 @@ export async function verifyBearerToken(authHeader?: string): Promise<DecodedIdT
   }
 
   try {
-    return await adminAuth.verifyIdToken(token);
+    return await adminAuth.verifyIdToken(token, true);
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    console.warn('[Auth] Firebase ID token verification failed.');
     return null;
   }
 }
@@ -47,7 +47,7 @@ export const requireAuth = async (
 
   const token = authHeader.split('Bearer ')[1];
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    const decodedToken = await adminAuth.verifyIdToken(token, true);
     req.user = decodedToken;
     next();
   } catch (error) {
