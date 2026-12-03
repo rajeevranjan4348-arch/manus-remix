@@ -4,6 +4,7 @@ import {
   type StudyConnectorId,
 } from '../../server/studySourceService';
 import { verifyBearerToken } from '../../src/middleware/auth';
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
 
 const VALID_STUDY_CONNECTORS = new Set<StudyConnectorId>([
   'local',
@@ -52,6 +53,23 @@ export const handler = async (event: any) => {
           code: 'UNAUTHENTICATED',
           error: 'Authentication is required to access Study Mode sources.',
         }),
+      };
+    }
+
+    // SECURITY: per-user quota for an endpoint that fans out to third-party providers.
+    const rateLimit = await checkSharedRateLimit(`study:${decoded.uid}`, 30, 60);
+    if (rateLimit.unavailable) {
+      return {
+        statusCode: 503,
+        headers: { ...responseHeaders, 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        body: JSON.stringify({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Study Mode is temporarily unavailable.' }),
+      };
+    }
+    if (!rateLimit.allowed) {
+      return {
+        statusCode: 429,
+        headers: { ...responseHeaders, 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        body: JSON.stringify({ ok: false, code: 'RATE_LIMITED', error: 'Too many Study Mode requests. Please wait a moment.' }),
       };
     }
 
@@ -129,13 +147,15 @@ export const handler = async (event: any) => {
       body: JSON.stringify({ ok: false, error: 'Unknown Study Mode endpoint.' }),
     };
   } catch (err: any) {
+    // SECURITY: log details server-side, return a generic message to clients.
+    console.error('[study] request failed:', err instanceof Error ? err.message : 'unknown error');
     return {
       statusCode: 500,
       headers: responseHeaders,
       body: JSON.stringify({
         ok: false,
         code: 'SOURCE_UNREADABLE',
-        error: err?.message || 'Study Mode encountered a server error while reading the selected source.',
+        error: 'Study Mode encountered a server error while reading the selected source.',
       }),
     };
   }

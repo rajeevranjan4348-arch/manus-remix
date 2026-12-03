@@ -4,6 +4,7 @@ import {
   setServerConnectorEnabledState,
 } from '../../server/activeConnectorsService';
 import { verifyBearerToken } from '../../src/middleware/auth';
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
 
 function getHeader(headers: Record<string, string | undefined>, name: string): string {
   const lower = name.toLowerCase();
@@ -29,6 +30,35 @@ export const handler = async (event: any) => {
 
     const authHeader = getHeader(reqHeaders, 'authorization');
     const decoded = await verifyBearerToken(authHeader);
+
+    // SECURITY: every connectors route is rate limited — authenticated callers
+    // per verified uid, anonymous catalog readers per client IP — so this
+    // endpoint cannot be used as an unthrottled outbound token-validation
+    // oracle against Google.
+    const clientIp = (
+      getHeader(reqHeaders, 'x-nf-client-connection-ip') ||
+      getHeader(reqHeaders, 'x-forwarded-for') ||
+      'unknown'
+    ).split(',')[0].trim().slice(0, 64) || 'unknown';
+    const rateLimit = await checkSharedRateLimit(
+      decoded?.uid ? `connectors:${decoded.uid}` : `connectors-ip:${clientIp}`,
+      40,
+      60
+    );
+    if (rateLimit.unavailable) {
+      return {
+        statusCode: 503,
+        headers: { ...responseHeaders, 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        body: JSON.stringify({ error: 'RATE_LIMIT_UNAVAILABLE', message: 'Connector service temporarily unavailable.' }),
+      };
+    }
+    if (!rateLimit.allowed) {
+      return {
+        statusCode: 429,
+        headers: { ...responseHeaders, 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        body: JSON.stringify({ error: 'RATE_LIMITED', message: 'Too many connector requests. Please wait a moment.' }),
+      };
+    }
 
     // For mutations (toggle/disconnect), strictly require a verified session token
     if (method !== 'GET' && !decoded?.uid) {
@@ -132,6 +162,7 @@ export const handler = async (event: any) => {
       body: JSON.stringify({ error: 'METHOD_NOT_ALLOWED' }),
     };
   } catch (err: any) {
+    console.error('[connectors] request failed:', err instanceof Error ? err.message : 'unknown error');
     return {
       statusCode: 500,
       headers: responseHeaders,
@@ -140,7 +171,8 @@ export const handler = async (event: any) => {
         source: 'backend',
         connectors: [],
         activeConnectors: [],
-        error: err?.message || 'Failed to evaluate active connectors',
+        // SECURITY: generic error only — internal error strings are never returned to clients.
+        error: 'Failed to evaluate active connectors',
       }),
     };
   }

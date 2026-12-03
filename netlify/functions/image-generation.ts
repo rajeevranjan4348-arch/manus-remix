@@ -10,8 +10,10 @@ import {
   SupportedImageSize,
 } from '../../server/imageGenerationService';
 import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
+import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { verifyBearerToken } from '../../src/middleware/auth';
 
-const jsonResponse = (data: any, status = 200) =>
+const jsonResponse = (data: any, status = 200, extraHeaders?: Record<string, string>) =>
   new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -19,16 +21,64 @@ const jsonResponse = (data: any, status = 200) =>
       'Cache-Control': 'no-store, no-cache, must-revalidate',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
+      ...(extraHeaders || {}),
     },
   });
 
+function getClientIp(req: Request): string {
+  const forwardedFor =
+    req.headers.get('x-nf-client-connection-ip') ||
+    req.headers.get('x-forwarded-for') ||
+    'unknown';
+  return forwardedFor.split(',')[0].trim().slice(0, 64) || 'unknown';
+}
+
 export default async (req: Request) => {
   if (req.method === 'GET') {
+    // Availability probe: public but IP-throttled so it cannot be scraped or abused.
+    const ipRate = await checkSharedRateLimit(`image-gen-status:${getClientIp(req)}`, 30, 60);
+    if (ipRate.unavailable) {
+      return jsonResponse(
+        { error: 'Service temporarily unavailable.', code: 'RATE_LIMIT_UNAVAILABLE' },
+        503,
+        { 'Retry-After': String(ipRate.retryAfterSeconds) }
+      );
+    }
+    if (!ipRate.allowed) {
+      return jsonResponse(
+        { error: 'Too many status requests. Please wait a moment.', code: 'RATE_LIMITED' },
+        429,
+        { 'Retry-After': String(ipRate.retryAfterSeconds) }
+      );
+    }
     return jsonResponse(getImageGenerationBackendStatus(), 200);
   }
 
   if (req.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed. Use GET or POST.', code: 'METHOD_NOT_ALLOWED' }, 405);
+  }
+
+  // SECURITY: image generation is a billable provider call and must never run unauthenticated.
+  const decodedToken = await verifyBearerToken(req.headers.get('authorization') || undefined);
+  if (!decodedToken?.uid) {
+    return jsonResponse({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }, 401);
+  }
+
+  // Stricter per-user quota than chat endpoints: paid image generation is expensive.
+  const rateLimit = await checkSharedRateLimit(`image-gen:${decodedToken.uid}`, 10, 60);
+  if (rateLimit.unavailable) {
+    return jsonResponse(
+      { error: 'Image generation is temporarily unavailable because the shared rate limiter is not configured.', code: 'RATE_LIMIT_UNAVAILABLE' },
+      503,
+      { 'Retry-After': String(rateLimit.retryAfterSeconds) }
+    );
+  }
+  if (!rateLimit.allowed) {
+    return jsonResponse(
+      { error: 'Too many image generation requests. Please wait a moment.', code: 'RATE_LIMITED' },
+      429,
+      { 'Retry-After': String(rateLimit.retryAfterSeconds) }
+    );
   }
 
   const parsedBody = await parseJsonBodyLimited(req, 8 * 1024 * 1024);
