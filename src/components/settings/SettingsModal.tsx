@@ -86,28 +86,9 @@ import {
   PerformanceMeasurementSnapshot,
 } from '@/lib/performanceEngine';
 
-const VOICE_LANGUAGE_OPTIONS = [
-  { code: 'en-US', name: 'English (United States)', flag: '🇺🇸' },
-  { code: 'en-GB', name: 'English (United Kingdom)', flag: '🇬🇧' },
-  { code: 'en-IN', name: 'English (India)', flag: '🇮🇳' },
-  { code: 'hi-IN', name: 'Hindi (हिंदी - भारत)', flag: '🇮🇳' },
-  { code: 'es-ES', name: 'Spanish (Español - España)', flag: '🇪🇸' },
-  { code: 'es-MX', name: 'Spanish (Español - México)', flag: '🇲🇽' },
-  { code: 'fr-FR', name: 'French (Français)', flag: '🇫🇷' },
-  { code: 'de-DE', name: 'German (Deutsch)', flag: '🇩🇪' },
-  { code: 'ja-JP', name: 'Japanese (日本語)', flag: '🇯🇵' },
-  { code: 'zh-CN', name: 'Chinese Mandarin (中文 - 简体)', flag: '🇨🇳' },
-  { code: 'zh-HK', name: 'Chinese Cantonese (粵語 - 香港)', flag: '🇭🇰' },
-  { code: 'pt-BR', name: 'Portuguese (Português - Brasil)', flag: '🇧🇷' },
-  { code: 'it-IT', name: 'Italian (Italiano)', flag: '🇮🇹' },
-  { code: 'ko-KR', name: 'Korean (한국어)', flag: '🇰🇷' },
-  { code: 'ar-SA', name: 'Arabic (العربية)', flag: '🇸🇦' },
-  { code: 'ru-RU', name: 'Russian (Русский)', flag: '🇷🇺' },
-  { code: 'nl-NL', name: 'Dutch (Nederlands)', flag: '🇳🇱' },
-  { code: 'tr-TR', name: 'Turkish (Türkçe)', flag: '🇹🇷' },
-  { code: 'vi-VN', name: 'Vietnamese (Tiếng Việt)', flag: '🇻🇳' },
-  { code: 'auto', name: 'Browser Auto-Detect', flag: '🌐' },
-];
+import { SUPPORTED_VOICE_LANGUAGES } from '@/lib/voiceTranslationEngine';
+
+const VOICE_LANGUAGE_OPTIONS = SUPPORTED_VOICE_LANGUAGES;
 import { WorkspaceConnectButton } from '../workspace/WorkspaceConnectButton';
 import { ConnectedAppsDashboard, WorkspaceConnectionsDashboard } from '../workspace/WorkspaceConnectionsDashboard';
 import { RobotHead } from 'robot-heads';

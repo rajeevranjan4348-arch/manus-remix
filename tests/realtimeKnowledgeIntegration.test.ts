@@ -24,7 +24,8 @@ describe('Widget removal & real-time data + knowledge integration', () => {
     expect(chatViewSource).not.toContain('assistant-model-identity');
     expect(chatViewSource).not.toContain('formatExecutionIdentityLabel');
     expect(chatViewSource).not.toContain('formatExecutionTooltip');
-    expect(chatViewSource).toContain('<ManusLogo showBadge={true} />');
+    expect(chatViewSource).toContain('<ManusLogo');
+    expect(chatViewSource).toContain('showBadge={true}');
     expect(chatViewSource).toContain('<ConversationActionBar');
   });
 

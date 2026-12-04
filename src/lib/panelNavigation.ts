@@ -57,3 +57,36 @@ export function resolveConnectorsSection(
 ): 'connectors' | 'plugins' {
   return panel === 'plugins' ? 'plugins' : 'connectors';
 }
+
+export type WorkspacePanelSurfaceKey =
+  | 'history'
+  | 'settings'
+  | 'connectors'
+  | 'analytics'
+  | null;
+
+/**
+ * Maps an ActiveWorkspacePanel value to its underlying modal/drawer surface key.
+ * Both 'connectors' and 'plugins' share the 'connectors' surface.
+ */
+export function getWorkspacePanelSurfaceKey(
+  panel: ActiveWorkspacePanel,
+): WorkspacePanelSurfaceKey {
+  if (!panel) return null;
+  if (panel === 'connectors' || panel === 'plugins') return 'connectors';
+  return panel;
+}
+
+/**
+ * Determines whether switching from `currentRenderedPanel` to `targetPanel`
+ * requires an `exitBeforeEnter` phase so the outgoing panel's spring-out
+ * transition completes before the incoming panel begins rendering.
+ */
+export function shouldExitBeforeEnterPanel(
+  currentRenderedPanel: ActiveWorkspacePanel,
+  targetPanel: ActiveWorkspacePanel,
+): boolean {
+  const currentSurface = getWorkspacePanelSurfaceKey(currentRenderedPanel);
+  const targetSurface = getWorkspacePanelSurfaceKey(targetPanel);
+  return Boolean(currentSurface && targetSurface && currentSurface !== targetSurface);
+}

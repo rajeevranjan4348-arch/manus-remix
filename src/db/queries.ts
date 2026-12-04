@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { db } from './index.ts';
-import { conversations, messages, projects, users } from './schema.ts';
-import { getOrCreateUser } from './users.ts';
+import { db } from './index';
+import { conversations, messages, projects, users } from './schema';
+import { getOrCreateUser } from './users';
 
 export async function listUserConversationsFromSql(uid: string, limitCount = 50) {
   try {

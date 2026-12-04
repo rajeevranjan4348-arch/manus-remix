@@ -1504,7 +1504,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
                     }
                     activeConnectors={activePlugins}
                     activeConnectorRecords={backendActiveConnectors}
-                    onlyActive={true}
                     sideOffset={chatWorkMode === 'work' ? 18 : 10}
                     onToggleConnector={(id) => {
                       const currentlyEnabled = activePlugins.includes(id);

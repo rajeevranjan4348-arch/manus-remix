@@ -7,6 +7,15 @@
 
 import { observability } from './observability';
 import { getFirebaseAuthorizationHeader } from './firebaseAuthorization';
+import {
+  normalizeClientTaskTags,
+  normalizeTaskPriority,
+  saveSessionPriority,
+  saveSessionTags,
+  TASK_CATEGORIES_SUGGESTED_EVENT,
+  type TaskPriority,
+  type TaskTag,
+} from './taskTaggingService';
 
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'completed' | 'failed' | 'cancelled' | 'dead_letter';
 
@@ -18,6 +27,7 @@ export interface BackgroundJob {
   status: JobStatus;
   phase?: string;
   priority?: 'low' | 'normal' | 'high' | 'urgent';
+  priorityLevel?: TaskPriority;
   progress?: number;
   retryCount: number;
   maxRetries: number;
@@ -27,6 +37,8 @@ export interface BackgroundJob {
   error?: string;
   result?: any;
   cloudTaskId?: string;
+  suggestedCategories?: TaskTag[];
+  primaryCategory?: TaskTag;
 }
 
 const STORAGE_KEY = 'manus_background_task_queue';
@@ -57,11 +69,20 @@ class TaskQueueService {
     title: string;
     prompt: string;
     type?: 'research' | 'coding' | 'automation' | 'multi_agent' | 'scheduled' | 'skill' | 'general';
-    priority?: 'low' | 'normal' | 'high' | 'urgent';
+    priority?: TaskPriority | 'low' | 'normal' | 'high' | 'urgent' | 'medium';
     payload?: Record<string, unknown>;
     idempotencyKey?: string;
     maxAttempts?: number;
-  }): Promise<{ ok: boolean; task?: any; deduplicated?: boolean; error?: string }> {
+  }): Promise<{
+    ok: boolean;
+    task?: any;
+    deduplicated?: boolean;
+    suggestedCategories?: TaskTag[];
+    primaryCategory?: TaskTag;
+    categorySource?: 'gemini' | 'fallback';
+    priorityLevel?: TaskPriority;
+    error?: string;
+  }> {
     const authHeader = await getFirebaseAuthorizationHeader();
     if (!authHeader) {
       return { ok: false, error: 'Authentication required to create cloud background tasks.' };
@@ -74,6 +95,38 @@ class TaskQueueService {
     const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
     if (res.ok && data.task) {
       this.syncCloudTaskIntoLocalCache(data.task);
+      const priorityLevel = normalizeTaskPriority(
+        data.priorityLevel || data.task?.payload?.priorityLevel || data.task?.priority || params.priority,
+      );
+      if (data.task.taskId) {
+        saveSessionPriority(data.task.taskId, priorityLevel);
+      }
+      const rawSuggested = Array.isArray(data.suggestedCategories)
+        ? data.suggestedCategories
+        : Array.isArray(data.task?.payload?.suggestedCategories)
+          ? data.task.payload.suggestedCategories
+          : null;
+      if (rawSuggested && rawSuggested.length > 0 && data.task.taskId) {
+        const normalized = normalizeClientTaskTags(rawSuggested, `${params.title} ${params.prompt}`);
+        saveSessionTags(data.task.taskId, normalized);
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          try {
+            window.dispatchEvent(
+              new CustomEvent(TASK_CATEGORIES_SUGGESTED_EVENT, {
+                detail: {
+                  taskId: data.task.taskId,
+                  suggestedCategories: normalized,
+                  primaryCategory: normalized[0] || 'General',
+                  priority: priorityLevel,
+                  source: data.categorySource === 'gemini' ? 'gemini' : 'fallback',
+                  stage: 'pre_start',
+                  suggestedAt: data.task?.payload?.preTaggedAt || new Date().toISOString(),
+                },
+              }),
+            );
+          } catch {}
+        }
+      }
     }
     return data;
   }
@@ -133,6 +186,10 @@ class TaskQueueService {
 
   private syncCloudTaskIntoLocalCache(task: any) {
     if (!task?.taskId) return;
+    const rawSuggested = Array.isArray(task.payload?.suggestedCategories)
+      ? normalizeClientTaskTags(task.payload.suggestedCategories, `${task.title || ''} ${task.prompt || ''}`)
+      : undefined;
+    const priorityLevel = normalizeTaskPriority(task.payload?.priorityLevel || task.priority);
     this.jobs.set(task.taskId, {
       id: task.taskId,
       cloudTaskId: task.taskId,
@@ -142,6 +199,7 @@ class TaskQueueService {
       status: task.status || 'queued',
       phase: task.phase,
       priority: task.priority,
+      priorityLevel,
       progress: task.progress,
       retryCount: Math.max(0, (task.attempt || 1) - 1),
       maxRetries: task.maxAttempts || 3,
@@ -150,6 +208,8 @@ class TaskQueueService {
       completedAt: task.completedAt,
       error: task.error,
       result: task.result,
+      suggestedCategories: rawSuggested,
+      primaryCategory: rawSuggested?.[0],
     });
   }
 

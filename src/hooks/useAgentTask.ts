@@ -58,7 +58,16 @@ import {
 } from '@/lib/offlineServiceWorker';
 import { applyUserMessageEditBranch } from '@/lib/messageBranching';
 import { modelExecutionStore } from '@/lib/modelIdentity';
-import { tagTaskAfterCompletion } from '@/lib/taskTaggingService';
+import {
+  classifyTaskTags,
+  normalizeTaskPriority,
+  saveSessionPriority,
+  saveSessionTags,
+  suggestTaskCategoriesBeforeStart,
+  tagTaskAfterCompletion,
+  type TaskPriority,
+  type TaskTag,
+} from '@/lib/taskTaggingService';
 import { taskTagger } from '@/services/taskTagger';
 import { exportChatSession, ChatExportFormat } from '@/lib/chatExport';
 import {
@@ -263,6 +272,10 @@ export function useAgentTask() {
   const [phase, setPhase] = useState<AgentTaskPhase>('idle');
   const [result, setResult] = useState<any>(null);
   const [chartData, setChartData] = useState<ChartData | null>(null);
+  const [suggestedCategories, setSuggestedCategories] = useState<TaskTag[]>([]);
+  const [taskPriority, setTaskPriority] = useState<TaskPriority>('Medium');
+  const taskPriorityRef = useRef<TaskPriority>('Medium');
+  taskPriorityRef.current = taskPriority;
   const [sandbox, setSandbox] = useState<Sandbox | null>(null);
   const [persistentMessages, setPersistentMessages] = useState<any[]>([]);
   const [messageReactions, setMessageReactions] = useState<MessageEmojiReactionMap>({});
@@ -961,7 +974,9 @@ export function useAgentTask() {
         }
       }).catch(() => {});
 
-      taskTagger.processTaskTags(activeId, activeTask?.prompt || cleanedText, cleanedText).catch(() => {});
+      taskTagger
+        .processTaskTags(activeId, activeTask?.prompt || cleanedText, cleanedText, taskPriorityRef.current)
+        .catch(() => {});
       taskCheckpoint.clearCheckpoint(activeId);
       agentActivityTracker.completeActiveActivities(activeId, 'Response completed');
 
@@ -2192,6 +2207,36 @@ export function useAgentTask() {
     emitRobotEvent('USER_SUBMITTED');
     playNotificationSound('send');
 
+    const initialChatTitle = deriveChatTitleFromMessages(
+      [{ role: 'user', content: userMessageContent }],
+      { fallback: cleanChatTitle(prompt), maxLength: 46 }
+    );
+
+    const assignedPriority = normalizeTaskPriority(options?.priority, taskPriorityRef.current);
+    setTaskPriority(assignedPriority);
+    taskPriorityRef.current = assignedPriority;
+    saveSessionPriority(newTaskId, assignedPriority);
+
+    // Immediately seed baseline categories and trigger the Gemini-based pre-start tagger
+    // BEFORE task execution/streaming begins, including priority metadata (High, Medium, Low).
+    const initialSuggestedCategories = classifyTaskTags(prompt, { title: initialChatTitle });
+    setSuggestedCategories(initialSuggestedCategories);
+    saveSessionTags(newTaskId, initialSuggestedCategories);
+
+    void suggestTaskCategoriesBeforeStart({
+      id: newTaskId,
+      title: initialChatTitle,
+      prompt,
+      priority: assignedPriority,
+      stage: 'pre_start',
+    })
+      .then((suggestion) => {
+        if (currentTaskIdRef.current === newTaskId && suggestion.suggestedCategories.length > 0) {
+          setSuggestedCategories(suggestion.suggestedCategories);
+        }
+      })
+      .catch(() => {});
+
     // Immediately notify caller (e.g. App.tsx router) so the UI navigates to /task/:taskId
     // right away instead of staying stuck on the Home screen while DB/stream calls run.
     if (typeof options?.onTaskCreated === 'function') {
@@ -2202,7 +2247,15 @@ export function useAgentTask() {
       }
     }
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('manus_task_started', { detail: { taskId: newTaskId } }));
+      window.dispatchEvent(
+        new CustomEvent('manus_task_started', {
+          detail: {
+            taskId: newTaskId,
+            priority: assignedPriority,
+            suggestedCategories: initialSuggestedCategories,
+          },
+        }),
+      );
     }
 
     const persistInitialTask = async () => {
@@ -2217,11 +2270,6 @@ export function useAgentTask() {
         }
         const userId = auth?.currentUser?.uid || activeUser?.id || 'usr_manus_default';
 
-        const initialChatTitle = deriveChatTitleFromMessages(
-          [{ role: 'user', content: userMessageContent }],
-          { fallback: cleanChatTitle(prompt), maxLength: 46 }
-        );
-
         try {
           await (blink.db as any).tasks.create({
             id: newTaskId,
@@ -2235,6 +2283,8 @@ export function useAgentTask() {
             status: 'running',
             result: null,
             steps: JSON.stringify([]),
+            tags: JSON.stringify(initialSuggestedCategories),
+            priority: assignedPriority,
             skipInitialMessage: true,
           });
         } catch (err) {
@@ -2249,6 +2299,13 @@ export function useAgentTask() {
           outputFormat: options.format,
           chartType: options.chartType,
           projectId: options.projectId || null,
+          metadata: {
+            tags: initialSuggestedCategories,
+            suggestedCategories: initialSuggestedCategories,
+            primaryCategory: initialSuggestedCategories[0] || 'General',
+            priority: assignedPriority,
+            preTaggedAt: taskCreatedAtRef.current,
+          },
         });
 
         await saveMessage({
@@ -2859,6 +2916,9 @@ export function useAgentTask() {
     setSteps([]);
     setResult(null);
     setChartData(null);
+    setSuggestedCategories([]);
+    setTaskPriority('Medium');
+    taskPriorityRef.current = 'Medium';
     setPersistentMessages([]);
     persistentMessagesRef.current = [];
     setMessageReactions({});
@@ -3187,6 +3247,9 @@ export function useAgentTask() {
     taskStatus,
     result,
     chartData,
+    suggestedCategories,
+    taskPriority,
+    setTaskPriority,
     messages: displayMessages,
     isLoading,
     phase,

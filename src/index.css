@@ -779,12 +779,19 @@
     opacity: 0.35;
   }
   40% {
-    transform: translateY(-4px);
+    transform: translateY(-2.5px);
     opacity: 1;
   }
 }
 
 .typing-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: hsl(var(--foreground) / 0.62);
+  flex-shrink: 0;
+  will-change: transform, opacity;
   animation: typingBounce 1.3s infinite ease-in-out both;
 }
 
@@ -801,14 +808,21 @@
 }
 
 .chat-thinking-row {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
   animation: chat-thinking-enter 180ms ease-out both;
 }
 
 .chat-thinking-bubble {
   display: inline-flex;
   align-items: center;
-  min-height: 30px;
-  padding: 8px 12px;
+  gap: 10px;
+  min-height: 34px;
+  max-width: 100%;
+  padding: 6px 12px;
   border: 1px solid hsl(var(--border) / 0.55);
   border-radius: 16px 16px 16px 5px;
   background: hsl(var(--muted) / 0.35);
@@ -818,6 +832,52 @@
 .chat-thinking-bubble--reasoning {
   will-change: transform, box-shadow, border-color, opacity;
   animation: chat-thinking-reasoning-pulse 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.chat-typing-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1;
+  user-select: none;
+}
+
+.chat-typing-streaming-row {
+  padding-top: 2px;
+}
+
+.chat-typing-streaming-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 0;
+  line-height: 1;
+  user-select: none;
+}
+
+.chat-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.chat-typing-label {
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: hsl(var(--foreground) / 0.78);
+  white-space: nowrap;
+}
+
+.dark .chat-typing-label {
+  color: hsl(var(--foreground) / 0.82);
 }
 
 .chat-thinking-dots {
@@ -891,15 +951,271 @@
   animation-duration: 3.4s;
 }
 
+[data-anim-fps="low"] .ai-thinking-square-loader .square,
+[data-perf-mode="saver"] .ai-thinking-square-loader .square {
+  animation-duration: 1350ms;
+}
+
 [data-perf-mode="ultra-lite"] .chat-thinking-bubble--reasoning {
   animation: none;
+}
+
+[data-perf-mode="ultra-lite"] .ai-thinking-square-loader .square,
+[data-perf-mode="ultra-lite"] .typing-dot {
+  animation: none;
+  opacity: 0.85;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-thinking-row,
   .chat-thinking-bubble--reasoning,
-  .chat-thinking-dots span {
-    animation: none;
+  .chat-thinking-dots span,
+  .typing-dot,
+  .ai-thinking-pegtop-loader #pegtopone,
+  .ai-thinking-pegtop-loader #pegtoptwo,
+  .ai-thinking-pegtop-loader #pegtopthree,
+  .ai-thinking-square-loader .square {
+    animation: none !important;
+  }
+
+  .ai-thinking-square-loader .square,
+  .typing-dot {
+    opacity: 0.85;
+  }
+}
+
+/* =========================================================================
+   From Uiverse.io by JkHuger - 3x3 Square Grid AI Thinking Loader
+   ========================================================================= */
+@keyframes loader_5191 {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.ai-thinking-square-loader {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: hsl(var(--foreground));
+  user-select: none;
+}
+
+.ai-thinking-square-loader--compact {
+  width: 16px;
+  height: 16px;
+}
+
+.ai-thinking-square-loader-stage {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  transform: scale(0.42);
+  transform-origin: center;
+}
+
+.ai-thinking-square-loader--compact .ai-thinking-square-loader-stage {
+  transform: scale(0.3);
+}
+
+.square {
+  background: #ddd;
+  width: 10px;
+  height: 10px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin-top: -5px;
+  margin-left: -5px;
+}
+
+:root:not(.dark) .ai-thinking-square-loader .square,
+.ai-thinking-square-loader--match-text .square {
+  background: currentColor;
+}
+
+#sq1 {
+  margin-top: -25px;
+  margin-left: -25px;
+  animation: loader_5191 675ms ease-in-out 0s infinite alternate;
+}
+
+#sq2 {
+  margin-top: -25px;
+  animation: loader_5191 675ms ease-in-out 75ms infinite alternate;
+}
+
+#sq3 {
+  margin-top: -25px;
+  margin-left: 15px;
+  animation: loader_5191 675ms ease-in-out 150ms infinite;
+}
+
+#sq4 {
+  margin-left: -25px;
+  animation: loader_5191 675ms ease-in-out 225ms infinite;
+}
+
+#sq5 {
+  animation: loader_5191 675ms ease-in-out 300ms infinite;
+}
+
+#sq6 {
+  margin-left: 15px;
+  animation: loader_5191 675ms ease-in-out 375ms infinite;
+}
+
+#sq7 {
+  margin-top: 15px;
+  margin-left: -25px;
+  animation: loader_5191 675ms ease-in-out 450ms infinite;
+}
+
+#sq8 {
+  margin-top: 15px;
+  animation: loader_5191 675ms ease-in-out 525ms infinite;
+}
+
+#sq9 {
+  margin-top: 15px;
+  margin-left: 15px;
+  animation: loader_5191 675ms ease-in-out 600ms infinite;
+}
+
+/* =========================================================================
+   From Uiverse.io by andrew-manzyk - Pegtop AI Thinking Sparkle Loader
+   ========================================================================= */
+.loader.ai-thinking-pegtop-loader {
+  --color-one: #ffbf48;
+  --color-two: #be4a1d;
+  --color-three: #ffbf4780;
+  --color-four: #bf4a1d80;
+  --color-five: #ffbf4740;
+  --time-animation: 2s;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none !important;
+  animation: none !important;
+  perspective: none;
+  color: hsl(var(--foreground));
+  filter: drop-shadow(0 0 4px var(--color-three));
+  user-select: none;
+}
+
+.loader.ai-thinking-pegtop-loader svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.loader.ai-thinking-pegtop-loader #pegtopone {
+  position: absolute;
+  animation: flowe-one var(--time-animation) linear infinite;
+}
+
+.loader.ai-thinking-pegtop-loader #pegtoptwo {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0) rotate(-45deg) translate(-25px, -25px);
+  animation: flowe-two var(--time-animation) linear infinite;
+  animation-delay: 0.3s;
+}
+
+.loader.ai-thinking-pegtop-loader #pegtopthree {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0) rotate(-45deg) translate(25px, -25px);
+  animation: flowe-three var(--time-animation) linear infinite;
+  animation-delay: 0.6s;
+}
+
+.loader.ai-thinking-pegtop-loader svg g path:first-child {
+  fill: currentColor;
+}
+
+@keyframes flowe-one {
+  0% {
+    transform: scale(0.5) translateY(-20px);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(0.75) translateY(-10px);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1) translateY(0px);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(0.5) translateY(10px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0) translateY(20px);
+    opacity: 0;
+  }
+}
+
+@keyframes flowe-two {
+  0% {
+    transform: scale(0.5) rotate(-45deg) translate(-25px, -35px);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(1) rotate(-25deg) translate(-15px, -15px);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1) rotate(0deg) translate(-10px, -5px);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(0.5) rotate(25deg) translate(-5px, 10px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0) rotate(45deg) translate(0px, 25px);
+    opacity: 0;
+  }
+}
+
+@keyframes flowe-three {
+  0% {
+    transform: scale(0.5) rotate(-45deg) translate(25px, -35px);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(1) rotate(-25deg) translate(15px, -15px);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1) rotate(0deg) translate(10px, -5px);
+    opacity: 1;
+  }
+  75% {
+    transform: scale(0.5) rotate(25deg) translate(5px, 10px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0) rotate(45deg) translate(0px, 25px);
+    opacity: 0;
   }
 }
 

@@ -17,6 +17,8 @@ import {
   VerifiedExecutionMetadata,
 } from './server/modelIdentity';
 import {
+  editImageWithGemini,
+  generateImageBatchWithGemini,
   generateImageWithGemini,
   getImageGenerationBackendStatus,
   ImageGenerationBackendError,
@@ -24,6 +26,9 @@ import {
   extractReferenceImagesFromContent,
   parseAspectRatioFromPrompt,
   parseImageSizeFromPrompt,
+  parseReferenceImageInput,
+  ImageSpeedMode,
+  ImageOperationMode,
   SupportedAspectRatio,
   SupportedImageSize,
 } from './server/imageGenerationService';
@@ -63,6 +68,14 @@ import { searchVerifiedEntityImages } from './server/visualSearchService';
 import { resolveBackendGoogleIntegrations } from './server/workspaceIntegrationsHandler';
 import { checkSharedRateLimit } from './server/distributedRateLimiter';
 import { verifyBearerToken } from './src/middleware/auth';
+import {
+  applyNodeSecurityHeaders,
+  enforceEndpointRateLimit,
+  getCaseInsensitiveHeader,
+  readNodeJsonBodyLimited,
+  resolveCorrelationId,
+} from './server/security/apiSecurityGateway';
+import { redactSecurityText, securityMonitor } from './server/security/securityMonitor';
 import { issueGuestSessionToken, isSameOriginOrLocalRequest } from './server/guestSessionAuth';
 import { GoogleGenAI } from '@google/genai';
 import { agentActivityHub } from './server/agentActivityService';
@@ -1097,6 +1110,9 @@ function geminiApiPlugin(): Plugin {
             try {
               const body = bodyStr ? JSON.parse(bodyStr) : {};
 
+              const requestStage = body?.stage === 'pre_start' ? 'pre_start' : 'post_completion';
+              const requestPriority = typeof body?.priority === 'string' ? body.priority.trim() : undefined;
+
               // Support batch session categorization for HistoryPanel automated tagging
               if (Array.isArray(body?.sessions)) {
                 const batchEntries = body.sessions.slice(0, 25);
@@ -1111,11 +1127,13 @@ function geminiApiPlugin(): Plugin {
                       prompt: typeof entry?.prompt === 'string' ? entry.prompt : undefined,
                       content: typeof entry?.content === 'string' ? entry.content : undefined,
                       messages: Array.isArray(entry?.messages) ? entry.messages : undefined,
+                      stage: entry?.stage === 'pre_start' ? 'pre_start' : requestStage,
+                      priority: typeof entry?.priority === 'string' ? entry.priority.trim() : requestPriority,
                     });
                     results[sessionId] = categorized.tags;
                   })
                 );
-                res.end(JSON.stringify({ results }));
+                res.end(JSON.stringify({ results, stage: requestStage }));
                 return;
               }
 
@@ -1136,13 +1154,18 @@ function geminiApiPlugin(): Plugin {
                 prompt,
                 content,
                 messages,
+                stage: requestStage,
+                priority: requestPriority,
               });
 
               res.end(
                 JSON.stringify({
                   tags: categorized.tags,
+                  suggestedCategories: categorized.tags,
                   primaryCategory: categorized.primaryCategory,
                   source: categorized.source,
+                  stage: categorized.stage,
+                  ...(categorized.priority ? { priority: categorized.priority } : {}),
                 })
               );
             } catch (err: any) {
@@ -1361,11 +1384,12 @@ function geminiApiPlugin(): Plugin {
             return;
           }
           let bodyStr = '';
-          req.on('data', chunk => { bodyStr += chunk; });
+          req.on('data', (chunk: any) => { bodyStr += chunk; });
           req.on('end', async () => {
+            let query = '';
             try {
               const body = bodyStr ? JSON.parse(bodyStr) : {};
-              const query = typeof body?.query === 'string' ? body.query.trim() : '';
+              query = typeof body?.query === 'string' ? body.query.trim() : '';
               if (!query || query.length > 1000) {
                 res.statusCode = 400;
                 res.end(JSON.stringify({ error: 'Provide a query between 1 and 1000 characters.' }));
@@ -1538,7 +1562,7 @@ function geminiApiPlugin(): Plugin {
               res.end(JSON.stringify({
                 query,
                 results: results.slice(0, limit),
-                providers: [...new Set(results.map(r => r.source))],
+                providers: Array.from(new Set(results.map(r => r.source))),
                 configured: true,
               }));
             } catch (err: any) {
@@ -1600,98 +1624,253 @@ function geminiApiPlugin(): Plugin {
         if (
           req.method === 'POST' &&
           (url === '/api/image-generation' ||
+            url === '/api/image-edit' ||
             url === '/api/gemini/image' ||
             url === '/.netlify/functions/image-generation')
         ) {
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          let bodyStr = '';
-          req.on('data', chunk => { bodyStr += chunk; });
-          req.on('end', async () => {
-            try {
-              const body = bodyStr ? JSON.parse(bodyStr) : {};
-              const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-              if (!rawPrompt) {
+          const correlationId = resolveCorrelationId((name) => getCaseInsensitiveHeader(req.headers, name));
+          applyNodeSecurityHeaders(res, correlationId);
+
+          const decodedToken = await verifyBearerToken(req.headers.authorization as string | undefined);
+          if (!decodedToken?.uid) {
+            securityMonitor.record({
+              type: 'auth_failure',
+              severity: 'medium',
+              service: 'image-generation',
+              detectionSource: 'vite_dev_middleware',
+              correlationId,
+              endpoint: url,
+              remediationStatus: 'blocked',
+              summary: 'Blocked unauthenticated POST to dev image-generation route.',
+            });
+            res.statusCode = 401;
+            res.end(
+              JSON.stringify({
+                success: false,
+                code: 'UNAUTHENTICATED',
+                error: 'Authentication is required to generate images.',
+                requestId: correlationId,
+              }),
+            );
+            return;
+          }
+
+          const rateLimit = await enforceEndpointRateLimit({
+            bucketKey: `image-gen:${decodedToken.uid}`,
+            limit: 60,
+            windowSeconds: 60,
+            service: 'image-generation',
+            endpoint: url,
+            correlationId,
+            actor: decodedToken.uid,
+          });
+          if (!rateLimit.allowed) {
+            res.statusCode = rateLimit.status;
+            if (rateLimit.retryAfterSeconds) {
+              res.setHeader('Retry-After', String(rateLimit.retryAfterSeconds));
+            }
+            res.end(
+              JSON.stringify({
+                success: false,
+                code: rateLimit.code,
+                error: rateLimit.error,
+                requestId: correlationId,
+              }),
+            );
+            return;
+          }
+
+          const parsedBody = await readNodeJsonBodyLimited(req, 8 * 1024 * 1024);
+          if (!parsedBody.ok) {
+            res.statusCode = parsedBody.status;
+            res.end(
+              JSON.stringify({
+                success: false,
+                code: parsedBody.code,
+                error: parsedBody.error,
+                requestId: correlationId,
+              }),
+            );
+            return;
+          }
+
+          try {
+            const body = parsedBody.value;
+            const resolveSpeedMode = (raw: unknown, highQualityFlag?: boolean): ImageSpeedMode => {
+              if (raw === 'fast' || raw === 'balanced' || raw === 'quality') return raw;
+              return highQualityFlag ? 'quality' : 'fast';
+            };
+
+            if (Array.isArray(body.requests)) {
+              if (body.requests.length === 0 || body.requests.length > 12) {
                 res.statusCode = 400;
-                res.end(JSON.stringify({ success: false, code: 'INVALID_PROMPT', error: 'An image prompt is required.' }));
-                return;
-              }
-
-              const { images: inlineRefImages, strippedText } = extractReferenceImagesFromContent(rawPrompt);
-              const explicitRefImages = Array.isArray(body.referenceImages)
-                ? body.referenceImages.filter(
-                    (img: any) =>
-                      img &&
-                      typeof img.data === 'string' &&
-                      img.data.trim() &&
-                      typeof img.mimeType === 'string' &&
-                      img.mimeType.startsWith('image/')
-                  )
-                : [];
-              const referenceImages = [...explicitRefImages, ...inlineRefImages].slice(0, 6);
-
-              const aspectRatio: SupportedAspectRatio =
-                typeof body.aspectRatio === 'string' && body.aspectRatio.trim()
-                  ? (body.aspectRatio.trim() as SupportedAspectRatio)
-                  : parseAspectRatioFromPrompt(strippedText || rawPrompt);
-
-              const parsedSize = parseImageSizeFromPrompt(strippedText || rawPrompt);
-              const imageSize: SupportedImageSize =
-                typeof body.imageSize === 'string' && ['1K', '2K', '4K'].includes(body.imageSize.trim().toUpperCase())
-                  ? (body.imageSize.trim().toUpperCase() as SupportedImageSize)
-                  : parsedSize.imageSize;
-
-              const result = await generateImageWithGemini({
-                prompt: strippedText || rawPrompt,
-                aspectRatio,
-                imageSize,
-                model: typeof body.model === 'string' ? body.model : undefined,
-                highQuality: Boolean(body.highQuality || parsedSize.explicitResolution),
-                useGoogleSearch: Boolean(body.useGoogleSearch),
-                useImageSearch: Boolean(body.useImageSearch),
-                referenceImages,
-                strictRealGeneration: Boolean(body.strictRealGeneration),
-                taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
-              });
-
-              res.end(
-                JSON.stringify({
-                  success: true,
-                  provider: result.provider,
-                  model: result.model,
-                  mimeType: result.mimeType,
-                  imageDataUrl: result.imageDataUrl,
-                  aspectRatio: result.aspectRatio,
-                  imageSize: result.imageSize,
-                  caption: result.caption,
-                  alt: result.prompt.slice(0, 180),
-                  isEdited: result.isEdited,
-                  markdown: formatGeneratedImageMarkdown(result),
-                })
-              );
-            } catch (err: any) {
-              if (err instanceof ImageGenerationBackendError) {
-                res.statusCode = err.httpStatus;
                 res.end(
                   JSON.stringify({
                     success: false,
-                    code: err.code,
-                    error: err.message,
-                    retryable: err.retryable,
-                  })
+                    code: 'INVALID_BATCH',
+                    error: 'Batch requests must contain between 1 and 12 image items.',
+                    requestId: correlationId,
+                  }),
                 );
                 return;
               }
-              res.statusCode = 500;
+              const batchSpeedMode = resolveSpeedMode(body.speedMode, Boolean(body.highQuality));
+              const batchItems = body.requests.map((item: any) => {
+                const itemPrompt = typeof item?.prompt === 'string' ? item.prompt.trim() : '';
+                const { images: inlineRefs, strippedText } = extractReferenceImagesFromContent(itemPrompt);
+                const explicitRefs = Array.isArray(item?.referenceImages)
+                  ? item.referenceImages
+                      .map((img: unknown) => parseReferenceImageInput(img))
+                      .filter((img: any): img is { mimeType: string; data: string } => Boolean(img))
+                  : [];
+                const sourceRef = parseReferenceImageInput(item?.sourceImage);
+                const referenceImages = [
+                  ...(sourceRef ? [sourceRef] : []),
+                  ...explicitRefs,
+                  ...inlineRefs,
+                ].slice(0, 6);
+                const parsedSize = parseImageSizeFromPrompt(strippedText || itemPrompt);
+                const operation: ImageOperationMode =
+                  item?.operation === 'edit' || url === '/api/image-edit' || referenceImages.length > 0
+                    ? 'edit'
+                    : 'create';
+                return {
+                  prompt: (strippedText || itemPrompt).slice(0, 20_000),
+                  aspectRatio:
+                    typeof item?.aspectRatio === 'string' && item.aspectRatio.trim()
+                      ? (item.aspectRatio.trim() as SupportedAspectRatio)
+                      : parseAspectRatioFromPrompt(strippedText || itemPrompt),
+                  imageSize:
+                    typeof item?.imageSize === 'string' && ['1K', '2K', '4K'].includes(item.imageSize.trim().toUpperCase())
+                      ? (item.imageSize.trim().toUpperCase() as SupportedImageSize)
+                      : parsedSize.imageSize,
+                  model: typeof item?.model === 'string' ? item.model : undefined,
+                  highQuality: Boolean(item?.highQuality || parsedSize.explicitResolution),
+                  speedMode: resolveSpeedMode(item?.speedMode, Boolean(item?.highQuality)) || batchSpeedMode,
+                  operation,
+                  skipPaidModels: item?.skipPaidModels === true || body.skipPaidModels === true,
+                  referenceImages,
+                  strictRealGeneration: Boolean(item?.strictRealGeneration ?? body.strictRealGeneration),
+                  taskId: typeof item?.taskId === 'string' ? item.taskId : undefined,
+                };
+              });
+
+              const batchResult = await generateImageBatchWithGemini({
+                requests: batchItems,
+                concurrency: typeof body.concurrency === 'number' ? body.concurrency : 4,
+                speedMode: batchSpeedMode,
+              });
+              res.end(JSON.stringify({ ...batchResult, requestId: correlationId }));
+              return;
+            }
+
+            const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+            if (!rawPrompt || rawPrompt.length > 20_000) {
+              res.statusCode = 400;
               res.end(
                 JSON.stringify({
                   success: false,
-                  code: 'GENERATION_FAILED',
-                  error: err?.message || 'Failed to generate image',
-                  retryable: true,
-                })
+                  code: 'INVALID_PROMPT',
+                  error: !rawPrompt ? 'An image prompt is required.' : 'Image prompt exceeds maximum allowed length.',
+                  requestId: correlationId,
+                }),
               );
+              return;
             }
-          });
+
+            const { images: inlineRefImages, strippedText } = extractReferenceImagesFromContent(rawPrompt);
+            const sourceRef = parseReferenceImageInput(body.sourceImage);
+            const explicitRefImages = Array.isArray(body.referenceImages)
+              ? body.referenceImages
+                  .map((img: unknown) => parseReferenceImageInput(img))
+                  .filter((img: any): img is { mimeType: string; data: string } => Boolean(img))
+              : [];
+            const referenceImages = [
+              ...(sourceRef ? [sourceRef] : []),
+              ...explicitRefImages,
+              ...inlineRefImages,
+            ].slice(0, 6);
+
+            const aspectRatio: SupportedAspectRatio =
+              typeof body.aspectRatio === 'string' && body.aspectRatio.trim()
+                ? (body.aspectRatio.trim() as SupportedAspectRatio)
+                : parseAspectRatioFromPrompt(strippedText || rawPrompt);
+
+            const parsedSize = parseImageSizeFromPrompt(strippedText || rawPrompt);
+            const imageSize: SupportedImageSize =
+              typeof body.imageSize === 'string' && ['1K', '2K', '4K'].includes(body.imageSize.trim().toUpperCase())
+                ? (body.imageSize.trim().toUpperCase() as SupportedImageSize)
+                : parsedSize.imageSize;
+
+            const speedMode = resolveSpeedMode(body.speedMode, Boolean(body.highQuality || parsedSize.explicitResolution));
+            const isExplicitEdit = body.operation === 'edit' || url === '/api/image-edit';
+
+            const requestOptions = {
+              prompt: strippedText || rawPrompt,
+              aspectRatio,
+              imageSize,
+              model: typeof body.model === 'string' ? body.model : undefined,
+              highQuality: Boolean(body.highQuality || parsedSize.explicitResolution),
+              speedMode,
+              skipPaidModels: body.skipPaidModels === true,
+              useGoogleSearch: Boolean(body.useGoogleSearch),
+              useImageSearch: Boolean(body.useImageSearch),
+              referenceImages,
+              strictRealGeneration: Boolean(body.strictRealGeneration),
+              taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+            };
+
+            const result = isExplicitEdit
+              ? await editImageWithGemini(requestOptions)
+              : await generateImageWithGemini({
+                  ...requestOptions,
+                  operation: referenceImages.length > 0 ? 'edit' : 'create',
+                });
+
+            res.end(
+              JSON.stringify({
+                success: true,
+                requestId: correlationId,
+                provider: result.provider,
+                model: result.model,
+                mimeType: result.mimeType,
+                imageDataUrl: result.imageDataUrl,
+                aspectRatio: result.aspectRatio,
+                imageSize: result.imageSize,
+                caption: result.caption,
+                alt: result.prompt.slice(0, 180),
+                isEdited: result.isEdited,
+                operation: result.operation,
+                speedMode: result.speedMode,
+                durationMs: result.durationMs,
+                markdown: formatGeneratedImageMarkdown(result),
+              }),
+            );
+          } catch (err: any) {
+            if (err instanceof ImageGenerationBackendError) {
+              res.statusCode = err.httpStatus;
+              res.end(
+                JSON.stringify({
+                  success: false,
+                  code: err.code,
+                  error: redactSecurityText(err.message, 220),
+                  retryable: err.retryable,
+                  requestId: correlationId,
+                }),
+              );
+              return;
+            }
+            res.statusCode = 500;
+            res.end(
+              JSON.stringify({
+                success: false,
+                code: 'GENERATION_FAILED',
+                error: 'Failed to generate image. Please try again.',
+                retryable: true,
+                requestId: correlationId,
+              }),
+            );
+          }
           return;
         }
 

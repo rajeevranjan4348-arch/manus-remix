@@ -9,20 +9,15 @@ import {
   type DurableExecutionStore,
   type DurableRequestContext,
 } from '../../server/sandbox/durableStore';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import { verifyBearerToken } from '../../src/middleware/auth';
-
-const SECURITY_HEADERS = {
-  'Content-Type': 'application/json; charset=utf-8',
-  'Cache-Control': 'no-store, no-cache, must-revalidate',
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-};
-
-const jsonResponse = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: SECURITY_HEADERS,
-  });
+import {
+  enforceEndpointRateLimit,
+  extractClientFingerprint,
+  resolveCorrelationId,
+  secureJsonResponse,
+} from '../../server/security/apiSecurityGateway';
+import { redactSecurityText, securityMonitor } from '../../server/security/securityMonitor';
 
 const VALID_USER_POLICY_MODES = new Set<UserPolicyMode>([
   'default',
@@ -31,19 +26,82 @@ const VALID_USER_POLICY_MODES = new Set<UserPolicyMode>([
   'deny',
 ]);
 
-function mapGatewayError(err: unknown): Response {
+const MAX_PERMISSIONS_BODY_BYTES = 256 * 1024; // 256 KiB hard streamed limit
+
+function mapGatewayError(err: unknown, correlationId: string): Response {
   if (err instanceof PermissionsGatewayConfigError) {
-    return jsonResponse(
+    return secureJsonResponse(
       {
         success: false,
         error: err.message,
         code: err.code,
+        requestId: correlationId,
       },
       err.statusCode,
+      correlationId,
     );
   }
-  const message = err instanceof Error ? err.message : 'Unexpected permissions gateway error.';
-  return jsonResponse({ success: false, error: message, code: 'PERMISSIONS_ERROR' }, 500);
+  securityMonitor.record({
+    type: 'provider_failure',
+    severity: 'medium',
+    service: 'permissions-gateway',
+    detectionSource: 'netlify_function',
+    correlationId,
+    endpoint: '/api/permissions',
+    remediationStatus: 'observed',
+    summary: `Permissions gateway error: ${redactSecurityText(err, 180)}`,
+  });
+  return secureJsonResponse(
+    {
+      success: false,
+      error: 'Unexpected permissions gateway error.',
+      code: 'PERMISSIONS_ERROR',
+      requestId: correlationId,
+    },
+    500,
+    correlationId,
+  );
+}
+
+async function parsePermissionsBody(
+  req: Request,
+  correlationId: string,
+  userId: string,
+  endpoint: string,
+): Promise<{ ok: true; body: Record<string, any> } | { ok: false; response: Response }> {
+  const parsed = await parseJsonBodyLimited(req, MAX_PERMISSIONS_BODY_BYTES);
+  if (!parsed.ok) {
+    securityMonitor.record({
+      type: 'payload_rejected',
+      severity: parsed.status === 413 ? 'medium' : 'low',
+      service: 'permissions-gateway',
+      detectionSource: 'limited_json_parser',
+      correlationId,
+      actor: userId,
+      endpoint,
+      remediationStatus: 'blocked',
+      summary: `Rejected permissions request payload (${parsed.code}).`,
+    });
+    return {
+      ok: false,
+      response: secureJsonResponse(
+        { error: parsed.error, code: parsed.code, requestId: correlationId },
+        parsed.status,
+        correlationId,
+      ),
+    };
+  }
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return {
+      ok: false,
+      response: secureJsonResponse(
+        { error: 'Expected a JSON object payload.', code: 'BAD_REQUEST', requestId: correlationId },
+        400,
+        correlationId,
+      ),
+    };
+  }
+  return { ok: true, body: parsed.value as Record<string, any> };
 }
 
 export async function handlePermissionsRequest(
@@ -51,11 +109,48 @@ export async function handlePermissionsRequest(
   gateway: PermissionsGatewayService = permissionsGateway,
   store: DurableExecutionStore = defaultDurableStore,
 ): Promise<Response> {
+  const correlationId = resolveCorrelationId((name) => req.headers.get(name));
+  const fingerprint = extractClientFingerprint((name) => req.headers.get(name));
+
   const decodedToken = await verifyBearerToken(req.headers.get('authorization') || undefined);
   if (!decodedToken?.uid) {
-    return jsonResponse({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }, 401);
+    securityMonitor.record({
+      type: 'auth_failure',
+      severity: 'medium',
+      service: 'permissions-gateway',
+      detectionSource: 'netlify_function',
+      correlationId,
+      actor: fingerprint,
+      endpoint: '/api/permissions',
+      remediationStatus: 'blocked',
+      summary: 'Blocked unauthenticated request to permissions gateway.',
+    });
+    return secureJsonResponse(
+      { error: 'Authentication required.', code: 'UNAUTHENTICATED', requestId: correlationId },
+      401,
+      correlationId,
+    );
   }
+
   const authenticatedUserId = decodedToken.uid;
+  const rateCheck = await enforceEndpointRateLimit({
+    bucketKey: `permissions:${authenticatedUserId}`,
+    limit: 90,
+    windowSeconds: 60,
+    service: 'permissions-gateway',
+    endpoint: '/api/permissions',
+    correlationId,
+    actor: authenticatedUserId,
+  });
+  if (!rateCheck.allowed) {
+    return secureJsonResponse(
+      { error: rateCheck.error, code: rateCheck.code, requestId: correlationId },
+      rateCheck.status,
+      correlationId,
+      rateCheck.retryAfterSeconds ? { 'Retry-After': String(rateCheck.retryAfterSeconds) } : undefined,
+    );
+  }
+
   const url = new URL(req.url);
   const path = url.pathname
     .replace(/^\/\.netlify\/functions\/permissions/, '')
@@ -72,50 +167,66 @@ export async function handlePermissionsRequest(
     // GET /health: inspect cryptographic secret readiness without revealing secret material.
     if (req.method === 'GET' && path === '/health') {
       const readiness = gateway.validateSecretReadiness();
-      return jsonResponse({
-        success: true,
-        ...readiness,
-        persistenceMode: store.getMode(durableCtx),
-      });
+      return secureJsonResponse(
+        {
+          success: true,
+          ...readiness,
+          persistenceMode: store.getMode(durableCtx),
+          requestId: correlationId,
+        },
+        200,
+        correlationId,
+      );
     }
 
     // GET /policies: authenticated callers may inspect the static policy catalog.
     if (req.method === 'GET' && (path === '/policies' || path === '' || path === '/')) {
-      return jsonResponse({ success: true, policies: gateway.getAllPolicies() });
+      return secureJsonResponse({ success: true, policies: gateway.getAllPolicies(), requestId: correlationId }, 200, correlationId);
     }
 
     // GET /user-policies: list authenticated user's custom per-tool permission policies.
     if (req.method === 'GET' && path === '/user-policies') {
       const userPolicies = await gateway.listUserPoliciesDurable(durableCtx);
-      return jsonResponse({ success: true, policies: userPolicies });
+      return secureJsonResponse({ success: true, policies: userPolicies, requestId: correlationId }, 200, correlationId);
     }
 
     // POST /user-policies: create or update a user-specific permission policy.
     if (req.method === 'POST' && path === '/user-policies') {
-      let body: any;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: 'Malformed JSON payload.', code: 'BAD_REQUEST' }, 400);
-      }
+      const parsed = await parsePermissionsBody(req, correlationId, authenticatedUserId, '/api/permissions/user-policies');
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.body;
       if (
-        !body ||
-        typeof body !== 'object' ||
-        Array.isArray(body) ||
         typeof body.toolName !== 'string' ||
         !body.toolName.trim() ||
         !VALID_USER_POLICY_MODES.has(body.mode)
       ) {
-        return jsonResponse(
+        return secureJsonResponse(
           {
             error: 'Valid toolName and mode (default | always_require_approval | auto_allow_non_destructive | deny) are required.',
             code: 'INVALID_USER_POLICY',
+            requestId: correlationId,
           },
           400,
+          correlationId,
         );
       }
       if (body.userId !== undefined && body.userId !== authenticatedUserId) {
-        return jsonResponse({ error: 'Policy owner does not match the authenticated user.', code: 'FORBIDDEN' }, 403);
+        securityMonitor.record({
+          type: 'authz_denied',
+          severity: 'high',
+          service: 'permissions-gateway',
+          detectionSource: 'ownership_check',
+          correlationId,
+          actor: authenticatedUserId,
+          endpoint: '/api/permissions/user-policies',
+          remediationStatus: 'blocked',
+          summary: 'Blocked cross-user policy mutation attempt.',
+        });
+        return secureJsonResponse(
+          { error: 'Policy owner does not match the authenticated user.', code: 'FORBIDDEN', requestId: correlationId },
+          403,
+          correlationId,
+        );
       }
       const saved = await gateway.setUserPolicyDurable(durableCtx, {
         toolName: body.toolName.slice(0, 100),
@@ -133,7 +244,7 @@ export async function handlePermissionsRequest(
         },
         store,
       );
-      return jsonResponse({ success: true, policy: saved });
+      return secureJsonResponse({ success: true, policy: saved, requestId: correlationId }, 200, correlationId);
     }
 
     // GET /history: return authenticated user's durable approval/rejection/revocation history.
@@ -141,7 +252,7 @@ export async function handlePermissionsRequest(
       const limitParam = parseInt(url.searchParams.get('limit') || '50', 10);
       const limit = Math.min(100, Math.max(1, isNaN(limitParam) ? 50 : limitParam));
       const history = await gateway.listApprovalHistoryDurable(durableCtx, limit);
-      return jsonResponse({ success: true, history });
+      return secureJsonResponse({ success: true, history, requestId: correlationId }, 200, correlationId);
     }
 
     // GET /audit: return only the authenticated user's own durable & in-memory audit records.
@@ -150,25 +261,38 @@ export async function handlePermissionsRequest(
       const limit = Math.min(100, Math.max(1, isNaN(limitParam) ? 50 : limitParam));
       const durableAudit = await gateway.listAuditDurable(durableCtx, limit, store);
       const memoryAudit = gateway.getAuditLog(limit, authenticatedUserId);
-      return jsonResponse({
-        success: true,
-        auditLog: durableAudit.length > 0 ? durableAudit : memoryAudit,
-        durableAuditLog: durableAudit,
-      });
+      return secureJsonResponse(
+        {
+          success: true,
+          auditLog: durableAudit.length > 0 ? durableAudit : memoryAudit,
+          durableAuditLog: durableAudit,
+          requestId: correlationId,
+        },
+        200,
+        correlationId,
+      );
     }
 
     if (req.method === 'POST' && path === '/evaluate') {
-      let body: any;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: 'Malformed JSON payload.', code: 'BAD_REQUEST' }, 400);
-      }
-      if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.toolName !== 'string' || !body.toolName.trim()) {
-        return jsonResponse({ error: 'toolName string is required.', code: 'INVALID_TOOL_NAME' }, 400);
+      const parsed = await parsePermissionsBody(req, correlationId, authenticatedUserId, '/api/permissions/evaluate');
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.body;
+      if (typeof body.toolName !== 'string' || !body.toolName.trim()) {
+        return secureJsonResponse({ error: 'toolName string is required.', code: 'INVALID_TOOL_NAME', requestId: correlationId }, 400, correlationId);
       }
       if (body.userId !== undefined && body.userId !== authenticatedUserId) {
-        return jsonResponse({ error: 'Permission request owner does not match the authenticated user.', code: 'FORBIDDEN' }, 403);
+        securityMonitor.record({
+          type: 'authz_denied',
+          severity: 'high',
+          service: 'permissions-gateway',
+          detectionSource: 'ownership_check',
+          correlationId,
+          actor: authenticatedUserId,
+          endpoint: '/api/permissions/evaluate',
+          remediationStatus: 'blocked',
+          summary: 'Blocked cross-user permission evaluation spoofing attempt.',
+        });
+        return secureJsonResponse({ error: 'Permission request owner does not match the authenticated user.', code: 'FORBIDDEN', requestId: correlationId }, 403, correlationId);
       }
       const toolName = body.toolName.slice(0, 100).trim();
       const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
@@ -179,21 +303,29 @@ export async function handlePermissionsRequest(
         durableCtx,
         store,
       );
-      return jsonResponse({ success: true, ...evaluation });
+      return secureJsonResponse({ success: true, ...evaluation, requestId: correlationId }, 200, correlationId);
     }
 
     if (req.method === 'POST' && path === '/approve') {
-      let body: any;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: 'Malformed JSON payload.', code: 'BAD_REQUEST' }, 400);
-      }
-      if (!body || typeof body.challengeId !== 'string' || typeof body.confirmed !== 'boolean') {
-        return jsonResponse({ error: 'challengeId string and confirmed boolean are required.', code: 'INVALID_APPROVAL_REQUEST' }, 400);
+      const parsed = await parsePermissionsBody(req, correlationId, authenticatedUserId, '/api/permissions/approve');
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.body;
+      if (typeof body.challengeId !== 'string' || typeof body.confirmed !== 'boolean') {
+        return secureJsonResponse({ error: 'challengeId string and confirmed boolean are required.', code: 'INVALID_APPROVAL_REQUEST', requestId: correlationId }, 400, correlationId);
       }
       if (body.userId !== undefined && body.userId !== authenticatedUserId) {
-        return jsonResponse({ error: 'Approval owner does not match the authenticated user.', code: 'FORBIDDEN' }, 403);
+        securityMonitor.record({
+          type: 'authz_denied',
+          severity: 'high',
+          service: 'permissions-gateway',
+          detectionSource: 'ownership_check',
+          correlationId,
+          actor: authenticatedUserId,
+          endpoint: '/api/permissions/approve',
+          remediationStatus: 'blocked',
+          summary: 'Blocked cross-user challenge approval attempt.',
+        });
+        return secureJsonResponse({ error: 'Approval owner does not match the authenticated user.', code: 'FORBIDDEN', requestId: correlationId }, 403, correlationId);
       }
       const resolution = await gateway.resolveChallengeDurable(
         {
@@ -205,21 +337,29 @@ export async function handlePermissionsRequest(
         durableCtx,
         store,
       );
-      return jsonResponse(resolution, resolution.success ? 200 : 400);
+      return secureJsonResponse({ ...resolution, requestId: correlationId }, resolution.success ? 200 : 400, correlationId);
     }
 
     if (req.method === 'POST' && path === '/revoke') {
-      let body: any;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: 'Malformed JSON payload.', code: 'BAD_REQUEST' }, 400);
-      }
-      if (!body || typeof body.challengeId !== 'string' || !body.challengeId.trim()) {
-        return jsonResponse({ error: 'challengeId string is required.', code: 'INVALID_REVOKE_REQUEST' }, 400);
+      const parsed = await parsePermissionsBody(req, correlationId, authenticatedUserId, '/api/permissions/revoke');
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.body;
+      if (typeof body.challengeId !== 'string' || !body.challengeId.trim()) {
+        return secureJsonResponse({ error: 'challengeId string is required.', code: 'INVALID_REVOKE_REQUEST', requestId: correlationId }, 400, correlationId);
       }
       if (body.userId !== undefined && body.userId !== authenticatedUserId) {
-        return jsonResponse({ error: 'Revocation owner does not match the authenticated user.', code: 'FORBIDDEN' }, 403);
+        securityMonitor.record({
+          type: 'authz_denied',
+          severity: 'high',
+          service: 'permissions-gateway',
+          detectionSource: 'ownership_check',
+          correlationId,
+          actor: authenticatedUserId,
+          endpoint: '/api/permissions/revoke',
+          remediationStatus: 'blocked',
+          summary: 'Blocked cross-user challenge revocation attempt.',
+        });
+        return secureJsonResponse({ error: 'Revocation owner does not match the authenticated user.', code: 'FORBIDDEN', requestId: correlationId }, 403, correlationId);
       }
       const revocation = await gateway.revokeChallengeDurable(
         {
@@ -230,21 +370,29 @@ export async function handlePermissionsRequest(
         durableCtx,
         store,
       );
-      return jsonResponse(revocation, revocation.success ? 200 : 400);
+      return secureJsonResponse({ ...revocation, requestId: correlationId }, revocation.success ? 200 : 400, correlationId);
     }
 
     if (req.method === 'POST' && path === '/verify') {
-      let body: any;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: 'Malformed JSON payload.', code: 'BAD_REQUEST' }, 400);
-      }
-      if (!body || typeof body.approvalToken !== 'string' || typeof body.toolName !== 'string') {
-        return jsonResponse({ error: 'approvalToken and toolName are required.', code: 'INVALID_VERIFICATION_REQUEST' }, 400);
+      const parsed = await parsePermissionsBody(req, correlationId, authenticatedUserId, '/api/permissions/verify');
+      if (!parsed.ok) return parsed.response;
+      const body = parsed.body;
+      if (typeof body.approvalToken !== 'string' || typeof body.toolName !== 'string') {
+        return secureJsonResponse({ error: 'approvalToken and toolName are required.', code: 'INVALID_VERIFICATION_REQUEST', requestId: correlationId }, 400, correlationId);
       }
       if (body.userId !== undefined && body.userId !== authenticatedUserId) {
-        return jsonResponse({ error: 'Verification owner does not match the authenticated user.', code: 'FORBIDDEN' }, 403);
+        securityMonitor.record({
+          type: 'authz_denied',
+          severity: 'high',
+          service: 'permissions-gateway',
+          detectionSource: 'ownership_check',
+          correlationId,
+          actor: authenticatedUserId,
+          endpoint: '/api/permissions/verify',
+          remediationStatus: 'blocked',
+          summary: 'Blocked cross-user approval token verification attempt.',
+        });
+        return secureJsonResponse({ error: 'Verification owner does not match the authenticated user.', code: 'FORBIDDEN', requestId: correlationId }, 403, correlationId);
       }
       const verification = await gateway.verifyApprovalTokenDurable(
         {
@@ -256,12 +404,25 @@ export async function handlePermissionsRequest(
         durableCtx,
         store,
       );
-      return jsonResponse(verification, verification.valid ? 200 : 403);
+      if (!verification.valid) {
+        securityMonitor.record({
+          type: 'authz_denied',
+          severity: 'medium',
+          service: 'permissions-gateway',
+          detectionSource: 'token_verification',
+          correlationId,
+          actor: authenticatedUserId,
+          endpoint: '/api/permissions/verify',
+          remediationStatus: 'blocked',
+          summary: `Rejected approval token for '${body.toolName.slice(0, 60)}': ${verification.reason}`,
+        });
+      }
+      return secureJsonResponse({ ...verification, requestId: correlationId }, verification.valid ? 200 : 403, correlationId);
     }
 
-    return jsonResponse({ error: 'Route not found in permissions gateway.', code: 'NOT_FOUND' }, 404);
+    return secureJsonResponse({ error: 'Route not found in permissions gateway.', code: 'NOT_FOUND', requestId: correlationId }, 404, correlationId);
   } catch (err) {
-    return mapGatewayError(err);
+    return mapGatewayError(err, correlationId);
   }
 }
 

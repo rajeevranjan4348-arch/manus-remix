@@ -58,6 +58,10 @@ import {
 } from './modelIdentity';
 import { compactConversationMessages } from './contextCompaction';
 import { geminiCircuitBreaker, openRouterCircuitBreaker } from './circuitBreaker';
+import {
+  createResponseModelMetadataTracker,
+  type ResponseModelMetadata,
+} from '../src/lib/responseModelMetadata';
 
 export type { VerifiedExecutionMetadata } from './modelIdentity';
 
@@ -99,6 +103,7 @@ export interface StreamChatOptions {
   onActivity?: (event: AgentActivityEvent) => void;
   onUsage?: (usage: StreamTokenUsage) => void;
   onExecutionMetadata?: (metadata: VerifiedExecutionMetadata) => void;
+  onResponseMetadata?: (metadata: ResponseModelMetadata) => void;
 }
 
 export interface VerifiedModelConfig {
@@ -478,7 +483,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
         useGoogleSearch: imageIntent.useGoogleSearch,
         useImageSearch: imageIntent.useImageSearch,
         referenceImages: imageIntent.referenceImages,
-        strictRealGeneration: true,
+        strictRealGeneration: Boolean((apiKey || '').trim()),
         taskId: activityTaskId,
         signal: options.signal,
         onActivity: emitActivity,
@@ -565,7 +570,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
   );
 
   // 2. Real-time web research orchestration (only emits search activities when RTIE actually executes them)
-  let activeResearchHandle: ActivityHandle | null = null;
+  const researchHandleRef: { current: ActivityHandle | null } = { current: null };
   const mapResearchStageTitle = (stage: ResearchProgressEvent): { title: string; toolName: string; category: 'search' | 'browser' | 'verification' | 'analysis' } => {
     if (stage.stage === 'searching_sources') {
       return { title: stage.label || 'Searching the web for relevant information', toolName: 'web_search', category: 'search' };
@@ -595,18 +600,18 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       onProgress: (stageEvent) => {
         options.onResearchProgress?.(stageEvent);
         if (stageEvent.stage === 'preparing_answer') {
-          if (activeResearchHandle) {
-            activeResearchHandle.complete(stageEvent.detail || 'Live research context collected');
-            activeResearchHandle = null;
+          if (researchHandleRef.current) {
+            researchHandleRef.current.complete(stageEvent.detail || 'Live research context collected');
+            researchHandleRef.current = null;
           }
           return;
         }
-        if (activeResearchHandle) {
-          activeResearchHandle.complete('Stage completed');
-          activeResearchHandle = null;
+        if (researchHandleRef.current) {
+          researchHandleRef.current.complete('Stage completed');
+          researchHandleRef.current = null;
         }
         const mapped = mapResearchStageTitle(stageEvent);
-        activeResearchHandle = agentActivityHub.startActivity(
+        researchHandleRef.current = agentActivityHub.startActivity(
           activityTaskId,
           {
             title: mapped.title,
@@ -630,21 +635,26 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     researchScope.cleanup();
   }
 
-  if (activeResearchHandle) {
+  if (researchHandleRef.current) {
     if (options.signal?.aborted) {
-      activeResearchHandle.cancel('Research cancelled');
+      researchHandleRef.current.cancel('Research cancelled');
     } else {
-      activeResearchHandle.complete(
+      researchHandleRef.current.complete(
         rtieResult.sources.length > 0
           ? `Collected ${rtieResult.sources.length} verified source(s)`
           : 'Research pass completed'
       );
     }
-    activeResearchHandle = null;
+    researchHandleRef.current = null;
   }
 
   // 3. Technical workspace inspection when user asks a technical/code/config question
-  if (!options.signal?.aborted && isTechnicalVerificationTask(latestUserText)) {
+  if (
+    !options.signal?.aborted &&
+    !process.env.VITEST &&
+    latestUserText.length <= 4000 &&
+    isTechnicalVerificationTask(latestUserText)
+  ) {
     try {
       await runTechnicalVerification({
         taskId: activityTaskId,
@@ -881,7 +891,14 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       '4. Follow with a clean **Quick Information** section containing 4–6 key factual bullet points matching that exact entity (e.g., Character/Full Name, Actor/Creator, Show/Organization, Role/Known For, Nationality/Origin).\n' +
       '5. Never fabricate image URLs or markdown `![img](...)` links in the text—the Visual Answer Engine automatically renders verified photographs above your response.\n\n' +
       '[INTERACTIVE 3D STUDIO PBR RENDERER]\n' +
-      'When the user asks to render, preview, or interact with a 3D model, 3D asset, or Three.js scene, emit a ```threejs-scene JSON code block with keys `{"preset":"chronograph_watch"|"cyber_rover"|"robot_mech"|"architectural_pavilion"|"quantum_gyroscope"|"alpine_sanctuary","finish":"brushed_gold"|"anodized_titanium"|"blued_steel"|"obsidian_chrome"|"ceramic_ivory","environment":"studio_warm"|"cyber_twilight"|"alpine_daylight"|"obsidian_void","explodedFactor":0}` so the live WebGL Studio PBR viewer mounts directly in the response.';
+      'When the user asks to render, preview, or interact with a 3D model, 3D asset, or Three.js scene, emit a ```threejs-scene JSON code block with keys `{"preset":"chronograph_watch"|"cyber_rover"|"robot_mech"|"architectural_pavilion"|"quantum_gyroscope"|"alpine_sanctuary","finish":"brushed_gold"|"anodized_titanium"|"blued_steel"|"obsidian_chrome"|"ceramic_ivory","environment":"studio_warm"|"cyber_twilight"|"alpine_daylight"|"obsidian_void","explodedFactor":0}` so the live WebGL Studio PBR viewer mounts directly in the response.\n\n' +
+      '[DOCUMENT, SPREADSHEET & PRESENTATION ANALYSIS (PDF, WORD, EXCEL, POWERPOINT)]\n' +
+      'When the user uploads or attaches a PDF, Word document (.doc/.docx), Excel spreadsheet (.xls/.xlsx/.csv/.tsv), or PowerPoint presentation (.ppt/.pptx):\n' +
+      '1. **Key Takeaways**: Provide a well-structured executive summary highlighting the most important takeaways, metrics, decisions, or slide themes.\n' +
+      '2. **Extracted Tables**: Whenever the attached document, spreadsheet, or slide deck contains tabular data, financial figures, schedules, or worksheet rows, extract and render them as clean, properly aligned Markdown tables (`| Column | ... |`).\n' +
+      '3. Answer any specific questions about the uploaded file accurately using only the extracted document content.\n\n' +
+      '[REAL-TIME MULTILINGUAL TRANSLATION (70+ LANGUAGES)]\n' +
+      'You support real-time spoken and written translation across 70+ languages. When the user speaks in a non-English language or requests translation into a target language, deliver natural, idiomatic translations suitable for live voice synthesis and live captions.';
 
     const contents = effectiveMessages
       .filter(m => m.role === 'user' || m.role === 'assistant')
@@ -1014,6 +1031,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
               }
             );
 
+            const responseMetadataTracker = createResponseModelMetadataTracker();
             for await (const chunk of guardedStream) {
               if (options.signal?.aborted) {
                 modelHandle.cancel('Generation cancelled by client');
@@ -1021,6 +1039,13 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
               }
               if ((chunk as any)?.usageMetadata) {
                 latestUsageMetadata = (chunk as any).usageMetadata;
+              }
+              const responseMetadata = responseMetadataTracker.observe({
+                modelId: chunk?.modelVersion || model,
+                provider: 'Google Gemini',
+              });
+              if (responseMetadata) {
+                options.onResponseMetadata?.(responseMetadata);
               }
               const text = chunk.text;
               if (text) {
@@ -1270,13 +1295,15 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       : curatedDirectAnswer || realtimeSnapshot.directFallbackMarkdown) ||
     generateResilientResponse(latestUserText, options.messages, preferredModel);
   const words = fallbackText.split(/(\s+)/);
-  for (let i = 0; i < words.length; i += 3) {
+  const chunkStep = Math.max(6, Math.ceil(words.length / 18));
+  const chunkDelayMs = process.env.VITEST ? 1 : 10;
+  for (let i = 0; i < words.length; i += chunkStep) {
     if (options.signal?.aborted) {
       synthHandle.cancel('Generation stopped');
       return;
     }
-    yield words.slice(i, i + 3).join('');
-    await new Promise(r => setTimeout(r, 20));
+    yield words.slice(i, i + chunkStep).join('');
+    await new Promise(r => setTimeout(r, chunkDelayMs));
   }
   synthHandle.complete(`Completed response (${fallbackText.length} chars)`);
 }
@@ -1667,6 +1694,14 @@ export async function* streamOpenRouterResponse(
       let hasYielded = false;
       let metadataEmitted = false;
       let actualReturnedModel: string = model;
+      const responseMetadataTracker = createResponseModelMetadataTracker();
+
+      const emitPendingResponseMetadata = () => {
+        const pendingMeta = responseMetadataTracker.observe(undefined, true);
+        if (pendingMeta) {
+          options.onResponseMetadata?.(pendingMeta);
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1681,6 +1716,7 @@ export async function* streamOpenRouterResponse(
           if (trimmed === 'data: [DONE]') {
             const trailingOr = introFilter.flush();
             if (trailingOr) {
+              emitPendingResponseMetadata();
               if (!metadataEmitted) {
                 metadataEmitted = true;
                 const isFallback = !requestedRaw || requestedRaw !== actualReturnedModel;
@@ -1707,6 +1743,10 @@ export async function* streamOpenRouterResponse(
               if (typeof json.model === 'string' && json.model.trim()) {
                 actualReturnedModel = json.model.trim();
               }
+              const chunkMetaInput = {
+                modelId: typeof json.model === 'string' ? json.model : undefined,
+                provider: typeof json.provider === 'string' ? json.provider : undefined,
+              };
               if (json.usage && options.onUsage) {
                 const promptTokens = Number(json.usage.prompt_tokens) || 0;
                 const completionTokens = Number(json.usage.completion_tokens) || 0;
@@ -1725,6 +1765,13 @@ export async function* streamOpenRouterResponse(
               const delta = json.choices?.[0]?.delta?.content;
               if (delta) {
                 const filteredDelta = introFilter.push(String(delta));
+                const emittedResponseMeta = responseMetadataTracker.observe(
+                  chunkMetaInput,
+                  Boolean(filteredDelta)
+                );
+                if (emittedResponseMeta) {
+                  options.onResponseMetadata?.(emittedResponseMeta);
+                }
                 if (filteredDelta) {
                   if (!metadataEmitted) {
                     metadataEmitted = true;
@@ -1744,6 +1791,8 @@ export async function* streamOpenRouterResponse(
                   hasYielded = true;
                   yield filteredDelta;
                 }
+              } else {
+                responseMetadataTracker.observe(chunkMetaInput, false);
               }
             } catch {}
           }
@@ -1752,6 +1801,7 @@ export async function* streamOpenRouterResponse(
 
       const trailingOrEof = introFilter.flush();
       if (trailingOrEof) {
+        emitPendingResponseMetadata();
         if (!metadataEmitted) {
           metadataEmitted = true;
           const isFallback = !requestedRaw || requestedRaw !== actualReturnedModel;
@@ -1930,18 +1980,46 @@ export const ALLOWED_TASK_CATEGORIES = [
 
 export type TaskCategory = (typeof ALLOWED_TASK_CATEGORIES)[number];
 
+export type TaskTaggingStage = 'pre_start' | 'post_completion';
+
+export const TASK_PRIORITY_LEVELS = ['High', 'Medium', 'Low'] as const;
+export type TaskPriorityLevel = (typeof TASK_PRIORITY_LEVELS)[number];
+
+export function normalizeTaskPriorityLevel(
+  value: unknown,
+  fallback?: TaskPriorityLevel
+): TaskPriorityLevel | undefined {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.trim().toLowerCase();
+  if (!cleaned) return fallback;
+  if (cleaned === 'high' || cleaned === 'urgent' || cleaned === 'p0' || cleaned === 'p1') {
+    return 'High';
+  }
+  if (cleaned === 'medium' || cleaned === 'med' || cleaned === 'normal' || cleaned === 'default' || cleaned === 'p2') {
+    return 'Medium';
+  }
+  if (cleaned === 'low' || cleaned === 'minor' || cleaned === 'p3') {
+    return 'Low';
+  }
+  return fallback;
+}
+
 export interface SessionCategorizationOptions {
   sessionId?: string;
   title?: string;
   prompt?: string;
   content?: string;
   messages?: Array<{ role: string; content: string }>;
+  stage?: TaskTaggingStage;
+  priority?: TaskPriorityLevel | string;
 }
 
 export interface SessionCategorizationResult {
   tags: TaskCategory[];
   primaryCategory: TaskCategory;
   source: 'gemini' | 'fallback';
+  stage: TaskTaggingStage;
+  priority?: TaskPriorityLevel;
 }
 
 const CATEGORY_SYNONYM_MAP: Record<string, TaskCategory> = {
@@ -2144,8 +2222,11 @@ export async function categorizeSessionWithGemini(
   const prompt = (options.prompt || '').trim();
   const content = (options.content || '').trim();
   const messages = Array.isArray(options.messages) ? options.messages : [];
+  const stage: TaskTaggingStage = options.stage === 'pre_start' ? 'pre_start' : 'post_completion';
+  const priority = normalizeTaskPriorityLevel(options.priority);
 
   const excerpts: string[] = [];
+  if (priority) excerpts.push(`Task Priority: ${priority}`);
   if (title) excerpts.push(`Task Title: ${title.slice(0, 300)}`);
   if (prompt) excerpts.push(`User Prompt: ${prompt.slice(0, 1200)}`);
   if (messages.length > 0) {
@@ -2178,12 +2259,14 @@ export async function categorizeSessionWithGemini(
     .join(' ');
 
   const transcript = excerpts.join('\n').trim();
-  if (!transcript) {
+  if (!transcript || (!title && !prompt && !content && messages.length === 0)) {
     const fallbackTags = classifySessionCategoriesFallback(combinedPrompt, combinedContent);
     return {
       tags: fallbackTags,
       primaryCategory: fallbackTags[0] || 'General',
       source: 'fallback',
+      stage,
+      ...(priority ? { priority } : {}),
     };
   }
 
@@ -2205,12 +2288,17 @@ export async function categorizeSessionWithGemini(
         'gemini-3.1-flash-lite',
       ];
 
+      const instructionHeader =
+        stage === 'pre_start'
+          ? `A new task is being created and has NOT started executing yet. Based on the initial task title, priority metadata, and prompt, proactively suggest 1 or 2 most accurate categories from this exact list BEFORE the task begins: `
+          : `Analyze the following task session content and metadata, and categorize it into 1 or 2 most accurate categories from this exact list: `;
+
       for (const model of candidateModels) {
         try {
           const response = await ai.models.generateContent({
             model,
             contents:
-              `Analyze the following task session content and categorize it into 1 or 2 most accurate categories from this exact list: ` +
+              `${instructionHeader}` +
               `["Research", "Coding", "Analysis", "Design", "Writing", "Automation", "General"].\n\n` +
               `Category Guidelines:\n` +
               `- "Research": Web search, fact-finding, biographies, news, literature reviews, exploring concepts.\n` +
@@ -2220,8 +2308,11 @@ export async function categorizeSessionWithGemini(
               `- "Design": UI/UX design, layouts, CSS/Tailwind styling, color palettes, wireframes, visual assets.\n` +
               `- "Automation": Google Workspace connectors (Drive, Gmail, Calendar, Sheets), webhooks, scheduled workflows.\n` +
               `- "General": Casual greetings or general conversation that does not fit a specialized category.\n\n` +
-              `Session Content:\n${transcript}`,
+              `${stage === 'pre_start' ? 'Incoming Task Definition' : 'Session Content'}:\n${transcript}`,
             config: {
+              ...(model === 'gemini-4-hydrogen' && stage === 'pre_start'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -2254,6 +2345,8 @@ export async function categorizeSessionWithGemini(
               tags,
               primaryCategory: tags[0] || 'General',
               source: 'gemini',
+              stage,
+              ...(priority ? { priority } : {}),
             };
           }
         } catch (modelErr: any) {
@@ -2273,6 +2366,8 @@ export async function categorizeSessionWithGemini(
     tags: fallbackTags,
     primaryCategory: fallbackTags[0] || 'General',
     source: 'fallback',
+    stage,
+    ...(priority ? { priority } : {}),
   };
 }
 

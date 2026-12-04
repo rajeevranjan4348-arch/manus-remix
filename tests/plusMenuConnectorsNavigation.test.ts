@@ -105,8 +105,7 @@ describe('PlusMenu & Connectors Strict Component Separation', () => {
     ]);
 
     const attachmentSrc = readRepoFile('src/components/chat/AttachmentMenu.tsx');
-    expect(attachmentSrc).toContain('FEATURES');
-    expect(attachmentSrc).toContain('PLUS_MENU_FEATURES.map');
+    expect(attachmentSrc).toContain('PLUGINS');
     expect(attachmentSrc).toContain('bg-[#FFFFFF] dark:bg-[#202124]');
     expect(attachmentSrc).toContain('e.stopPropagation()');
     expect(attachmentSrc).toContain('data-testid="plus-menu-open-connectors-btn"');

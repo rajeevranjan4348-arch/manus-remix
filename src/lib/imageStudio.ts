@@ -370,10 +370,16 @@ export const STUDIO_EXAMPLES: StudioExample[] = [
 /* Real image-generation backend client                                */
 /* ------------------------------------------------------------------ */
 
+export type StudioSpeedMode = 'fast' | 'balanced' | 'quality';
+export type StudioOperationMode = 'create' | 'edit';
+
 export interface StudioGenerationOptions {
   prompt: string;
   aspectRatio?: StudioAspectRatio;
   imageSize?: StudioImageSize;
+  speedMode?: StudioSpeedMode;
+  operation?: StudioOperationMode;
+  sourceImage?: string | { mimeType: string; data: string };
   referenceImages?: Array<{ mimeType: string; data: string }>;
   signal?: AbortSignal;
 }
@@ -388,39 +394,54 @@ export interface StudioGenerationResult {
   imageSize?: string;
   caption?: string;
   isEdited?: boolean;
+  operation?: StudioOperationMode;
+  speedMode?: StudioSpeedMode;
+  durationMs?: number;
 }
 
-/**
- * Generates an image through the real Deku AI backend
- * (Netlify function: /api/image-generation, Gemini powered).
- */
-export async function generateStudioImage(options: StudioGenerationOptions): Promise<StudioGenerationResult> {
-  const body: Record<string, unknown> = {
-    prompt: options.prompt,
-    aspectRatio: options.aspectRatio || '1:1',
-    imageSize: options.imageSize || '1K',
-    highQuality: options.imageSize === '2K' || options.imageSize === '4K',
+export interface StudioBatchGenerationResult {
+  success: boolean;
+  totalCount: number;
+  succeededCount: number;
+  failedCount: number;
+  speedMode: StudioSpeedMode;
+  concurrency: number;
+  totalDurationMs: number;
+  results: Array<{
+    index: number;
+    ok: boolean;
+    result?: StudioGenerationResult;
+    error?: string;
+    code?: string;
+  }>;
+}
+
+async function postImageEngine(body: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
+  const authHeader = await import('./firebaseAuthorization')
+    .then((m) => m.getFirebaseAuthorizationHeader())
+    .catch(() => null);
+  const requestHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    ...(authHeader ? { Authorization: authHeader } : {}),
   };
-  if (options.referenceImages && options.referenceImages.length > 0) {
-    body.referenceImages = options.referenceImages.map((r) => ({ mimeType: r.mimeType, data: r.data }));
-  }
 
   let response: Response;
   const serializedBody = JSON.stringify(body);
   try {
     response = await fetch('/api/image-generation', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: requestHeaders,
       body: serializedBody,
-      signal: options.signal,
+      signal,
     });
     const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
-    if ((response.status === 404 || contentType.includes('text/html')) && !options.signal?.aborted) {
+    if ((response.status === 404 || contentType.includes('text/html')) && !signal?.aborted) {
       response = await fetch('/.netlify/functions/image-generation', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: requestHeaders,
         body: serializedBody,
-        signal: options.signal,
+        signal,
       });
     }
   } catch (err: any) {
@@ -438,12 +459,84 @@ export async function generateStudioImage(options: StudioGenerationOptions): Pro
     payload = null;
   }
 
-  if (!response.ok || !payload || !payload.success || !payload.imageDataUrl) {
+  if (!response.ok || !payload) {
     const message = (payload && payload.error) || 'The image engine returned an error. Please try again.';
+    throw new Error(message);
+  }
+  return payload;
+}
+
+/**
+ * Generates or edits an image through the real Deku AI backend
+ * (Netlify function: /api/image-generation), defaulting to fast mode for high-speed throughput.
+ */
+export async function generateStudioImage(options: StudioGenerationOptions): Promise<StudioGenerationResult> {
+  const body: Record<string, unknown> = {
+    prompt: options.prompt,
+    aspectRatio: options.aspectRatio || '1:1',
+    imageSize: options.imageSize || '1K',
+    highQuality: options.imageSize === '2K' || options.imageSize === '4K',
+    speedMode: options.speedMode || (options.imageSize === '2K' || options.imageSize === '4K' ? 'quality' : 'fast'),
+    ...(options.operation ? { operation: options.operation } : {}),
+  };
+  if (options.sourceImage) {
+    body.sourceImage = options.sourceImage;
+  }
+  if (options.referenceImages && options.referenceImages.length > 0) {
+    body.referenceImages = options.referenceImages.map((r) => ({ mimeType: r.mimeType, data: r.data }));
+  }
+
+  const payload = await postImageEngine(body, options.signal);
+  if (!payload.success || !payload.imageDataUrl) {
+    const message = payload.error || 'The image engine returned an error. Please try again.';
     throw new Error(message);
   }
 
   return payload as StudioGenerationResult;
+}
+
+/**
+ * Speed-optimized image editing from a source image (data URL or inlineData) and text edit prompt.
+ */
+export async function editStudioImage(options: {
+  prompt: string;
+  sourceImage: string | { mimeType: string; data: string };
+  aspectRatio?: StudioAspectRatio;
+  speedMode?: StudioSpeedMode;
+  signal?: AbortSignal;
+}): Promise<StudioGenerationResult> {
+  return generateStudioImage({
+    prompt: options.prompt,
+    sourceImage: options.sourceImage,
+    aspectRatio: options.aspectRatio,
+    speedMode: options.speedMode ?? 'fast',
+    operation: 'edit',
+    signal: options.signal,
+  });
+}
+
+/**
+ * High-volume batch image creation and editing through a single concurrent backend call (up to 12 items).
+ */
+export async function generateStudioImageBatch(
+  requests: StudioGenerationOptions[],
+  options?: { concurrency?: number; speedMode?: StudioSpeedMode; signal?: AbortSignal }
+): Promise<StudioBatchGenerationResult> {
+  const body = {
+    speedMode: options?.speedMode ?? 'fast',
+    concurrency: options?.concurrency ?? 4,
+    requests: requests.slice(0, 12).map((req) => ({
+      prompt: req.prompt,
+      aspectRatio: req.aspectRatio || '1:1',
+      imageSize: req.imageSize || '1K',
+      speedMode: req.speedMode || options?.speedMode || 'fast',
+      operation: req.operation || (req.sourceImage || req.referenceImages?.length ? 'edit' : 'create'),
+      ...(req.sourceImage ? { sourceImage: req.sourceImage } : {}),
+      ...(req.referenceImages?.length ? { referenceImages: req.referenceImages } : {}),
+    })),
+  };
+
+  return (await postImageEngine(body, options?.signal)) as StudioBatchGenerationResult;
 }
 
 /** Lightweight availability probe for the connection status indicator. */

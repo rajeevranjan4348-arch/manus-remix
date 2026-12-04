@@ -117,7 +117,12 @@ import { toast } from 'sonner';
 import {
   WORKSPACE_REDUCED_MOTION_VARIANTS,
 } from '@/lib/panelMotion';
-import { getChatViewDraft, saveChatViewDraft, clearChatViewDraft } from '@/lib/draftStorage';
+import {
+  CHAT_VIEW_AUTOSAVE_INTERVAL_MS,
+  getChatViewDraft,
+  saveChatViewDraft,
+  clearChatViewDraft,
+} from '@/lib/draftStorage';
 import { ChatExportFormat, exportChatSession } from '@/lib/chatExport';
 import { WRITING_ASSISTANT_GUIDANCE } from '@/lib/writingAssistant';
 import {
@@ -130,10 +135,18 @@ import {
 } from '@/lib/performanceEngine';
 import { useUltraLiteImage } from '@/hooks/useUltraLiteImage';
 import {
-  ChatMessageGroupMetadata,
   deduplicateDisplayMessages,
-  groupConsecutiveMessages,
 } from '@/lib/messageGrouping';
+import {
+  useMessageGroups,
+  type MessageGroupItemMeta,
+} from '@/hooks/useMessageGroups';
+import {
+  formatExactTimestamp,
+  formatRelativeTimestamp,
+  toIsoTimestamp,
+  useRelativeTimeNow,
+} from '@/lib/relativeTime';
 import {
   attachTapScrollDisambiguation,
   createActionTapGuard,
@@ -205,6 +218,385 @@ const UserAttachedImagePreview = React.memo(function UserAttachedImagePreview({
           Tap to load full-res image
         </button>
       )}
+    </div>
+  );
+});
+
+/* From Uiverse.io by andrew-manzyk */
+export const PegtopThinkingLoader = React.memo(function PegtopThinkingLoader({
+  className,
+}: {
+  className?: string;
+}) {
+  return (
+    <div
+      data-testid="ai-thinking-pegtop-loader"
+      className={cn('loader ai-thinking-pegtop-loader', className)}
+      aria-hidden="true"
+    >
+      <svg
+        id="pegtopone"
+        xmlns="http://www.w3.org/2000/svg"
+        xmlnsXlink="http://www.w3.org/1999/xlink"
+        viewBox="0 0 100 100"
+      >
+        <defs>
+          <filter id="shine">
+            <feGaussianBlur stdDeviation="3"></feGaussianBlur>
+          </filter>
+          <mask id="mask">
+            <path
+              d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+              fill="white"
+            ></path>
+          </mask>
+          <radialGradient
+            id="gradient-1"
+            cx="50"
+            cy="66"
+            fx="50"
+            fy="66"
+            r="30"
+            gradientTransform="translate(0 35) scale(1 0.5)"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="black" stopOpacity="0.3"></stop>
+            <stop offset="50%" stopColor="black" stopOpacity="0.1"></stop>
+            <stop offset="100%" stopColor="black" stopOpacity="0"></stop>
+          </radialGradient>
+          <radialGradient
+            id="gradient-2"
+            cx="55"
+            cy="20"
+            fx="55"
+            fy="20"
+            r="30"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="white" stopOpacity="0.3"></stop>
+            <stop offset="50%" stopColor="white" stopOpacity="0.1"></stop>
+            <stop offset="100%" stopColor="white" stopOpacity="0"></stop>
+          </radialGradient>
+          <radialGradient
+            id="gradient-3"
+            cx="85"
+            cy="50"
+            fx="85"
+            fy="50"
+            xlinkHref="#gradient-2"
+          ></radialGradient>
+          <radialGradient
+            id="gradient-4"
+            cx="50"
+            cy="58"
+            fx="50"
+            fy="58"
+            r="60"
+            gradientTransform="translate(0 47) scale(1 0.2)"
+            xlinkHref="#gradient-3"
+          ></radialGradient>
+          <linearGradient
+            id="gradient-5"
+            x1="50"
+            y1="90"
+            x2="50"
+            y2="10"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="black" stopOpacity="0.2"></stop>
+            <stop offset="40%" stopColor="black" stopOpacity="0"></stop>
+          </linearGradient>
+        </defs>
+        <g>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="currentColor"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-1)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="none"
+            stroke="white"
+            opacity="0.3"
+            strokeWidth="3"
+            filter="url(#shine)"
+            mask="url(#mask)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-2)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-3)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-4)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-5)"
+          ></path>
+        </g>
+      </svg>
+      <svg
+        id="pegtoptwo"
+        xmlns="http://www.w3.org/2000/svg"
+        xmlnsXlink="http://www.w3.org/1999/xlink"
+        viewBox="0 0 100 100"
+      >
+        <defs>
+          <filter id="shine">
+            <feGaussianBlur stdDeviation="3"></feGaussianBlur>
+          </filter>
+          <mask id="mask">
+            <path
+              d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+              fill="white"
+            ></path>
+          </mask>
+          <radialGradient
+            id="gradient-1"
+            cx="50"
+            cy="66"
+            fx="50"
+            fy="66"
+            r="30"
+            gradientTransform="translate(0 35) scale(1 0.5)"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="black" stopOpacity="0.3"></stop>
+            <stop offset="50%" stopColor="black" stopOpacity="0.1"></stop>
+            <stop offset="100%" stopColor="black" stopOpacity="0"></stop>
+          </radialGradient>
+          <radialGradient
+            id="gradient-2"
+            cx="55"
+            cy="20"
+            fx="55"
+            fy="20"
+            r="30"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="white" stopOpacity="0.3"></stop>
+            <stop offset="50%" stopColor="white" stopOpacity="0.1"></stop>
+            <stop offset="100%" stopColor="white" stopOpacity="0"></stop>
+          </radialGradient>
+          <radialGradient
+            id="gradient-3"
+            cx="85"
+            cy="50"
+            fx="85"
+            fy="50"
+            xlinkHref="#gradient-2"
+          ></radialGradient>
+          <radialGradient
+            id="gradient-4"
+            cx="50"
+            cy="58"
+            fx="50"
+            fy="58"
+            r="60"
+            gradientTransform="translate(0 47) scale(1 0.2)"
+            xlinkHref="#gradient-3"
+          ></radialGradient>
+          <linearGradient
+            id="gradient-5"
+            x1="50"
+            y1="90"
+            x2="50"
+            y2="10"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="black" stopOpacity="0.2"></stop>
+            <stop offset="40%" stopColor="black" stopOpacity="0"></stop>
+          </linearGradient>
+        </defs>
+        <g>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="currentColor"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-1)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="none"
+            stroke="white"
+            opacity="0.3"
+            strokeWidth="3"
+            filter="url(#shine)"
+            mask="url(#mask)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-2)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-3)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-4)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-5)"
+          ></path>
+        </g>
+      </svg>
+      <svg
+        id="pegtopthree"
+        xmlns="http://www.w3.org/2000/svg"
+        xmlnsXlink="http://www.w3.org/1999/xlink"
+        viewBox="0 0 100 100"
+      >
+        <defs>
+          <filter id="shine">
+            <feGaussianBlur stdDeviation="3"></feGaussianBlur>
+          </filter>
+          <mask id="mask">
+            <path
+              d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+              fill="white"
+            ></path>
+          </mask>
+          <radialGradient
+            id="gradient-1"
+            cx="50"
+            cy="66"
+            fx="50"
+            fy="66"
+            r="30"
+            gradientTransform="translate(0 35) scale(1 0.5)"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="black" stopOpacity="0.3"></stop>
+            <stop offset="50%" stopColor="black" stopOpacity="0.1"></stop>
+            <stop offset="100%" stopColor="black" stopOpacity="0"></stop>
+          </radialGradient>
+          <radialGradient
+            id="gradient-2"
+            cx="55"
+            cy="20"
+            fx="55"
+            fy="20"
+            r="30"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="white" stopOpacity="0.3"></stop>
+            <stop offset="50%" stopColor="white" stopOpacity="0.1"></stop>
+            <stop offset="100%" stopColor="white" stopOpacity="0"></stop>
+          </radialGradient>
+          <radialGradient
+            id="gradient-3"
+            cx="85"
+            cy="50"
+            fx="85"
+            fy="50"
+            xlinkHref="#gradient-2"
+          ></radialGradient>
+          <radialGradient
+            id="gradient-4"
+            cx="50"
+            cy="58"
+            fx="50"
+            fy="58"
+            r="60"
+            gradientTransform="translate(0 47) scale(1 0.2)"
+            xlinkHref="#gradient-3"
+          ></radialGradient>
+          <linearGradient
+            id="gradient-5"
+            x1="50"
+            y1="90"
+            x2="50"
+            y2="10"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="black" stopOpacity="0.2"></stop>
+            <stop offset="40%" stopColor="black" stopOpacity="0"></stop>
+          </linearGradient>
+        </defs>
+        <g>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="currentColor"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-1)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="none"
+            stroke="white"
+            opacity="0.3"
+            strokeWidth="3"
+            filter="url(#shine)"
+            mask="url(#mask)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-2)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-3)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-4)"
+          ></path>
+          <path
+            d="M63,37c-6.7-4-4-27-13-27s-6.3,23-13,27-27,4-27,13,20.3,9,27,13,4,27,13,27,6.3-23,13-27,27-4,27-13-20.3-9-27-13Z"
+            fill="url(#gradient-5)"
+          ></path>
+        </g>
+      </svg>
+    </div>
+  );
+});
+
+/* From Uiverse.io by JkHuger */
+export const SquareMatrixThinkingLoader = React.memo(function SquareMatrixThinkingLoader({
+  className,
+  compact = false,
+  matchTextColor = false,
+}: {
+  className?: string;
+  compact?: boolean;
+  matchTextColor?: boolean;
+}) {
+  return (
+    <div
+      data-testid="ai-thinking-square-loader"
+      className={cn(
+        'ai-thinking-square-loader',
+        compact && 'ai-thinking-square-loader--compact',
+        matchTextColor && 'ai-thinking-square-loader--match-text',
+        className
+      )}
+      aria-hidden="true"
+    >
+      <div className="ai-thinking-square-loader-stage">
+        <div className="square" id="sq1" />
+        <div className="square" id="sq2" />
+        <div className="square" id="sq3" />
+        <div className="square" id="sq4" />
+        <div className="square" id="sq5" />
+        <div className="square" id="sq6" />
+        <div className="square" id="sq7" />
+        <div className="square" id="sq8" />
+        <div className="square" id="sq9" />
+      </div>
     </div>
   );
 });
@@ -451,6 +843,41 @@ export function shouldShowChatThinkingIndicator({
   hasVisibleAssistantMessage: boolean;
 }): boolean {
   return isAssistantWorking && hasCurrentUserMessage && !hasVisibleAssistantMessage;
+}
+
+const TERMINAL_AI_TASK_STATUSES = new Set([
+  'completed',
+  'error',
+  'cancelled',
+  'canceled',
+  'aborted',
+  'stopped',
+  'failed',
+]);
+
+export function shouldShowAiTypingIndicator({
+  status,
+  isLoading,
+  steps,
+  lastMessage,
+}: {
+  status?: string;
+  isLoading?: boolean;
+  steps?: { status?: string }[];
+  lastMessage?: { role?: string; status?: string; isStreaming?: boolean } | null;
+}): boolean {
+  const normalizedStatus = String(status || '').toLowerCase();
+  if (TERMINAL_AI_TASK_STATUSES.has(normalizedStatus)) return false;
+  if (normalizedStatus === 'idle' && !isLoading) return false;
+  if (isLoading || normalizedStatus === 'running') return true;
+  if (Array.isArray(steps) && steps.some((s) => s?.status === 'running')) return true;
+  if (
+    lastMessage?.role === 'assistant' &&
+    (lastMessage.status === 'streaming' || Boolean(lastMessage.isStreaming))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 const COMPLEX_REASONING_PROMPT_RE =
@@ -723,7 +1150,7 @@ export function ChatView({
   onSaveHighlightToNotes,
 }: ChatViewProps) {
   const prefersReducedMotion = useReducedMotion();
-  const [input, setInput] = React.useState<string>(() => getChatViewDraft());
+  const [input, setInput] = React.useState<string>(() => getChatViewDraft(taskId || undefined));
   const [perfProfile, setPerfProfile] = React.useState(() => getActivePerformanceProfile());
 
   React.useEffect(() => {
@@ -737,10 +1164,46 @@ export function ChatView({
     [perfProfile]
   );
 
+  const draftInputRef = React.useRef<string>(input);
+  draftInputRef.current = input;
+  const draftTaskIdRef = React.useRef<string | undefined>(taskId || undefined);
+  draftTaskIdRef.current = taskId || undefined;
+  const isEditingDraftRef = React.useRef<boolean>(false);
+
   // Non-blocking debounced draft persistence: prevents synchronous localStorage blocking on every keystroke
   React.useEffect(() => {
-    scheduleDebouncedStorageWrite('chat_view_draft', () => saveChatViewDraft(input), 220);
-  }, [input]);
+    if (isEditingDraftRef.current) return;
+    scheduleDebouncedStorageWrite('chat_view_draft', () => saveChatViewDraft(input, taskId || undefined), 220);
+  }, [input, taskId]);
+
+  // Periodic auto-save mechanism: periodically saves the current draft message to localStorage
+  // and flushes on page reload/unload/visibilitychange so drafts are never lost on page reloads.
+  React.useEffect(() => {
+    const persistCurrentDraft = () => {
+      if (isEditingDraftRef.current) return;
+      saveChatViewDraft(draftInputRef.current, draftTaskIdRef.current);
+    };
+
+    const intervalId = window.setInterval(persistCurrentDraft, CHAT_VIEW_AUTOSAVE_INTERVAL_MS);
+    const handlePageUnload = () => persistCurrentDraft();
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        persistCurrentDraft();
+      }
+    };
+
+    window.addEventListener('beforeunload', handlePageUnload);
+    window.addEventListener('pagehide', handlePageUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('beforeunload', handlePageUnload);
+      window.removeEventListener('pagehide', handlePageUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      persistCurrentDraft();
+    };
+  }, []);
   const [expandedSteps, setExpandedSteps] = React.useState<Record<string, boolean>>({});
   const [isThinkHarder, setIsThinkHarder] = useState(false);
   const [activeComposerTool, setActiveComposerTool] = useState<'create_image' | null>(null);
@@ -967,6 +1430,7 @@ export function ChatView({
       if (savedDraftBeforeEditRef.current === null && !editingTarget) {
         savedDraftBeforeEditRef.current = input;
       }
+      isEditingDraftRef.current = true;
       setEditingTarget({ id: messageId, originalText });
       setInput(originalText);
       requestAnimationFrame(() => {
@@ -986,8 +1450,11 @@ export function ChatView({
   const cancelEditMessage = React.useCallback(() => {
     const previousDraft = savedDraftBeforeEditRef.current;
     savedDraftBeforeEditRef.current = null;
+    isEditingDraftRef.current = false;
     setEditingTarget(null);
-    setInput(previousDraft ?? '');
+    const restored = previousDraft ?? '';
+    draftInputRef.current = restored;
+    setInput(restored);
   }, []);
 
   // Granular robot reaction sync with task status and active execution step
@@ -1287,7 +1754,10 @@ export function ChatView({
     }
   };
 
-  const isAssistantWorking = (isLoading || status === 'running') && status !== 'error' && status !== 'completed';
+  const normalizedTaskStatus = String(status || '').toLowerCase();
+  const isAssistantWorking =
+    (Boolean(isLoading) || normalizedTaskStatus === 'running') &&
+    !TERMINAL_AI_TASK_STATUSES.has(normalizedTaskStatus);
 
   const confirmEditMessage = React.useCallback(async () => {
     if (!editingTarget || isAssistantWorking) return;
@@ -1295,9 +1765,11 @@ export function ChatView({
     if (!updatedText) return;
     const targetId = editingTarget.id;
 
+    isEditingDraftRef.current = false;
     setEditingTarget(null);
     savedDraftBeforeEditRef.current = null;
-    clearChatViewDraft();
+    draftInputRef.current = '';
+    clearChatViewDraft(taskId || undefined);
     setInput('');
     setShowMentionPicker(false);
 
@@ -1424,7 +1896,8 @@ export function ChatView({
         message = `[Think Harder / Deep Reasoning Mode]\n${message}`;
       }
       await Promise.resolve(onSubmit(message));
-      clearChatViewDraft();
+      draftInputRef.current = '';
+      clearChatViewDraft(taskId || undefined);
       setInput('');
       speechBaseInputRef.current = '';
       setInterimSpeech('');
@@ -1482,6 +1955,7 @@ export function ChatView({
         id: 'result-assistant-fallback',
         role: 'assistant',
         content: String(result.summary || result.content || result.text),
+        timestamp: (result as any)?.timestamp || (result as any)?.completedAt,
         metadata: result.responseModel ? { responseModel: result.responseModel } : undefined,
       });
     }
@@ -1490,15 +1964,19 @@ export function ChatView({
 
   // Determine if the agent is actively streaming a response
   const isStreamingResponse = React.useMemo(() => {
-    if (status === 'completed' || status === 'error') return false;
-    if (isLoading || status === 'running') return true;
-    const hasRunningStep = steps.some(s => s.status === 'running');
-    if (hasRunningStep) return true;
     const lastMsg = displayMessages[displayMessages.length - 1];
-    if (lastMsg?.role === 'assistant' && (lastMsg.status === 'streaming' || (lastMsg as any).isStreaming)) {
-      return true;
-    }
-    return false;
+    return shouldShowAiTypingIndicator({
+      status,
+      isLoading,
+      steps,
+      lastMessage: lastMsg
+        ? {
+            role: lastMsg.role,
+            status: lastMsg.status,
+            isStreaming: Boolean((lastMsg as any).isStreaming),
+          }
+        : null,
+    });
   }, [isLoading, status, steps, displayMessages]);
 
   const handleSaveAsPdf = React.useCallback(() => {
@@ -1848,7 +2326,8 @@ export function ChatView({
       const sanitized = sanitizeComposerMessage(input);
       if (sanitized) {
         onSubmit(sanitized);
-        clearChatViewDraft();
+        draftInputRef.current = '';
+        clearChatViewDraft(taskId || undefined);
         setInput('');
       }
     }
@@ -1916,9 +2395,13 @@ export function ChatView({
 
   // Track bubbles that have already completed their first-appearance spring scale-up animation
   const settledBubbleIdsRef = useRef<Set<string>>(new Set());
+  const messageFallbackTimestampRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     settledBubbleIdsRef.current.clear();
+    messageFallbackTimestampRef.current.clear();
   }, [taskId]);
+
+  const relativeTimeNow = useRelativeTimeNow(displayMessages.length > 0, 30000);
 
   // Helper to render each message item in the virtualized list (memoized so typing in composer doesn't re-render messages)
   /* Single backward pass that resolves, for every message index, the closest
@@ -1935,7 +2418,7 @@ export function ChatView({
     return map;
   }, [displayMessages]);
 
-  const renderMessageItem = React.useCallback((index: number, msg: any, explicitWindowStartIndex?: number, groupMeta?: ChatMessageGroupMetadata) => {
+  const renderMessageItem = React.useCallback((index: number, msg: any, explicitWindowStartIndex?: number, groupMeta?: MessageGroupItemMeta) => {
     if (!msg) return null;
     const maxWindow = Math.max(24, virtualizationBudget.maxRenderedMessagesWindow || 60);
     const windowStartIndex = explicitWindowStartIndex ?? Math.max(0, displayMessages.length - maxWindow);
@@ -1943,6 +2426,23 @@ export function ChatView({
     const staggerStyle = getChatMessageStaggerStyle(index, windowStartIndex);
     const isGroupedWithPrev = Boolean(groupMeta?.isGroupedWithPrev);
     const isGroupedWithNext = Boolean(groupMeta?.isGroupedWithNext);
+    const showAvatar = groupMeta ? groupMeta.showAvatar : !isGroupedWithPrev;
+    const isTightContinuation = groupMeta ? groupMeta.isTightContinuation : isGroupedWithPrev;
+
+    const rawTimestamp = msg.timestamp ?? msg.createdAt ?? msg.created_at;
+    const timestampCacheKey = `${msg.role}:${msg.id || index}`;
+    let resolvedTimestamp: string | number | Date | undefined = rawTimestamp;
+    if (resolvedTimestamp === undefined || resolvedTimestamp === null || resolvedTimestamp === '') {
+      let fallbackMs = messageFallbackTimestampRef.current.get(timestampCacheKey);
+      if (fallbackMs === undefined) {
+        fallbackMs = Date.now();
+        messageFallbackTimestampRef.current.set(timestampCacheKey, fallbackMs);
+      }
+      resolvedTimestamp = fallbackMs;
+    }
+    const relativeTimeLabel = formatRelativeTimestamp(resolvedTimestamp, relativeTimeNow);
+    const exactTimeTitle = formatExactTimestamp(resolvedTimestamp);
+    const isoTimestamp = toIsoTimestamp(resolvedTimestamp);
 
     if (msg.role === 'user') {
       const msgId = msg.id || String(index);
@@ -1987,7 +2487,7 @@ export function ChatView({
               userSpringState === 'enter'
                 ? "chat-message-enter chat-message-user-enter"
                 : "chat-message-spring-settled",
-              isGroupedWithPrev ? "mt-1" : "mt-3",
+              isTightContinuation ? "mt-0.5" : "mt-3",
               isGroupedWithNext ? "mb-0" : "mb-1.5"
             )}
           >
@@ -2084,13 +2584,22 @@ export function ChatView({
                     </div>
                   )}
                 </div>
-                {isEdited && (
-                  <span
-                    data-testid="message-edited-badge"
-                    className="mt-0.5 pr-1 text-[10px] text-muted-foreground select-none"
-                  >
-                    Edited
-                  </span>
+                {(isEdited || relativeTimeLabel) && (
+                  <div className="mt-1 pr-1 flex items-center gap-1.5 text-[10.5px] leading-none text-muted-foreground/70 select-none">
+                    {isEdited && (
+                      <span data-testid="message-edited-badge">Edited</span>
+                    )}
+                    {isEdited && relativeTimeLabel && <span aria-hidden="true">·</span>}
+                    {relativeTimeLabel && (
+                      <time
+                        data-testid="message-relative-timestamp"
+                        dateTime={isoTimestamp}
+                        title={exactTimeTitle}
+                      >
+                        {relativeTimeLabel}
+                      </time>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -2185,22 +2694,39 @@ export function ChatView({
             assistantSpringState === 'enter'
               ? "chat-message-enter chat-message-assistant-enter"
               : "chat-message-spring-settled",
-            isGroupedWithPrev ? "mt-1" : "mt-1.5",
+            isTightContinuation ? "mt-0.5" : "mt-1.5",
             isGroupedWithNext ? "mb-0" : "mb-1.5"
           )}
         >
-          <div className="chat-bubble-hover-assistant flex-1 space-y-2 min-w-0 -mx-2.5 px-2.5 py-1 -my-1 rounded-2xl">
-            {!isGroupedWithPrev && (() => {
+          <div
+            className={cn(
+              "chat-bubble-hover-assistant flex-1 min-w-0 -mx-2.5 px-2.5 -my-1 rounded-2xl",
+              isTightContinuation ? "space-y-1.5 pt-0.5 pb-1" : "space-y-2 py-1"
+            )}
+          >
+            {showAvatar && (() => {
               const badgeInfo = resolveResponseModelBadge(
                 msg.executionMetadata || msg.metadata?.responseModel
               );
               return (
                 <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
-                  <ManusLogo
-                    showBadge={true}
-                    badgeLabel={badgeInfo.label}
-                    badgeTitle={badgeInfo.title}
-                  />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ManusLogo
+                      showBadge={true}
+                      badgeLabel={badgeInfo.label}
+                      badgeTitle={badgeInfo.title}
+                    />
+                    {relativeTimeLabel && (
+                      <time
+                        data-testid="message-relative-timestamp"
+                        dateTime={isoTimestamp}
+                        title={exactTimeTitle}
+                        className="text-[10.5px] leading-none text-muted-foreground/65 select-none whitespace-nowrap"
+                      >
+                        {relativeTimeLabel}
+                      </time>
+                    )}
+                  </div>
                 </div>
               );
             })()}
@@ -2441,6 +2967,19 @@ export function ChatView({
               );
             })()}
 
+            {!showAvatar && relativeTimeLabel && cleanedContent && (
+              <div className="pt-0.5 flex items-center">
+                <time
+                  data-testid="message-relative-timestamp"
+                  dateTime={isoTimestamp}
+                  title={exactTimeTitle}
+                  className="text-[10.5px] leading-none text-muted-foreground/65 select-none"
+                >
+                  {relativeTimeLabel}
+                </time>
+              </div>
+            )}
+
             {cleanedContent ? (
               <div {...partStagger('action-bar')}>
                 <ConversationActionBar 
@@ -2492,6 +3031,7 @@ export function ChatView({
     weatherMap,
     steps,
     prevUserMessageByIndex,
+    relativeTimeNow,
   ]);
 
   // Helper to extract AI thought process (<think>...</think> or [THOUGHTS]...[/THOUGHTS])
@@ -2643,9 +3183,11 @@ export function ChatView({
   const maxRenderedWindow = Math.max(24, virtualizationBudget.maxRenderedMessagesWindow || 60);
   const startIdx = Math.max(0, displayMessages.length - maxRenderedWindow);
 
+  const messageGroups = useMessageGroups(displayMessages, {
+    startIndex: startIdx,
+  });
+
   const renderedMessageGroups = React.useMemo(() => {
-    const visibleSlice = displayMessages.slice(startIdx);
-    const messageGroups = groupConsecutiveMessages(visibleSlice, startIdx);
     return messageGroups.map((group) => (
       <div
         key={group.groupId}
@@ -2659,7 +3201,7 @@ export function ChatView({
         )}
       </div>
     ));
-  }, [displayMessages, startIdx, renderMessageItem]);
+  }, [messageGroups, startIdx, renderMessageItem]);
 
   footerRenderRef.current = () => {
     let latestUserMsg: any;
@@ -2684,47 +3226,56 @@ export function ChatView({
       : false;
 
     return (
-      <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 space-y-2.5 pb-48 sm:pb-52 pt-1">
-        {shouldShowThinkingIndicator && (
+      <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 space-y-2 pb-48 sm:pb-52 pt-1">
+        {shouldShowThinkingIndicator ? (
           <div
             data-testid="chat-thinking-indicator"
             data-reasoning-pulse={isComplexMultiStepReasoning ? 'true' : 'false'}
             role="status"
+            aria-live="polite"
             aria-label={isComplexMultiStepReasoning ? 'AI is reasoning through multiple steps' : 'AI is thinking'}
             className="chat-thinking-row w-full"
           >
-            <span
+            <div
               className={cn(
                 'chat-thinking-bubble',
                 isComplexMultiStepReasoning && 'chat-thinking-bubble--reasoning'
               )}
-              aria-hidden="true"
             >
-              <span className="chat-thinking-dots">
-                <span />
-                <span />
-                <span />
-              </span>
-            </span>
+              <SquareMatrixThinkingLoader />
+              <div
+                data-testid="chat-ai-typing-indicator"
+                className="chat-typing-status"
+                aria-label="AI is typing"
+              >
+                <span className="chat-typing-dots" aria-hidden="true">
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                </span>
+                <span className="chat-typing-label">AI is typing...</span>
+              </div>
+            </div>
           </div>
-        )}
-
-        {(isAssistantWorking || isStreamingResponse) && (
+        ) : (isAssistantWorking || isStreamingResponse) ? (
           <div
             data-testid="chat-ai-typing-indicator"
             role="status"
             aria-live="polite"
             aria-label="AI is typing"
-            className="w-full flex items-center gap-2 pt-0.5 text-xs text-muted-foreground/85 select-none animate-in fade-in duration-150"
+            className="chat-thinking-row chat-typing-streaming-row w-full"
           >
-            <span className="inline-flex items-center gap-1" aria-hidden="true">
-              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-foreground/60" />
-              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-foreground/60" />
-              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-foreground/60" />
-            </span>
-            <span className="font-medium tracking-tight">AI is typing...</span>
+            <div className="chat-typing-streaming-pill">
+              <SquareMatrixThinkingLoader compact />
+              <span className="chat-typing-dots" aria-hidden="true">
+                <span className="typing-dot" />
+                <span className="typing-dot" />
+                <span className="typing-dot" />
+              </span>
+              <span className="chat-typing-label">AI is typing...</span>
+            </div>
           </div>
-        )}
+        ) : null}
 
       {/* Final Result */}
       {(() => {

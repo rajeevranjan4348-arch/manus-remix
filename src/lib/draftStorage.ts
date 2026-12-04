@@ -9,6 +9,8 @@ export const DRAFT_STORAGE_KEYS = {
   CHAT_VIEW: 'manus_chat_view_draft_input',
 } as const;
 
+export const CHAT_VIEW_AUTOSAVE_INTERVAL_MS = 1500;
+
 function getStorage(): Storage | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

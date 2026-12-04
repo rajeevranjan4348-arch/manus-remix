@@ -27,9 +27,9 @@ export const MODEL_CHANGED_EVENT = 'manus_model_changed';
 export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
   {
     id: 'manus-1.6-lite',
-    name: 'Deku 1.6 Lite',
-    shortBadge: 'Lite',
-    badge: 'Fast',
+    name: 'Full Cowling',
+    shortBadge: 'Full Cowling',
+    badge: '5% Fast',
     desc: 'Fast execution for quick chats and requests (1M context)',
     iconKey: 'zap',
     agentModelId: 'google/manus-1.6-lite',
@@ -37,9 +37,9 @@ export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
   },
   {
     id: 'manus-1.6-max',
-    name: 'Deku 1.6 Max',
-    shortBadge: 'Max',
-    badge: '2M Pro',
+    name: 'Faux 100%',
+    shortBadge: 'Faux 100%',
+    badge: 'Overdrive',
     desc: 'Deep reasoning & autonomous workflows (2M context)',
     iconKey: 'brain',
     agentModelId: 'google/manus-1.6-max',
@@ -47,9 +47,9 @@ export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
   },
   {
     id: 'gemini-3.1-pro-preview',
-    name: 'Gemini 3.1 Pro (2M)',
-    shortBadge: '3.1 Pro',
-    badge: '2M Context',
+    name: 'Vestige Realm',
+    shortBadge: 'Vestige Realm',
+    badge: '2M Memory',
     desc: '2,000,000 token context window for huge codebases & docs',
     iconKey: 'layers',
     agentModelId: 'google/gemini-3.1-pro-preview',
@@ -57,9 +57,9 @@ export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
   },
   {
     id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    shortBadge: 'Flash',
-    badge: 'Multimodal',
+    name: 'Gearshift',
+    shortBadge: 'Gearshift',
+    badge: 'Top Gear',
     desc: 'Ultra-fast vision & rapid document analysis (1M context)',
     iconKey: 'sparkles',
     agentModelId: 'google/gemini-3.8-flash',
@@ -67,9 +67,9 @@ export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
   },
   {
     id: 'claude-3.5-sonnet',
-    name: 'Claude 3.5 Sonnet',
-    shortBadge: 'Sonnet',
-    badge: 'Code',
+    name: 'Blackwhip',
+    shortBadge: 'Blackwhip',
+    badge: 'Precision',
     desc: 'High precision code and structured engineering',
     iconKey: 'cpu',
     agentModelId: 'anthropic/claude-3.5-sonnet',
@@ -175,22 +175,22 @@ export function resolveResponseModelBadge(
   if (executionMetadata?.fallbackUsed && actualRaw && actualRaw !== 'unavailable') {
     const lowerActual = actualRaw.toLowerCase();
     if (lowerActual.includes('3.1-pro')) {
-      return { label: 'Max', title: `Answered by ${actualRaw}` };
+      return { label: 'Faux 100%', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('4-neon') || lowerActual.includes('4-carbon')) {
-      return { label: 'Max', title: `Answered by ${actualRaw}` };
+      return { label: 'Faux 100%', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('4-hydrogen')) {
-      return { label: 'Flash', title: `Answered by ${actualRaw}` };
+      return { label: 'Gearshift', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('flash-lite')) {
-      return { label: 'Lite', title: `Answered by ${actualRaw}` };
+      return { label: 'Full Cowling', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('flash')) {
-      return { label: 'Flash', title: `Answered by ${actualRaw}` };
+      return { label: 'Gearshift', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('claude') || lowerActual.includes('sonnet')) {
-      return { label: 'Sonnet', title: `Answered by ${actualRaw}` };
+      return { label: 'Blackwhip', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual === 'deku-resilient-fallback' || lowerActual === 'client-resilient-fallback') {
       const requestedModel = getModelById(requestedRaw || fallbackSelectedModelId);
@@ -219,13 +219,13 @@ export function resolveResponseModelBadge(
 
   if (actualRaw && actualRaw !== 'unavailable') {
     const lowerActual = actualRaw.toLowerCase();
-    if (lowerActual.includes('3.1-pro')) return { label: 'Max', title: actualRaw };
-    if (lowerActual.includes('flash-lite')) return { label: 'Lite', title: actualRaw };
+    if (lowerActual.includes('3.1-pro')) return { label: 'Faux 100%', title: actualRaw };
+    if (lowerActual.includes('flash-lite')) return { label: 'Full Cowling', title: actualRaw };
     if (lowerActual.includes('flash') || lowerActual.includes('4-hydrogen')) {
-      return { label: 'Flash', title: actualRaw };
+      return { label: 'Gearshift', title: actualRaw };
     }
     if (lowerActual.includes('claude') || lowerActual.includes('sonnet')) {
-      return { label: 'Sonnet', title: actualRaw };
+      return { label: 'Blackwhip', title: actualRaw };
     }
   }
 

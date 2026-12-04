@@ -283,6 +283,7 @@ export async function handleTasksRequest(
         idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
         maxAttempts: typeof body.maxAttempts === 'number' ? body.maxAttempts : undefined,
         timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+        skipPreTagging: body.skipPreTagging === true ? true : undefined,
       });
       return jsonResponse({ ok: true, ...created }, created.deduplicated ? 200 : 201);
     }

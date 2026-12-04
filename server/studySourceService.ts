@@ -66,29 +66,464 @@ function extractBearerToken(header?: string): string {
   return raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : '';
 }
 
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function formatRowsAsMarkdownTable(rows: string[][]): string {
+  const nonEmptyRows = rows
+    .map((r) => r.map((cell) => String(cell ?? '').replace(/\|/g, '\\|').replace(/\r?\n+/g, ' ').trim()))
+    .filter((r) => r.some((cell) => cell.length > 0));
+  if (nonEmptyRows.length === 0) return '';
+
+  const colCount = Math.max(...nonEmptyRows.map((r) => r.length), 1);
+  const normalizedRows = nonEmptyRows.map((r) => {
+    const padded = [...r];
+    while (padded.length < colCount) padded.push('');
+    return padded;
+  });
+
+  const header = normalizedRows[0].map((c, idx) => (c ? c : `Column ${idx + 1}`));
+  const separator = header.map(() => '---');
+  const body = normalizedRows.slice(1);
+
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${separator.join(' | ')} |`,
+    ...body.map((r) => `| ${r.join(' | ')} |`),
+  ];
+  return lines.join('\n');
+}
+
+function parseWordParagraphText(xmlFragment: string): string {
+  const withBreaks = xmlFragment
+    .replace(/<w:tab\b[^>]*\/>/gi, '\t')
+    .replace(/<w:(?:br|cr)\b[^>]*\/>/gi, ' ');
+  const runs: string[] = [];
+  const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = tRegex.exec(withBreaks)) !== null) {
+    runs.push(decodeXmlEntities(m[1]));
+  }
+  return runs.join('').replace(/\s+/g, ' ').trim();
+}
+
+function parseWordTableToMarkdown(tableXml: string): string {
+  const rows: string[][] = [];
+  const trRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/gi;
+  let trMatch: RegExpExecArray | null;
+  while ((trMatch = trRegex.exec(tableXml)) !== null) {
+    const rowCells: string[] = [];
+    const tcRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/gi;
+    let tcMatch: RegExpExecArray | null;
+    while ((tcMatch = tcRegex.exec(trMatch[1])) !== null) {
+      const cellParagraphs: string[] = [];
+      const pRegex = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/gi;
+      let pMatch: RegExpExecArray | null;
+      while ((pMatch = pRegex.exec(tcMatch[1])) !== null) {
+        const pText = parseWordParagraphText(pMatch[1]);
+        if (pText) cellParagraphs.push(pText);
+      }
+      if (cellParagraphs.length === 0) {
+        const fallback = parseWordParagraphText(tcMatch[1]);
+        if (fallback) cellParagraphs.push(fallback);
+      }
+      rowCells.push(cellParagraphs.join(' / '));
+    }
+    if (rowCells.length > 0) {
+      rows.push(rowCells);
+    }
+  }
+  return formatRowsAsMarkdownTable(rows);
+}
+
 /**
- * Extracts readable text from a DOCX binary buffer using fflate (unzip word/document.xml).
+ * Extracts readable text and structured Markdown tables from a DOCX binary buffer using fflate.
  */
 export function extractTextFromDocxBuffer(buffer: Uint8Array): string {
   try {
     const entries = unzipSync(buffer);
     const docXmlBytes = entries['word/document.xml'];
-    if (!docXmlBytes) return '';
+    if (!docXmlBytes) return extractTextFromLegacyOfficeBuffer(buffer, 'doc');
     const xml = strFromU8(docXmlBytes);
-    const paragraphs = xml
-      .replace(/<w:p[^>]*>/g, '\n')
-      .replace(/<w:tab\s*\/>/g, '\t')
-      .replace(/<w:br[^>]*\/>/g, '\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;|&apos;/g, "'")
+
+    const blocks: string[] = [];
+    const blockRegex = /(<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>)|(<w:p\b[^>]*>[\s\S]*?<\/w:p>)/gi;
+    let match: RegExpExecArray | null;
+    while ((match = blockRegex.exec(xml)) !== null) {
+      if (match[1]) {
+        const mdTable = parseWordTableToMarkdown(match[1]);
+        if (mdTable) {
+          blocks.push(`\n${mdTable}\n`);
+        }
+      } else if (match[2]) {
+        const pText = parseWordParagraphText(match[2]);
+        if (pText) {
+          blocks.push(pText);
+        }
+      }
+    }
+
+    const joined = blocks.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (joined) {
+      return joined.slice(0, MAX_STUDY_TEXT_CHARS);
+    }
+
+    const paragraphs = decodeXmlEntities(
+      xml
+        .replace(/<w:p[^>]*>/g, '\n')
+        .replace(/<w:tab\s*\/>/g, '\t')
+        .replace(/<w:br[^>]*\/>/g, '\n')
+        .replace(/<[^>]+>/g, '')
+    )
       .replace(/[ \t]{2,}/g, ' ')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
     return paragraphs.slice(0, MAX_STUDY_TEXT_CHARS);
+  } catch {
+    return extractTextFromLegacyOfficeBuffer(buffer, 'doc');
+  }
+}
+
+function excelColLettersToIndex(cellRef: string): number {
+  const lettersMatch = cellRef.match(/^[A-Za-z]+/);
+  if (!lettersMatch) return -1;
+  const letters = lettersMatch[0].toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return col - 1;
+}
+
+/**
+ * Extracts sheets, cell values, and structured Markdown tables from an Excel `.xlsx` buffer.
+ */
+export function extractTextFromXlsxBuffer(buffer: Uint8Array): { text: string; sheetCount: number } {
+  try {
+    const unzipped = unzipSync(buffer);
+    const sheetKeys = Object.keys(unzipped)
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort((a, b) => {
+        const na = Number(a.match(/sheet(\d+)\.xml/i)?.[1] || 0);
+        const nb = Number(b.match(/sheet(\d+)\.xml/i)?.[1] || 0);
+        return na - nb;
+      });
+
+    if (sheetKeys.length === 0) {
+      const legacy = extractTextFromLegacyOfficeBuffer(buffer, 'xls');
+      return { text: legacy, sheetCount: legacy ? 1 : 0 };
+    }
+
+    const sharedStrings: string[] = [];
+    const sharedEntry = unzipped['xl/sharedStrings.xml'];
+    if (sharedEntry) {
+      const sharedXml = strFromU8(sharedEntry);
+      const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/gi;
+      let siMatch: RegExpExecArray | null;
+      while ((siMatch = siRegex.exec(sharedXml)) !== null) {
+        const tParts: string[] = [];
+        const tRegex = /<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/gi;
+        let tMatch: RegExpExecArray | null;
+        while ((tMatch = tRegex.exec(siMatch[1])) !== null) {
+          tParts.push(decodeXmlEntities(tMatch[1]));
+        }
+        sharedStrings.push(tParts.join(''));
+      }
+    }
+
+    const sheetNames: string[] = [];
+    const workbookEntry = unzipped['xl/workbook.xml'];
+    if (workbookEntry) {
+      const wbXml = strFromU8(workbookEntry);
+      const sheetTagRegex = /<sheet\b[^>]*?\bname="([^"]+)"[^>]*\/?>/gi;
+      let sMatch: RegExpExecArray | null;
+      while ((sMatch = sheetTagRegex.exec(wbXml)) !== null) {
+        sheetNames.push(decodeXmlEntities(sMatch[1]));
+      }
+    }
+
+    const sections: string[] = [];
+    sheetKeys.forEach((sheetKey, idx) => {
+      const sheetXml = strFromU8(unzipped[sheetKey]);
+      const sheetTitle = sheetNames[idx] || `Sheet ${idx + 1}`;
+      const rows: string[][] = [];
+
+      const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/gi;
+      let rowMatch: RegExpExecArray | null;
+      while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
+        const rowCells: string[] = [];
+        const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi;
+        let cellMatch: RegExpExecArray | null;
+        let nextColIdx = 0;
+
+        while ((cellMatch = cellRegex.exec(rowMatch[1])) !== null) {
+          const attrs = cellMatch[1] || '';
+          const inner = cellMatch[2] || '';
+          const refMatch = attrs.match(/\br="([A-Za-z]+\d+)"/i);
+          const typeMatch = attrs.match(/\bt="([^"]+)"/i);
+          const cellType = typeMatch ? typeMatch[1] : '';
+          const explicitCol = refMatch ? excelColLettersToIndex(refMatch[1]) : -1;
+          const colIdx = explicitCol >= 0 ? explicitCol : nextColIdx;
+
+          while (rowCells.length < colIdx) {
+            rowCells.push('');
+          }
+
+          let cellValue = '';
+          if (cellType === 'inlineStr') {
+            const tParts: string[] = [];
+            const tRegex = /<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/gi;
+            let tMatch: RegExpExecArray | null;
+            while ((tMatch = tRegex.exec(inner)) !== null) {
+              tParts.push(decodeXmlEntities(tMatch[1]));
+            }
+            cellValue = tParts.join('');
+          } else {
+            const vMatch = inner.match(/<v(?:\s+[^>]*)?>([\s\S]*?)<\/v>/i);
+            const rawVal = vMatch ? decodeXmlEntities(vMatch[1].trim()) : '';
+            if (cellType === 's') {
+              const strIdx = Number(rawVal);
+              cellValue =
+                Number.isFinite(strIdx) && strIdx >= 0 && strIdx < sharedStrings.length
+                  ? sharedStrings[strIdx]
+                  : rawVal;
+            } else if (cellType === 'b') {
+              cellValue = rawVal === '1' ? 'TRUE' : 'FALSE';
+            } else {
+              cellValue = rawVal;
+            }
+          }
+
+          rowCells[colIdx] = cellValue.trim();
+          nextColIdx = colIdx + 1;
+        }
+
+        if (rowCells.some((c) => c.length > 0)) {
+          rows.push(rowCells);
+        }
+      }
+
+      const mdTable = formatRowsAsMarkdownTable(rows);
+      if (mdTable) {
+        sections.push(`### Sheet: ${sheetTitle} (${rows.length} rows)\n\n${mdTable}`);
+      }
+    });
+
+    const combined = sections.join('\n\n').trim().slice(0, MAX_STUDY_TEXT_CHARS);
+    return {
+      text: combined,
+      sheetCount: sheetKeys.length,
+    };
+  } catch {
+    const legacy = extractTextFromLegacyOfficeBuffer(buffer, 'xls');
+    return { text: legacy, sheetCount: legacy ? 1 : 0 };
+  }
+}
+
+/**
+ * Converts CSV or TSV text into a structured Markdown table for key takeaways and table extraction.
+ */
+export function extractTextFromCsvOrTsv(rawText: string, fileName = 'Spreadsheet'): string {
+  const clean = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!clean) return '';
+
+  const lines = clean.split('\n').filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return '';
+
+  const isTsv = fileName.toLowerCase().endsWith('.tsv') || (lines[0].includes('\t') && !lines[0].includes(','));
+  const delimiter = isTsv ? '\t' : ',';
+
+  const parseDelimitedLine = (line: string): string[] => {
+    const cells: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delimiter && !inQuotes) {
+        cells.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  };
+
+  const parsedRows = lines.slice(0, 500).map(parseDelimitedLine);
+  const mdTable = formatRowsAsMarkdownTable(parsedRows);
+  if (!mdTable) return clean.slice(0, MAX_STUDY_TEXT_CHARS);
+
+  return `### Spreadsheet Table: ${fileName} (${lines.length} rows)\n\n${mdTable}`.slice(
+    0,
+    MAX_STUDY_TEXT_CHARS
+  );
+}
+
+function parsePptxTableToMarkdown(tableXml: string): string {
+  const rows: string[][] = [];
+  const trRegex = /<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/gi;
+  let trMatch: RegExpExecArray | null;
+  while ((trMatch = trRegex.exec(tableXml)) !== null) {
+    const rowCells: string[] = [];
+    const tcRegex = /<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/gi;
+    let tcMatch: RegExpExecArray | null;
+    while ((tcMatch = tcRegex.exec(trMatch[1])) !== null) {
+      const tParts: string[] = [];
+      const tRegex = /<a:t(?:\s+[^>]*)?>([\s\S]*?)<\/a:t>/gi;
+      let tMatch: RegExpExecArray | null;
+      while ((tMatch = tRegex.exec(tcMatch[1])) !== null) {
+        const val = decodeXmlEntities(tMatch[1]).trim();
+        if (val) tParts.push(val);
+      }
+      rowCells.push(tParts.join(' '));
+    }
+    if (rowCells.length > 0) {
+      rows.push(rowCells);
+    }
+  }
+  return formatRowsAsMarkdownTable(rows);
+}
+
+/**
+ * Extracts slide-by-slide text, bullet points, speaker notes, and embedded tables
+ * from a PowerPoint `.pptx` buffer.
+ */
+export function extractTextFromPptxBuffer(buffer: Uint8Array): { text: string; slideCount: number } {
+  try {
+    const unzipped = unzipSync(buffer);
+    const slideKeys = Object.keys(unzipped)
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+      .sort((a, b) => {
+        const na = Number(a.match(/slide(\d+)\.xml/i)?.[1] || 0);
+        const nb = Number(b.match(/slide(\d+)\.xml/i)?.[1] || 0);
+        return na - nb;
+      });
+
+    if (slideKeys.length === 0) {
+      const legacy = extractTextFromLegacyOfficeBuffer(buffer, 'ppt');
+      return { text: legacy, slideCount: legacy ? 1 : 0 };
+    }
+
+    const slideSections: string[] = [];
+    slideKeys.forEach((slideKey, idx) => {
+      const slideNum = Number(slideKey.match(/slide(\d+)\.xml/i)?.[1] || idx + 1);
+      const slideXml = strFromU8(unzipped[slideKey]);
+      const lines: string[] = [];
+
+      const tables: string[] = [];
+      const tblRegex = /<a:tbl\b[^>]*>([\s\S]*?)<\/a:tbl>/gi;
+      let tblMatch: RegExpExecArray | null;
+      while ((tblMatch = tblRegex.exec(slideXml)) !== null) {
+        const mdTable = parsePptxTableToMarkdown(tblMatch[1]);
+        if (mdTable) tables.push(mdTable);
+      }
+
+      const nonTableXml = slideXml.replace(/<a:tbl\b[^>]*>[\s\S]*?<\/a:tbl>/gi, '');
+      const pRegex = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/gi;
+      let pMatch: RegExpExecArray | null;
+      while ((pMatch = pRegex.exec(nonTableXml)) !== null) {
+        const runs: string[] = [];
+        const tRegex = /<a:t(?:\s+[^>]*)?>([\s\S]*?)<\/a:t>/gi;
+        let tMatch: RegExpExecArray | null;
+        while ((tMatch = tRegex.exec(pMatch[1])) !== null) {
+          runs.push(decodeXmlEntities(tMatch[1]));
+        }
+        const paragraph = runs.join('').replace(/\s+/g, ' ').trim();
+        if (paragraph) {
+          lines.push(`- ${paragraph}`);
+        }
+      }
+
+      const notesEntry = unzipped[`ppt/notesSlides/notesSlide${slideNum}.xml`];
+      const notesLines: string[] = [];
+      if (notesEntry) {
+        const notesXml = strFromU8(notesEntry);
+        let npMatch: RegExpExecArray | null;
+        const npRegex = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/gi;
+        while ((npMatch = npRegex.exec(notesXml)) !== null) {
+          const runs: string[] = [];
+          const ntRegex = /<a:t(?:\s+[^>]*)?>([\s\S]*?)<\/a:t>/gi;
+          let ntMatch: RegExpExecArray | null;
+          while ((ntMatch = ntRegex.exec(npMatch[1])) !== null) {
+            runs.push(decodeXmlEntities(ntMatch[1]));
+          }
+          const noteText = runs.join('').replace(/\s+/g, ' ').trim();
+          if (noteText && !/^\d+$/.test(noteText)) {
+            notesLines.push(noteText);
+          }
+        }
+      }
+
+      const parts: string[] = [`### Slide ${slideNum}`];
+      if (lines.length > 0) parts.push(lines.join('\n'));
+      if (tables.length > 0) parts.push(tables.join('\n\n'));
+      if (notesLines.length > 0) parts.push(`**Speaker Notes:** ${notesLines.join(' ')}`);
+
+      if (lines.length > 0 || tables.length > 0 || notesLines.length > 0) {
+        slideSections.push(parts.join('\n\n'));
+      }
+    });
+
+    return {
+      text: slideSections.join('\n\n').trim().slice(0, MAX_STUDY_TEXT_CHARS),
+      slideCount: slideKeys.length,
+    };
+  } catch {
+    const legacy = extractTextFromLegacyOfficeBuffer(buffer, 'ppt');
+    return { text: legacy, slideCount: legacy ? 1 : 0 };
+  }
+}
+
+/**
+ * Fallback text extractor for legacy binary Office formats (.doc, .xls, .ppt)
+ */
+export function extractTextFromLegacyOfficeBuffer(
+  buffer: Uint8Array,
+  _kind: 'doc' | 'xls' | 'ppt' = 'doc'
+): string {
+  try {
+    const latin = Buffer.from(buffer).toString('latin1');
+    const utf16Runs: string[] = [];
+    const utf16Regex = /(?:[\x20-\x7E]\x00){5,}/g;
+    let m: RegExpExecArray | null;
+    while ((m = utf16Regex.exec(latin)) !== null) {
+      const cleaned = m[0].replace(/\x00/g, '').trim();
+      if (cleaned && !/^(Root Entry|Workbook|WordDocument|PowerPoint Document|SummaryInformation)/i.test(cleaned)) {
+        utf16Runs.push(cleaned);
+      }
+    }
+
+    const asciiRuns: string[] = [];
+    const asciiRegex = /[\x20-\x7E\t]{6,}/g;
+    while ((m = asciiRegex.exec(latin)) !== null) {
+      const seg = m[0].trim();
+      if (
+        seg &&
+        /[a-zA-Z]{3,}/.test(seg) &&
+        !/^(Content_Types|_rels|docProps|Microsoft|Normal\.dot|Times New Roman|Calibri|Arial|urn:schemas)/i.test(seg)
+      ) {
+        asciiRuns.push(seg);
+      }
+    }
+
+    const combined = [...utf16Runs, ...asciiRuns].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return combined.slice(0, MAX_STUDY_TEXT_CHARS);
   } catch {
     return '';
   }
@@ -637,14 +1072,18 @@ export async function readIsolatedStudySource(params: {
 
       if (
         mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-        lowerName.endsWith('.docx')
+        mimeType === 'application/msword' ||
+        lowerName.endsWith('.docx') ||
+        lowerName.endsWith('.doc')
       ) {
-        const text = extractTextFromDocxBuffer(buf);
+        const text = lowerName.endsWith('.doc')
+          ? extractTextFromDocxBuffer(buf) || extractTextFromLegacyOfficeBuffer(buf, 'doc')
+          : extractTextFromDocxBuffer(buf);
         if (!text.trim()) {
           return {
             ok: false,
             code: 'SOURCE_UNREADABLE',
-            error: `Could not extract readable text from "${fileName}". Verify the DOCX file is not corrupted or password-protected.`,
+            error: `Could not extract readable text from "${fileName}". Verify the Word document is not corrupted or password-protected.`,
             readAt,
           };
         }
@@ -655,11 +1094,113 @@ export async function readIsolatedStudySource(params: {
             name: fileName,
             connectorId: 'local',
             connectorName: 'Local Upload',
-            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            mimeType: lowerName.endsWith('.doc')
+              ? 'application/msword'
+              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             sizeBytes: buf.byteLength,
           },
           extractedText: text,
           characterCount: text.length,
+          readAt,
+        };
+      }
+
+      if (
+        mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+        mimeType === 'application/vnd.ms-excel' ||
+        lowerName.endsWith('.xlsx') ||
+        lowerName.endsWith('.xls')
+      ) {
+        const parsed = extractTextFromXlsxBuffer(buf);
+        if (!parsed.text.trim()) {
+          return {
+            ok: false,
+            code: 'SOURCE_UNREADABLE',
+            error: `Could not extract readable spreadsheet tables from "${fileName}". Verify the Excel file is not corrupted or encrypted.`,
+            readAt,
+          };
+        }
+        return {
+          ok: true,
+          source: {
+            id: sourceId,
+            name: fileName,
+            connectorId: 'local',
+            connectorName: 'Local Upload',
+            mimeType: lowerName.endsWith('.xls')
+              ? 'application/vnd.ms-excel'
+              : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            sizeBytes: buf.byteLength,
+          },
+          extractedText: parsed.text,
+          pageCount: parsed.sheetCount,
+          characterCount: parsed.text.length,
+          readAt,
+        };
+      }
+
+      if (
+        mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+        mimeType === 'application/vnd.ms-powerpoint' ||
+        lowerName.endsWith('.pptx') ||
+        lowerName.endsWith('.ppt')
+      ) {
+        const parsed = extractTextFromPptxBuffer(buf);
+        if (!parsed.text.trim()) {
+          return {
+            ok: false,
+            code: 'SOURCE_UNREADABLE',
+            error: `Could not extract readable slide content from "${fileName}". Verify the PowerPoint deck is not corrupted or encrypted.`,
+            readAt,
+          };
+        }
+        return {
+          ok: true,
+          source: {
+            id: sourceId,
+            name: fileName,
+            connectorId: 'local',
+            connectorName: 'Local Upload',
+            mimeType: lowerName.endsWith('.ppt')
+              ? 'application/vnd.ms-powerpoint'
+              : 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            sizeBytes: buf.byteLength,
+          },
+          extractedText: parsed.text,
+          pageCount: parsed.slideCount,
+          characterCount: parsed.text.length,
+          readAt,
+        };
+      }
+
+      if (
+        mimeType === 'text/csv' ||
+        mimeType === 'text/tab-separated-values' ||
+        lowerName.endsWith('.csv') ||
+        lowerName.endsWith('.tsv')
+      ) {
+        const rawCsv = buf.toString('utf8').slice(0, MAX_STUDY_TEXT_CHARS).trim();
+        const formattedCsv = extractTextFromCsvOrTsv(rawCsv, fileName);
+        if (!formattedCsv) {
+          return {
+            ok: false,
+            code: 'SOURCE_UNREADABLE',
+            error: `No readable table rows were found in "${fileName}".`,
+            readAt,
+          };
+        }
+        return {
+          ok: true,
+          source: {
+            id: sourceId,
+            name: fileName,
+            connectorId: 'local',
+            connectorName: 'Local Upload',
+            mimeType: lowerName.endsWith('.tsv') ? 'text/tab-separated-values' : 'text/csv',
+            sizeBytes: buf.byteLength,
+          },
+          extractedText: formattedCsv,
+          characterCount: formattedCsv.length,
           readAt,
         };
       }
@@ -689,7 +1230,11 @@ export async function readIsolatedStudySource(params: {
       };
     }
 
-    const plainText = String(params.localFileText || '').trim().slice(0, MAX_STUDY_TEXT_CHARS);
+    const rawPlainText = String(params.localFileText || '').trim().slice(0, MAX_STUDY_TEXT_CHARS);
+    const plainText =
+      lowerName.endsWith('.csv') || lowerName.endsWith('.tsv')
+        ? extractTextFromCsvOrTsv(rawPlainText, fileName)
+        : rawPlainText;
     if (!plainText) {
       return {
         ok: false,

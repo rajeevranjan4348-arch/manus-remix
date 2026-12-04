@@ -90,13 +90,13 @@ describe('Deku AI Confirmed Bug Fixes Regression Suite', () => {
         actualModel: 'gemini-3.1-pro-preview',
         fallbackUsed: false,
       });
-      expect(badge.label).toBe('Max');
+      expect(badge.label).toBe('Faux 100%');
     });
 
     it('falls back to active selected model badge when executionMetadata is absent', () => {
       setSelectedModelId('claude-3.5-sonnet');
       const badge = resolveResponseModelBadge(null);
-      expect(badge.label).toBe('Sonnet');
+      expect(badge.label).toBe('Blackwhip');
     });
   });
 

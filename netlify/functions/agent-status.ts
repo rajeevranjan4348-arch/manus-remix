@@ -4,17 +4,18 @@
  * This reports configuration presence, not proof that a third-party service is healthy
  * or that a capability is fully implemented. It deliberately never returns secret values.
  */
+import {
+  buildApiSecurityHeaders,
+  enforceEndpointRateLimit,
+  extractClientFingerprint,
+  resolveCorrelationId,
+} from '../../server/security/apiSecurityGateway';
+
 const configured = (...names: string[]) => names.some((name) => Boolean(process.env[name]?.trim()));
 
 export default async (req: Request) => {
-  const requestId = req.headers.get('x-request-id')?.slice(0, 100) || crypto.randomUUID();
-  const headers = {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-    'X-Request-ID': requestId,
-  };
+  const requestId = resolveCorrelationId((name) => req.headers.get(name));
+  const headers = buildApiSecurityHeaders(requestId);
 
   if (req.method !== 'GET') {
     return new Response(JSON.stringify({
@@ -22,6 +23,30 @@ export default async (req: Request) => {
       code: 'METHOD_NOT_ALLOWED',
       requestId,
     }), { status: 405, headers });
+  }
+
+  const fingerprint = extractClientFingerprint((name) => req.headers.get(name));
+  const rateCheck = await enforceEndpointRateLimit({
+    bucketKey: `agent-status:${fingerprint}`,
+    limit: 60,
+    windowSeconds: 60,
+    service: 'agent-status',
+    endpoint: '/api/agent-status',
+    correlationId: requestId,
+    actor: fingerprint,
+  });
+  if (!rateCheck.allowed) {
+    return new Response(JSON.stringify({
+      error: rateCheck.error,
+      code: rateCheck.code,
+      requestId,
+    }), {
+      status: rateCheck.status,
+      headers: {
+        ...headers,
+        ...(rateCheck.retryAfterSeconds ? { 'Retry-After': String(rateCheck.retryAfterSeconds) } : {}),
+      },
+    });
   }
 
   const env = {

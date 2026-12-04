@@ -381,10 +381,10 @@ describe('Ultra-Lite Performance Engine (2GB RAM Android Target)', () => {
     const markdownSource = fs.readFileSync(path.resolve(__dirname, '../src/components/agent/MarkdownRenderer.tsx'), 'utf-8');
     const cssSource = fs.readFileSync(path.resolve(__dirname, '../src/index.css'), 'utf-8');
 
-    // App.tsx lazy-loads WebsiteBuilderView, HistoryPanel, SettingsModal, and MyAIChat
-    expect(appSource).toContain("import('./components/agent/WebsiteBuilderView')");
-    expect(appSource).toContain("import('./components/history/HistoryPanel')");
-    expect(appSource).toContain("import('./components/settings/SettingsModal')");
+    // App.tsx lazy-loads WebsiteBuilderView, HistoryPanel, SettingsModal, and MyAIChat via instantPreload
+    expect(appSource).toContain('lazy(loadWebsiteBuilderView)');
+    expect(appSource).toContain('lazy(loadHistoryPanel)');
+    expect(appSource).toContain('lazy(loadSettingsModal)');
 
     // ChatView uses Virtuoso with virtualizationBudget and useUltraLiteImage
     expect(chatViewSource).toContain('getVirtualizationBudget');

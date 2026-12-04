@@ -32,6 +32,12 @@ export const WORKSPACE_SHEET_SPRING_CLOSE: Transition = {
   mass: 0.48,
 };
 
+/**
+ * Duration (in ms) required for WORKSPACE_PANEL_SPRING_CLOSE / WORKSPACE_SHEET_SPRING_CLOSE
+ * to complete its spring-out exit transition during exitBeforeEnter panel handoffs.
+ */
+export const WORKSPACE_PANEL_EXIT_BEFORE_ENTER_MS = 120;
+
 export const WORKSPACE_BACKDROP_TRANSITION: Transition = {
   duration: 0.09,
   ease: [0.16, 1, 0.3, 1],

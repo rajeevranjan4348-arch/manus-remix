@@ -668,9 +668,16 @@ class ToolRegistryService {
           taskId: context.taskId,
         });
 
+        const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
+        const imageHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(authHeader ? { Authorization: authHeader } : {}),
+        };
+
         let res = await fetch('/api/image-generation', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          headers: imageHeaders,
           signal: context.signal,
           body: payloadStr,
         });
@@ -679,7 +686,7 @@ class ToolRegistryService {
         if ((res.status === 404 || contentType.includes('text/html')) && !context.signal?.aborted) {
           res = await fetch('/.netlify/functions/image-generation', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: imageHeaders,
             signal: context.signal,
             body: payloadStr,
           });

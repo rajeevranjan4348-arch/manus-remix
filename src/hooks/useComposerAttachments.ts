@@ -97,8 +97,18 @@ async function uploadAndValidateAttachment(
       base64Content = commaIdx >= 0 ? imageDataUrl.slice(commaIdx + 1) : undefined;
     } else if (
       category === 'pdf' ||
-      item.extension === 'docx' ||
-      mimeType.includes('wordprocessingml')
+      category === 'document' ||
+      category === 'spreadsheet' ||
+      category === 'presentation' ||
+      ['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'odt', 'ods', 'odp'].includes(
+        item.extension
+      ) ||
+      mimeType.includes('wordprocessingml') ||
+      mimeType.includes('spreadsheetml') ||
+      mimeType.includes('presentationml') ||
+      mimeType === 'application/msword' ||
+      mimeType === 'application/vnd.ms-excel' ||
+      mimeType === 'application/vnd.ms-powerpoint'
     ) {
       if (size <= MAX_BINARY_INSPECT_BYTES) {
         base64Content = await readFileAsBase64(file);
@@ -251,9 +261,13 @@ export function buildAttachmentsMessagePayload(
   if (trimmedQuestion) {
     blocks.push(trimmedQuestion);
   } else if (ready.length === 1) {
-    blocks.push(`Examine and analyze "${ready[0].name}" in detail.`);
+    blocks.push(
+      `Examine and analyze "${ready[0].name}" in detail. Summarize the key takeaways and extract any tables or structured data.`
+    );
   } else {
-    blocks.push(`Examine and analyze these ${ready.length} attached files in detail.`);
+    blocks.push(
+      `Examine and analyze these ${ready.length} attached files in detail. Summarize the key takeaways and extract any tables or structured data.`
+    );
   }
 
   return blocks.join('\n\n');

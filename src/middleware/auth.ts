@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth } from '../lib/firebase-admin';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { verifyGuestSessionToken } from '../../server/guestSessionAuth';
 
@@ -45,18 +45,16 @@ export const requireAuth = async (
     return;
   }
 
-  const token = authHeader.split('Bearer ')[1];
-  try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.user = decodedToken;
-    next();
-  } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+  const decodedToken = await verifyBearerToken(authHeader);
+  if (!decodedToken) {
     if (typeof res.status === 'function' && typeof res.json === 'function') {
       return res.status(401).json({ error: 'Unauthorized: Invalid token' });
     }
     res.statusCode = 401;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ error: 'Unauthorized: Invalid token' }));
+    return;
   }
+  req.user = decodedToken;
+  next();
 };

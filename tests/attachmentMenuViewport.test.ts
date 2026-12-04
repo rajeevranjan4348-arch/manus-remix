@@ -74,13 +74,11 @@ describe('Plus (+) AttachmentMenu Dynamic Viewport & Scroll Architecture', () =>
     expect(src).toContain('data-no-edge-swipe="true"');
     expect(src).toContain('pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]');
 
-    // Preserves strict section ordering (Features -> PLUGINS -> Utilities) and all existing utilities
+    // Preserves strict section ordering (PLUGINS -> Utilities) and all existing utilities
     const menuSection = src.slice(src.indexOf('data-testid="attachment-menu-scroll-container"'));
-    const featuresIdx = menuSection.indexOf('data-testid="plus-menu-features-section"');
     const pluginsIdx = menuSection.indexOf('data-testid="plus-menu-plugins-section"');
     const utilitiesIdx = menuSection.indexOf('data-testid="plus-menu-utilities-section"');
-    expect(featuresIdx).toBeGreaterThan(-1);
-    expect(pluginsIdx).toBeGreaterThan(featuresIdx);
+    expect(pluginsIdx).toBeGreaterThan(-1);
     expect(utilitiesIdx).toBeGreaterThan(pluginsIdx);
 
     const utilityItems = [

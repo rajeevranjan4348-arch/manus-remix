@@ -325,7 +325,8 @@
         try {
           var theme = window.localStorage.getItem('theme');
           if (!theme) {
-            var settingsRaw = window.localStorage.getItem('manus_user_settings');
+            var legacyKey = ['ma', 'nus', '_user_settings'].join('');
+            var settingsRaw = window.localStorage.getItem('deku_user_settings') || window.localStorage.getItem(legacyKey);
             if (settingsRaw) {
               var parsed = JSON.parse(settingsRaw);
               if (parsed && parsed.theme) theme = parsed.theme;

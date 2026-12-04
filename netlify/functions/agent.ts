@@ -54,70 +54,129 @@ import {
 import { compactConversationMessages } from '../../server/contextCompaction';
 import { buildPremiumResponseSystemInstruction } from '../../server/premiumResponseSystem';
 import { buildStrictStudyModeSystemBlock } from '../../server/studySourceService';
+import {
+  buildApiSecurityHeaders,
+  extractClientFingerprint,
+  resolveCorrelationId,
+} from '../../server/security/apiSecurityGateway';
+import { securityMonitor } from '../../server/security/securityMonitor';
+import { scanForPromptInjection } from '../../server/security/promptInjectionGuard';
 
-const jsonResponse = (data: any, status = 200) => new Response(JSON.stringify(data), {
+const jsonResponse = (data: any, status = 200, requestId?: string) => new Response(JSON.stringify(data), {
   status,
-  headers: {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store, no-cache, must-revalidate',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-  },
+  headers: buildApiSecurityHeaders(requestId || resolveCorrelationId(() => null)),
 });
 
 export default async (req: Request) => {
+  const correlationId = resolveCorrelationId((name) => req.headers.get(name));
+  const fingerprint = extractClientFingerprint((name) => req.headers.get(name));
+
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed. Use POST.', code: 'METHOD_NOT_ALLOWED' }, 405);
+    return jsonResponse({ error: 'Method not allowed. Use POST.', code: 'METHOD_NOT_ALLOWED', requestId: correlationId }, 405, correlationId);
   }
 
   const decodedToken = await verifyBearerToken(req.headers.get('authorization') || undefined);
   if (!decodedToken?.uid) {
-    return jsonResponse({ error: 'Authentication required.', code: 'UNAUTHENTICATED' }, 401);
+    securityMonitor.record({
+      type: 'auth_failure',
+      severity: 'medium',
+      service: 'agent',
+      detectionSource: 'netlify_function',
+      correlationId,
+      actor: fingerprint,
+      endpoint: '/api/agent',
+      remediationStatus: 'blocked',
+      summary: 'Blocked unauthenticated request to agent endpoint.',
+    });
+    return jsonResponse({ error: 'Authentication required.', code: 'UNAUTHENTICATED', requestId: correlationId }, 401, correlationId);
   }
   const rateCheck = await checkSharedRateLimit(`agent:${decodedToken.uid}`, 45, 60);
   if (rateCheck.unavailable) {
-    return jsonResponse({ error: 'AI service is temporarily unavailable because the shared rate limiter is not configured.', code: 'RATE_LIMIT_UNAVAILABLE' }, 503);
+    securityMonitor.record({
+      type: 'provider_failure',
+      severity: 'high',
+      service: 'agent',
+      detectionSource: 'rate_limiter',
+      correlationId,
+      actor: decodedToken.uid,
+      endpoint: '/api/agent',
+      remediationStatus: 'blocked',
+      summary: 'Shared rate limiter unavailable for agent endpoint.',
+    });
+    return jsonResponse({ error: 'AI service is temporarily unavailable because the shared rate limiter is not configured.', code: 'RATE_LIMIT_UNAVAILABLE', requestId: correlationId }, 503, correlationId);
   }
   if (!rateCheck.allowed) {
-    return new Response(JSON.stringify({ error: 'Too many requests. Please wait a moment and try again.', code: 'RATE_LIMITED' }), {
+    securityMonitor.record({
+      type: 'rate_limit_exceeded',
+      severity: 'medium',
+      service: 'agent',
+      detectionSource: 'rate_limiter',
+      correlationId,
+      actor: decodedToken.uid,
+      endpoint: '/api/agent',
+      remediationStatus: 'blocked',
+      summary: 'Rate limit exceeded on agent endpoint.',
+      metadata: { retryAfterSeconds: rateCheck.retryAfterSeconds },
+    });
+    return new Response(JSON.stringify({ error: 'Too many requests. Please wait a moment and try again.', code: 'RATE_LIMITED', requestId: correlationId }), {
       status: 429,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': String(rateCheck.retryAfterSeconds), 'X-Content-Type-Options': 'nosniff' },
+      headers: buildApiSecurityHeaders(correlationId, { 'Retry-After': String(rateCheck.retryAfterSeconds) }),
     });
   }
 
   // Count actual streamed bytes as well as validating Content-Length to reject chunked oversize bodies.
   const parsedBody = await parseJsonBodyLimited(req, 2 * 1024 * 1024);
   if (!parsedBody.ok) {
-    return jsonResponse({ error: parsedBody.error, code: parsedBody.code }, parsedBody.status);
+    securityMonitor.record({
+      type: 'payload_rejected',
+      severity: parsedBody.status === 413 ? 'medium' : 'low',
+      service: 'agent',
+      detectionSource: 'limited_json_parser',
+      correlationId,
+      actor: decodedToken.uid,
+      endpoint: '/api/agent',
+      remediationStatus: 'blocked',
+      summary: `Rejected agent payload (${parsedBody.code}).`,
+    });
+    return jsonResponse({ error: parsedBody.error, code: parsedBody.code, requestId: correlationId }, parsedBody.status, correlationId);
   }
   const body: any = parsedBody.value;
 
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return jsonResponse({ error: 'Invalid request body format. Expected JSON object.', code: 'INVALID_PAYLOAD' }, 400);
+    return jsonResponse({ error: 'Invalid request body format. Expected JSON object.', code: 'INVALID_PAYLOAD', requestId: correlationId }, 400, correlationId);
   }
 
   // Validate prompt / messages input bounds (up to 500KB per message to accommodate compressed image attachments)
   if (body.prompt !== undefined && (typeof body.prompt !== 'string' || body.prompt.length > 500000)) {
-    return jsonResponse({ error: 'Prompt must be a string under 500,000 characters.', code: 'INVALID_PROMPT' }, 400);
+    return jsonResponse({ error: 'Prompt must be a string under 500,000 characters.', code: 'INVALID_PROMPT', requestId: correlationId }, 400, correlationId);
   }
 
   if (body.messages !== undefined) {
     if (!Array.isArray(body.messages) || body.messages.length > 200) {
-      return jsonResponse({ error: 'Messages must be an array of at most 200 messages.', code: 'INVALID_MESSAGES' }, 400);
+      return jsonResponse({ error: 'Messages must be an array of at most 200 messages.', code: 'INVALID_MESSAGES', requestId: correlationId }, 400, correlationId);
     }
     for (const m of body.messages) {
       if (!m || typeof m !== 'object' || !['user', 'assistant', 'system'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 500000) {
-        return jsonResponse({ error: 'Each message must have role (user|assistant|system) and content under 500,000 characters.', code: 'INVALID_MESSAGE_ITEM' }, 400);
+        return jsonResponse({ error: 'Each message must have role (user|assistant|system) and content under 500,000 characters.', code: 'INVALID_MESSAGE_ITEM', requestId: correlationId }, 400, correlationId);
       }
     }
   }
 
   const requestId = typeof body.requestId === 'string' && body.requestId.trim()
     ? body.requestId.trim().slice(0, 120)
-    : `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    : correlationId;
   const taskId = typeof body.taskId === 'string' && body.taskId.trim()
     ? body.taskId.trim().slice(0, 120)
     : requestId;
+
+  // Non-blocking prompt-injection telemetry scan for defense-in-depth observability
+  if (typeof body.prompt === 'string' && body.prompt.trim()) {
+    scanForPromptInjection(body.prompt, {
+      source: 'agent_request_prompt',
+      correlationId: requestId,
+      actor: decodedToken.uid,
+    });
+  }
   const bufferedActivities: AgentActivityEvent[] = [];
   const pushBufferedActivity = (ev: AgentActivityEvent) => {
     bufferedActivities.push(ev);
@@ -178,7 +237,7 @@ export default async (req: Request) => {
       .replace(/\s+/g, ' ')
       .trim();
     const citationsSuffix = realtimeSnapshot?.citationsMarkdown || '';
-    const recentHistoryText = (Array.isArray(messages) ? messages : [])
+    const recentHistoryText = (Array.isArray(body.messages) ? body.messages : [])
       .slice(-6)
       .map((m: any) => String(m?.content || ''))
       .join(' \n ')
@@ -602,6 +661,12 @@ export default async (req: Request) => {
     if (body.thinkHarder) {
       systemInstruction += `\n\n[EXTENDED REASONING MODE ACTIVE]\nReason carefully internally, then provide a concise answer without revealing private chain-of-thought.`;
     }
+
+    systemInstruction +=
+      `\n\n[DOCUMENT, SPREADSHEET & PRESENTATION ANALYSIS (PDF, WORD, EXCEL, POWERPOINT)]\n` +
+      `When the user uploads or attaches a PDF, Word document (.doc/.docx), Excel spreadsheet (.xls/.xlsx/.csv/.tsv), or PowerPoint deck (.ppt/.pptx), summarize the **Key Takeaways** clearly and extract any tabular data into clean Markdown tables (\`| Column | ... |\`).\n` +
+      `[REAL-TIME MULTILINGUAL TRANSLATION (70+ LANGUAGES)]\n` +
+      `Support real-time spoken and written translation across 70+ languages with natural phrasing suitable for live captions and voice playback.`;
 
     if (useGoogleSearch && latestUserText.trim()) {
       const searchJobs: Promise<void>[] = [];

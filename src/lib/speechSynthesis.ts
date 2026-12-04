@@ -7,12 +7,14 @@
 
 import { getSettings } from '@/lib/settingsStore';
 import { emitRobotEvent } from '@/hooks/useRobotStateController';
+import { detectTextLanguageCode } from '@/lib/voiceTranslationEngine';
 
 export interface SpeakOptions {
   rate?: number;
   pitch?: number;
   volume?: number;
   voicePersona?: string;
+  lang?: string;
   onStart?: () => void;
   onEnd?: () => void;
   onError?: (err: any) => void;
@@ -146,11 +148,32 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 
 /**
  * Finds the highest quality, human-like voice available for the user.
- * Maps voice persona preferences (warm, bright, deep, smooth, etc.) to the best natural voice.
+ * Maps voice persona preferences (warm, bright, deep, smooth, etc.) and 70+ target languages to the best natural voice.
  */
-export function getBestHumanVoice(preferredPersona?: string): SpeechSynthesisVoice | null {
+export function getBestHumanVoice(preferredPersona?: string, targetLang?: string): SpeechSynthesisVoice | null {
   const voices = loadVoices().length > 0 ? cachedVoices : (typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis.getVoices() : []);
   if (!voices || voices.length === 0) return null;
+
+  const normalizedLang = (targetLang && targetLang !== 'auto' ? targetLang : 'en-US').trim();
+  const langPrefix = normalizedLang.split(/[-_]/)[0].toLowerCase();
+
+  // If a non-English language is requested or detected, prioritize native voices for that language
+  if (langPrefix && langPrefix !== 'en') {
+    const exactVoices = voices.filter(
+      v => v.lang.toLowerCase().replace('_', '-') === normalizedLang.toLowerCase().replace('_', '-')
+    );
+    const prefixVoices = voices.filter(
+      v => v.lang.toLowerCase().replace('_', '-').startsWith(langPrefix)
+    );
+    const langPool = exactVoices.length > 0 ? exactVoices : prefixVoices;
+    if (langPool.length > 0) {
+      for (const keyword of ['natural', 'neural', 'multilingual', 'google', 'microsoft', 'premium', 'enhanced']) {
+        const match = langPool.find(v => v.name.toLowerCase().includes(keyword));
+        if (match) return match;
+      }
+      return langPool.find(v => v.default) || langPool[0];
+    }
+  }
 
   const englishVoices = voices.filter(v => v.lang.startsWith('en'));
   const candidatePool = englishVoices.length > 0 ? englishVoices : voices;
@@ -221,7 +244,8 @@ export function getBestHumanVoice(preferredPersona?: string): SpeechSynthesisVoi
 
 /**
  * Speaks text using clean, loud, human-sounding utterance.
- * Sets maximum volume (1.0), optimal articulation rate, and selects the cleanest voice.
+ * Sets maximum volume (1.0), optimal articulation rate, and selects the cleanest voice
+ * matching the target language across 70+ languages.
  */
 export function speakCleanHumanVoice(text: string, options: SpeakOptions = {}): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -236,12 +260,25 @@ export function speakCleanHumanVoice(text: string, options: SpeakOptions = {}): 
   if (!cleaned) return false;
 
   const userSettings = getSettings();
+  const configuredLang =
+    userSettings.voiceInputLanguage && userSettings.voiceInputLanguage !== 'auto'
+      ? userSettings.voiceInputLanguage
+      : 'en-US';
+  const resolvedLang =
+    options.lang && options.lang !== 'auto'
+      ? options.lang
+      : detectTextLanguageCode(cleaned, configuredLang);
+
   const utterance = new SpeechSynthesisUtterance(cleaned);
+  utterance.lang = resolvedLang;
 
   // Assign best human voice first to inspect its characteristics
-  const voice = getBestHumanVoice(options.voicePersona);
+  const voice = getBestHumanVoice(options.voicePersona, resolvedLang);
   if (voice) {
     utterance.voice = voice;
+    if (voice.lang) {
+      utterance.lang = voice.lang;
+    }
   }
 
   const voiceIsExplicitMale = voice ? isMaleVoice(voice) : false;

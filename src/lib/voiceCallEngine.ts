@@ -104,9 +104,9 @@ export function extractSpeakableSentences(
   const sentences: string[] = [];
   let working = buffer;
 
-  // Match sentence endings followed by whitespace or newline.
-  // Require at least 18 characters so abbreviations like "Dr." or "U.S." don't fragment speech.
-  const boundaryRegex = /([\s\S]{18,}?[.!?](?:["')\]]+)?)(?:\s+|\n+)/;
+  // Match sentence endings (including CJK/multilingual punctuation) followed by whitespace, newline, or CJK boundary.
+  // Require at least 12 characters so abbreviations like "Dr." or "U.S." don't fragment speech.
+  const boundaryRegex = /([\s\S]{12,}?(?:[.!?](?:["')\]]+)?(?:\s+|\n+)|[。！？]+(?:\s*)))/;
 
   while (true) {
     const match = boundaryRegex.exec(working);
@@ -147,6 +147,7 @@ export interface SentenceStreamQueueOptions {
   voicePersona: string;
   rate?: number;
   volume?: number;
+  lang?: string;
   onSpeakingStart?: () => void;
   onSpeakingEnd?: () => void;
   onSpeechLevel?: (level: number) => void;
@@ -281,6 +282,7 @@ export class SentenceStreamQueue {
       voicePersona: this.options.voicePersona,
       rate: this.options.rate ?? 1.0,
       volume: this.options.volume ?? 1.0,
+      lang: this.options.lang,
       onStart: () => {
         if (this.isDisposed || activeGen !== this.generation) return;
         if (wasFirstSentence) {

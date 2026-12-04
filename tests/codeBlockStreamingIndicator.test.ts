@@ -78,6 +78,6 @@ describe('Real-time streaming code block indicator', () => {
     expect(codeBlockSource).toContain('manus-typing-dots-wave');
     expect(codeBlockSource).toContain('ultra-smooth-caret');
     expect(codeBlockSource).toContain('code-block-streaming-indicator');
-    expect(chatViewSource).toContain('isStreaming={isStreamingResponse && isLatestAssistant}');
+    expect(chatViewSource).toContain('isStreaming={isStreamingAssistant}');
   });
 });

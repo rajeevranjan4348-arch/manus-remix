@@ -52,8 +52,9 @@ describe('Global Rebranding Verification — Manus AI → Deku AI', () => {
     expect(logoSrc).toContain('export const DekuLogo = ManusLogo;');
 
     const topbarSrc = readText('src/components/layout/Topbar.tsx');
-    expect(topbarSrc).toContain("name: 'Deku 1.6 Lite'");
-    expect(topbarSrc).toContain("name: 'Deku 1.6 Max'");
+    const catalogSrc = readText('src/lib/modelCatalog.ts');
+    expect(topbarSrc).toContain('MODEL_CATALOG');
+    expect(catalogSrc).toContain('Full Cowling');
     expect(topbarSrc).toContain('Deku is typing...');
 
     const workThinkingSrc = readText('src/components/agent/WorkModeThinkingAnimation.tsx');
@@ -62,8 +63,8 @@ describe('Global Rebranding Verification — Manus AI → Deku AI', () => {
 
     const settingsSrc = readText('src/components/settings/SettingsModal.tsx');
     expect(settingsSrc).toContain('Deku AI Workspace');
-    expect(settingsSrc).toContain('Deku 1.6 Lite');
-    expect(settingsSrc).toContain('Deku 1.6 Max (2M)');
+    expect(settingsSrc).toContain('MODEL_CATALOG');
+    expect(catalogSrc).toContain('Faux 100%');
   });
 
   it('exports chat sessions with Deku AI branding', () => {

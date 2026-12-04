@@ -206,7 +206,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
     requestAnimationFrame(() => {
       scrollRafPendingRef.current = null;
       const el = mainRef.current;
-      if (!el || hasActiveTextSelection(el)) return;
+      if (!el || !(!hasActiveTextSelection(mainRef.current))) return;
       if (!pending.force && (userScrolledUpRef.current || isUserTouchingMainRef.current)) return;
       el.scrollTop = el.scrollHeight;
     });
@@ -774,8 +774,17 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
 
         try {
           const parsed = JSON.parse(dataStr);
-          if (parsed.type === 'response-metadata') {
-            responseModel = normalizeResponseModelMetadata(parsed.responseModel ?? parsed.metadata);
+          if (parsed.type === 'response-metadata' || parsed.type === 'execution-metadata') {
+            const rawMeta =
+              parsed.responseModel ??
+              parsed.metadata ??
+              (parsed.executionMetadata
+                ? {
+                    modelId: parsed.executionMetadata.actualModel,
+                    provider: parsed.executionMetadata.provider,
+                  }
+                : undefined);
+            responseModel = normalizeResponseModelMetadata(rawMeta);
             if (responseModel) {
               setMessages(prev => {
                 if (activeRequestIdRef.current !== reqId) return prev;

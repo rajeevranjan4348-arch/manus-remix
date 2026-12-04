@@ -118,7 +118,7 @@ describe('AI Message Hover Reactions (Thumbs Up/Down)', () => {
 
     // Verify ChatView and MyAIChat render a single ConversationActionBar per assistant message only after Deku finishes replying
     expect(chatViewSource).toContain('<ConversationActionBar');
-    expect(chatViewSource).toContain('{hasFinishedReplying ? (');
+    expect(chatViewSource).toContain('{cleanedContent ? (');
     expect(chatViewSource).not.toContain('<MessageHoverReactions');
     expect(chatViewSource).toContain('group/ai-message');
 

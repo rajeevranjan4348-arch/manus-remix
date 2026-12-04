@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Brain, Cpu, Check, ChevronDown, ChevronUp, Loader2, Search, Image as ImageIcon, Code2, BarChart3, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { sanitizeReasoningSummary } from './ThoughtProcess';
+import { SquareMatrixThinkingLoader } from './ChatView';
 
 export interface ThinkingStageItem {
   id: string;
@@ -226,7 +227,11 @@ export const WorkModeThinkingAnimation = React.memo(function WorkModeThinkingAni
                 : "bg-[#F2F2F2] text-[#000000] dark:bg-[#111111] dark:text-[#FFFFFF]"
             )}
           >
-            {getStageIcon()}
+            {isActivelyProcessing ? (
+              <SquareMatrixThinkingLoader compact matchTextColor={deepMode} className="text-current" />
+            ) : (
+              getStageIcon()
+            )}
           </div>
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span className="text-xs font-semibold text-[#000000] dark:text-[#FFFFFF] truncate">

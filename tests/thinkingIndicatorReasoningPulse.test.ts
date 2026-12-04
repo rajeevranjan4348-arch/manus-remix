@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   isComplexMultiStepReasoningTask,
   shouldShowChatThinkingIndicator,
+  shouldShowAiTypingIndicator,
 } from '../src/components/agent/ChatView';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -93,5 +94,80 @@ describe('ChatView Thinking Indicator — Complex Multi-Step Reasoning Pulse', (
     expect(css).toContain('@keyframes chat-thinking-reasoning-pulse-dark');
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.chat-thinking-bubble--reasoning/);
     expect(css).toContain('[data-perf-mode="ultra-lite"] .chat-thinking-bubble--reasoning');
+  });
+
+  it('includes the loader_5191 3x3 square grid thinking animation in CSS and AI thinking UI', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
+    expect(css).toContain('@keyframes loader_5191');
+    expect(css).toContain('.square {');
+    for (let i = 1; i <= 9; i++) {
+      expect(css).toContain(`#sq${i} {`);
+    }
+    expect(css).toContain('animation: loader_5191 675ms ease-in-out 0s infinite alternate;');
+    expect(css).toContain('animation: loader_5191 675ms ease-in-out 600ms infinite;');
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.ai-thinking-square-loader \.square/);
+
+    const chatViewSource = fs.readFileSync(path.join(ROOT, 'src/components/agent/ChatView.tsx'), 'utf8');
+    expect(chatViewSource).toContain('export const SquareMatrixThinkingLoader');
+    expect(chatViewSource).toContain('<SquareMatrixThinkingLoader />');
+    for (let i = 1; i <= 9; i++) {
+      expect(chatViewSource).toContain(`id="sq${i}"`);
+    }
+
+    const workThinkingSource = fs.readFileSync(
+      path.join(ROOT, 'src/components/agent/WorkModeThinkingAnimation.tsx'),
+      'utf8'
+    );
+    expect(workThinkingSource).toContain('SquareMatrixThinkingLoader');
+  });
+
+  it('groups loader and "AI is typing..." into one compact container without duplicate static thinking dots', () => {
+    const chatViewSource = fs.readFileSync(path.join(ROOT, 'src/components/agent/ChatView.tsx'), 'utf8');
+    expect(chatViewSource).not.toContain('className="chat-thinking-dots"');
+    expect(chatViewSource).toContain('className="chat-typing-status"');
+    expect(chatViewSource).toContain('className="chat-typing-streaming-pill"');
+    expect(chatViewSource).toContain('<span className="chat-typing-label">AI is typing...</span>');
+
+    const css = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
+    expect(css).toContain('.chat-typing-status {');
+    expect(css).toContain('.chat-typing-dots {');
+    expect(css).toContain('.chat-typing-label {');
+    expect(css).toContain('.dark .chat-typing-label {');
+    expect(css).toContain('white-space: nowrap;');
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.typing-dot/);
+    expect(css).toContain('[data-perf-mode="ultra-lite"] .typing-dot');
+  });
+
+  it('dismisses the typing indicator cleanly on completion, error, cancellation, or idle without getting stuck', () => {
+    expect(shouldShowAiTypingIndicator({ status: 'running', isLoading: true })).toBe(true);
+    expect(shouldShowAiTypingIndicator({ status: 'idle', isLoading: true })).toBe(true);
+    expect(
+      shouldShowAiTypingIndicator({
+        status: '',
+        isLoading: false,
+        lastMessage: { role: 'assistant', status: 'streaming', isStreaming: true },
+      })
+    ).toBe(true);
+
+    // Must never remain stuck after finish, error, cancel, stop, abort, or idle
+    for (const terminalStatus of ['completed', 'error', 'cancelled', 'canceled', 'aborted', 'stopped', 'failed']) {
+      expect(
+        shouldShowAiTypingIndicator({
+          status: terminalStatus,
+          isLoading: true,
+          steps: [{ status: 'running' }],
+          lastMessage: { role: 'assistant', status: 'streaming', isStreaming: true },
+        })
+      ).toBe(false);
+    }
+
+    expect(
+      shouldShowAiTypingIndicator({
+        status: 'idle',
+        isLoading: false,
+        steps: [{ status: 'running' }],
+        lastMessage: { role: 'assistant', status: 'streaming', isStreaming: true },
+      })
+    ).toBe(false);
   });
 });

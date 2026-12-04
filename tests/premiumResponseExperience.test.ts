@@ -55,10 +55,10 @@ describe('Premium AI Response Experience', () => {
   });
 
   describe('3. Language Detection & English Grammar + Hindi Policy', () => {
-    it('enables concise Grammar & Hindi note for natural English prompts', () => {
+    it('detects natural English prompts accurately without forcing unsolicited Grammar & Hindi appendix', () => {
       expect(detectPromptLanguageMode('Solo leveling upcoming movie when release')).toEqual({
         isEnglish: true,
-        shouldIncludeGrammarAndHindi: true,
+        shouldIncludeGrammarAndHindi: false,
       });
     });
 
@@ -71,7 +71,7 @@ describe('Premium AI Response Experience', () => {
   });
 
   describe('4. System Instruction Builder', () => {
-    it('injects all 5 visual status badges, domain layout, accuracy rules, and Grammar & Hindi directive for English anime queries', () => {
+    it('injects all 5 visual status badges, domain layout, and accuracy rules for English anime queries', () => {
       const instruction = buildPremiumResponseSystemInstruction({
         userPrompt: 'Solo leveling upcoming movie update',
         mode: 'chat',
@@ -86,7 +86,6 @@ describe('Premium AI Response Experience', () => {
       expect(instruction).toContain('🔵 LATEST');
       expect(instruction).toContain('🔴 IMPORTANT');
       expect(instruction).toContain('⚪ UNKNOWN');
-      expect(instruction).toContain('Grammar & Hindi:');
       expect(instruction).toContain('November 29, 2026');
       expect(instruction).toContain('Never invent, guess, or fabricate image URLs');
       expect(instruction).toContain('Never prepend unsolicited greetings or AI self-introductions');
@@ -98,7 +97,7 @@ describe('Premium AI Response Experience', () => {
         mode: 'chat',
       });
 
-      expect(instruction).toContain('[RESPONSE LENGTH: SIMPLE / SHORT]');
+      expect(instruction).toContain('[RESPONSE LENGTH: SIMPLE / DIRECT]');
       expect(instruction).not.toContain('Grammar & Hindi:');
     });
   });

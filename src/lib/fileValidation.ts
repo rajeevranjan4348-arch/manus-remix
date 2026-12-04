@@ -424,10 +424,16 @@ export async function pickFilesNative(options: {
             ]
           : [
               {
-                description: 'Documents, Media & Code',
+                description: 'Documents, Spreadsheets, Presentations, Media & Code',
                 accept: {
-                  'text/*': ['.txt', '.md', '.csv', '.json', '.js', '.ts', '.tsx', '.py', '.java', '.html', '.css'],
+                  'text/*': ['.txt', '.md', '.csv', '.tsv', '.json', '.js', '.ts', '.tsx', '.py', '.java', '.html', '.css'],
                   'application/pdf': ['.pdf'],
+                  'application/msword': ['.doc'],
+                  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+                  'application/vnd.ms-excel': ['.xls'],
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+                  'application/vnd.ms-powerpoint': ['.ppt'],
+                  'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx'],
                   'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.gif'],
                 },
               },

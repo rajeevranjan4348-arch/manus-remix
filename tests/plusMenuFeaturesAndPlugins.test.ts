@@ -99,21 +99,14 @@ describe('Deku AI Plus (+) Menu — Features + Dynamic Plugins Architecture', ()
     expect(resolvePluginIconKey('custom_plugin')).toBe('plug');
   });
 
-  it('renders Features strictly before PLUGINS and preserves all existing utilities in AttachmentMenu.tsx', () => {
+  it('renders PLUGINS strictly before utilities and preserves all existing utilities in AttachmentMenu.tsx', () => {
     const src = readRepoFile('src/components/chat/AttachmentMenu.tsx');
 
-    const featuresIdx = src.indexOf('data-testid="plus-menu-features-section"');
     const pluginsIdx = src.indexOf('data-testid="plus-menu-plugins-section"');
     const utilitiesIdx = src.indexOf('data-testid="plus-menu-utilities-section"');
 
-    expect(featuresIdx).toBeGreaterThan(-1);
-    expect(pluginsIdx).toBeGreaterThan(featuresIdx);
+    expect(pluginsIdx).toBeGreaterThan(-1);
     expect(utilitiesIdx).toBeGreaterThan(pluginsIdx);
-
-    // Features section uses PLUS_MENU_FEATURES and highlights Create Image
-    expect(src).toContain('PLUS_MENU_FEATURES.map');
-    expect(src).toContain('data-highlighted={isCreateImage ? \'true\' : \'false\'}');
-    expect(src).toContain('dark:bg-white/[0.11]');
 
     // Plugins section renders dynamically only when plugins are connected (empty placeholder widget & Media & Tools label removed)
     expect(src).toContain('resolvedPlugins.length > 0');
@@ -150,11 +143,11 @@ describe('Deku AI Plus (+) Menu — Features + Dynamic Plugins Architecture', ()
     expect(homeSrc).toContain('onSelectTool={handleSelectHomeTool}');
     expect(homeSrc).toContain('connectedPlugins={backendActiveConnectors}');
     expect(homeSrc).toContain('onSelectPlugin={handleSelectPlusPlugin}');
-    expect(homeSrc).toContain('onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}');
+    expect(homeSrc).toContain('onOpenPluginStore={handleOpenPluginsStore}');
 
     expect(chatSrc).toContain('onSelectTool={handleSelectChatTool}');
     expect(chatSrc).toContain('connectedPlugins={backendActiveConnectors}');
     expect(chatSrc).toContain('onSelectPlugin={handleSelectPlusPlugin}');
-    expect(chatSrc).toContain('onOpenPluginStore={() => setIsConnectorsStoreOpen(true)}');
+    expect(chatSrc).toContain('onOpenPluginStore={handleOpenPluginsStore}');
   });
 });

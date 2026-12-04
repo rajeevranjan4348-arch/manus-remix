@@ -15,7 +15,7 @@ export function ManusLogo({
   onClick?: () => void;
 }) {
   const { model: activeModel } = useSelectedModel();
-  const resolvedBadgeLabel = badgeLabel || activeModel.shortBadge || 'Lite';
+  const resolvedBadgeLabel = badgeLabel || activeModel.shortBadge || 'Full Cowling';
   const resolvedBadgeTitle = badgeTitle || activeModel.name;
 
   const handleClick = (e: React.MouseEvent) => {

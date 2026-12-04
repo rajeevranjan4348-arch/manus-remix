@@ -13,6 +13,70 @@ import { getFirebaseAuthorizationHeader } from './firebaseAuthorization';
 export type TaskTag = 'Research' | 'Coding' | 'Analysis' | 'Design' | 'Writing' | 'Automation' | 'General';
 
 export const SESSION_TAGS_STORAGE_KEY = 'manus_session_tags';
+export const SESSION_PRIORITIES_STORAGE_KEY = 'manus_session_priorities';
+export const TASK_CATEGORIES_SUGGESTED_EVENT = 'manus_task_categories_suggested';
+
+export type TaskTaggingStage = 'pre_start' | 'post_completion';
+
+export const TASK_PRIORITY_LEVELS = ['High', 'Medium', 'Low'] as const;
+export type TaskPriority = (typeof TASK_PRIORITY_LEVELS)[number];
+
+export function normalizeTaskPriority(value: unknown, fallback: TaskPriority = 'Medium'): TaskPriority {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.trim().toLowerCase();
+  if (!cleaned) return fallback;
+  if (cleaned === 'high' || cleaned === 'urgent' || cleaned === 'p0' || cleaned === 'p1') return 'High';
+  if (cleaned === 'low' || cleaned === 'minor' || cleaned === 'p3') return 'Low';
+  if (cleaned === 'medium' || cleaned === 'med' || cleaned === 'normal' || cleaned === 'default' || cleaned === 'p2') {
+    return 'Medium';
+  }
+  return fallback;
+}
+
+export function getStoredSessionPriorities(): Record<string, TaskPriority> {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(SESSION_PRIORITIES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, TaskPriority> = {};
+    for (const [id, val] of Object.entries(parsed)) {
+      if (id && typeof val === 'string') {
+        out[id] = normalizeTaskPriority(val);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function getSessionPriority(taskId: string, fallback: TaskPriority = 'Medium'): TaskPriority {
+  if (!taskId) return fallback;
+  const stored = getStoredSessionPriorities();
+  return stored[taskId] || fallback;
+}
+
+export function saveSessionPriority(taskId: string, priority: TaskPriority | string): TaskPriority {
+  const normalized = normalizeTaskPriority(priority);
+  if (!taskId || typeof window === 'undefined' || typeof localStorage === 'undefined') {
+    return normalized;
+  }
+  try {
+    const existing = getStoredSessionPriorities();
+    existing[taskId] = normalized;
+    localStorage.setItem(SESSION_PRIORITIES_STORAGE_KEY, JSON.stringify(existing));
+    if (typeof window.dispatchEvent === 'function') {
+      const evt =
+        typeof CustomEvent === 'function'
+          ? new CustomEvent('manus_session_priority_updated', { detail: { taskId, priority: normalized } })
+          : ({ type: 'manus_session_priority_updated', detail: { taskId, priority: normalized } } as any);
+      window.dispatchEvent(evt);
+    }
+  } catch {}
+  return normalized;
+}
 
 export interface TagStyle {
   label: TaskTag;
@@ -29,6 +93,19 @@ export interface TaskTagAnalysisRequest {
   content?: string;
   messages?: Array<{ role: string; content: string }>;
   resultContext?: any;
+  stage?: TaskTaggingStage;
+  priority?: TaskPriority | string;
+  timeoutMs?: number;
+}
+
+export interface PreStartCategorySuggestion {
+  taskId?: string;
+  suggestedCategories: TaskTag[];
+  primaryCategory: TaskTag;
+  priority?: TaskPriority;
+  source: 'gemini' | 'fallback';
+  stage: 'pre_start';
+  suggestedAt: string;
 }
 
 export const TASK_TAG_STYLES: Record<TaskTag, TagStyle> = {
@@ -603,19 +680,43 @@ export function groupTasksByCategory<
 }
 
 const inFlightTagRequests = new Map<string, Promise<TaskTag[]>>();
+const inFlightPreStartSuggestions = new Map<string, Promise<PreStartCategorySuggestion>>();
 
 /**
  * Persists tags to localStorage, IndexedDB, and Blink DB for a given task ID.
  */
-async function persistTagsForSession(taskId: string, tags: TaskTag[]): Promise<void> {
+async function persistTagsForSession(
+  taskId: string,
+  tags: TaskTag[],
+  extraMetadata?: {
+    stage?: TaskTaggingStage;
+    source?: 'gemini' | 'fallback';
+    primaryCategory?: TaskTag;
+    priority?: TaskPriority;
+  }
+): Promise<void> {
   if (!taskId) return;
   saveSessionTags(taskId, tags);
+  if (extraMetadata?.priority) {
+    saveSessionPriority(taskId, extraMetadata.priority);
+  }
+
+  const nowIso = new Date().toISOString();
+  const primaryCategory = extraMetadata?.primaryCategory || tags[0] || 'General';
 
   try {
     await updateConversation(taskId, {
       metadata: {
         tags,
-        taggedAt: new Date().toISOString(),
+        suggestedCategories: tags,
+        primaryCategory,
+        ...(extraMetadata?.priority ? { priority: extraMetadata.priority } : {}),
+        taggedAt: nowIso,
+        ...(extraMetadata?.stage === 'pre_start'
+          ? { preTaggedAt: nowIso, categorySource: extraMetadata.source || 'fallback' }
+          : extraMetadata?.source
+            ? { categorySource: extraMetadata.source }
+            : {}),
       },
     });
   } catch {
@@ -627,11 +728,165 @@ async function persistTagsForSession(taskId: string, tags: TaskTag[]): Promise<v
     if (existingTask) {
       await (blink.db as any).tasks.update(taskId, {
         tags: JSON.stringify(tags),
+        ...(extraMetadata?.priority ? { priority: extraMetadata.priority } : {}),
       });
     }
   } catch {
     // Non-fatal if task is only stored in IndexedDB
   }
+}
+
+function dispatchCategorySuggestionEvent(suggestion: PreStartCategorySuggestion): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    const evt =
+      typeof CustomEvent === 'function'
+        ? new CustomEvent(TASK_CATEGORIES_SUGGESTED_EVENT, { detail: suggestion })
+        : ({ type: TASK_CATEGORIES_SUGGESTED_EVENT, detail: suggestion } as any);
+    window.dispatchEvent(evt);
+  } catch {
+    // Non-fatal in restricted test environments
+  }
+}
+
+/**
+ * Automated pre-start workflow: triggers the Gemini-based tagger (`/api/tag-task` with `stage: 'pre_start'`)
+ * to suggest categories for a task BEFORE execution starts, including user-assigned priority metadata
+ * (High, Medium, Low), with a bounded timeout and deterministic fallback.
+ */
+export async function suggestTaskCategoriesBeforeStart(
+  request: TaskTagAnalysisRequest
+): Promise<PreStartCategorySuggestion> {
+  const promptText = (request.prompt || request.title || '').trim();
+  const titleText = (request.title || '').trim();
+  const contentText =
+    typeof request.content === 'string'
+      ? request.content.trim()
+      : typeof request.resultContext?.content === 'string'
+        ? request.resultContext.content.trim()
+        : '';
+  const priority =
+    request.priority !== undefined ? normalizeTaskPriority(request.priority) : undefined;
+
+  if (!promptText && !titleText && !contentText && (!request.messages || request.messages.length === 0)) {
+    const emptySuggestion: PreStartCategorySuggestion = {
+      taskId: request.id,
+      suggestedCategories: ['General'],
+      primaryCategory: 'General',
+      ...(priority ? { priority } : {}),
+      source: 'fallback',
+      stage: 'pre_start',
+      suggestedAt: new Date().toISOString(),
+    };
+    return emptySuggestion;
+  }
+
+  const dedupeKey = `pre_start::${priority || 'none'}::${request.id || `${titleText.slice(0, 60)}::${promptText.slice(0, 100)}`}`;
+  const existing = inFlightPreStartSuggestions.get(dedupeKey);
+  if (existing) {
+    return existing;
+  }
+
+  const timeoutMs = Math.max(150, request.timeoutMs ?? 2_500);
+
+  const runPreStart = async (): Promise<PreStartCategorySuggestion> => {
+    let resolvedTags: TaskTag[] | null = null;
+    let source: 'gemini' | 'fallback' = 'fallback';
+
+    if (typeof fetch === 'function') {
+      let controller: AbortController | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const authorization = await getFirebaseAuthorizationHeader();
+        if (authorization) {
+          controller = typeof AbortController === 'function' ? new AbortController() : undefined;
+          if (controller) {
+            timer = setTimeout(() => controller?.abort(), timeoutMs);
+          }
+
+          const response = await fetch('/api/tag-task', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              Authorization: authorization,
+            },
+            body: JSON.stringify({
+              sessionId: request.id,
+              title: titleText || undefined,
+              prompt: promptText,
+              content: contentText ? contentText.slice(0, 4000) : undefined,
+              messages: Array.isArray(request.messages) ? request.messages.slice(-12) : undefined,
+              stage: 'pre_start',
+              ...(priority ? { priority } : {}),
+            }),
+            ...(controller ? { signal: controller.signal } : {}),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            const rawTags =
+              Array.isArray(data?.suggestedCategories) && data.suggestedCategories.length > 0
+                ? data.suggestedCategories
+                : Array.isArray(data?.tags) && data.tags.length > 0
+                  ? data.tags
+                  : null;
+            if (rawTags) {
+              resolvedTags = normalizeClientTaskTags(rawTags, `${titleText} ${promptText}`.trim(), {
+                content: contentText,
+                ...(typeof request.resultContext === 'object' ? request.resultContext : {}),
+              });
+              source = data?.source === 'gemini' ? 'gemini' : 'fallback';
+            }
+          }
+        }
+      } catch {
+        // Resilient fallback to local classifier when offline, timed out, or unauthenticated
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    if (!resolvedTags || resolvedTags.length === 0) {
+      resolvedTags = classifyTaskTags(`${titleText} ${promptText}`.trim(), {
+        content: contentText,
+        messages: request.messages,
+        ...(typeof request.resultContext === 'object' ? request.resultContext : {}),
+      });
+      source = 'fallback';
+    }
+
+    const suggestion: PreStartCategorySuggestion = {
+      taskId: request.id,
+      suggestedCategories: resolvedTags,
+      primaryCategory: resolvedTags[0] || 'General',
+      ...(priority ? { priority } : {}),
+      source,
+      stage: 'pre_start',
+      suggestedAt: new Date().toISOString(),
+    };
+
+    if (request.id) {
+      await persistTagsForSession(request.id, resolvedTags, {
+        stage: 'pre_start',
+        source,
+        primaryCategory: suggestion.primaryCategory,
+        priority,
+      });
+    }
+
+    dispatchCategorySuggestionEvent(suggestion);
+    return suggestion;
+  };
+
+  const promise = runPreStart().finally(() => {
+    inFlightPreStartSuggestions.delete(dedupeKey);
+  });
+
+  inFlightPreStartSuggestions.set(dedupeKey, promise);
+  return promise;
 }
 
 /**
@@ -653,7 +908,10 @@ export async function analyzeTaskTagsWithGemini(
     return ['General'];
   }
 
-  const dedupeKey = request.id || `${promptText.slice(0, 80)}::${contentText.slice(0, 80)}`;
+  const stage: TaskTaggingStage = request.stage === 'pre_start' ? 'pre_start' : 'post_completion';
+  const priority =
+    request.priority !== undefined ? normalizeTaskPriority(request.priority) : undefined;
+  const dedupeKey = `${stage}::${priority || 'none'}::${request.id || `${promptText.slice(0, 80)}::${contentText.slice(0, 80)}`}`;
   const existingInFlight = inFlightTagRequests.get(dedupeKey);
   if (existingInFlight) {
     return existingInFlight;
@@ -661,11 +919,19 @@ export async function analyzeTaskTagsWithGemini(
 
   const runAnalysis = async (): Promise<TaskTag[]> => {
     let resolvedTags: TaskTag[] | null = null;
+    let source: 'gemini' | 'fallback' = 'fallback';
 
     if (typeof fetch === 'function') {
+      let controller: AbortController | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const authorization = await getFirebaseAuthorizationHeader();
         if (authorization) {
+          if (typeof request.timeoutMs === 'number' && request.timeoutMs > 0 && typeof AbortController === 'function') {
+            controller = new AbortController();
+            timer = setTimeout(() => controller?.abort(), request.timeoutMs);
+          }
+
           const response = await fetch('/api/tag-task', {
             method: 'POST',
             headers: {
@@ -679,7 +945,10 @@ export async function analyzeTaskTagsWithGemini(
               prompt: promptText,
               content: contentText.slice(0, 4000),
               messages: Array.isArray(request.messages) ? request.messages.slice(-12) : undefined,
+              ...(request.stage ? { stage: request.stage } : {}),
+              ...(priority ? { priority } : {}),
             }),
+            ...(controller ? { signal: controller.signal } : {}),
           });
 
           if (response.ok) {
@@ -689,11 +958,16 @@ export async function analyzeTaskTagsWithGemini(
                 content: contentText,
                 ...(typeof request.resultContext === 'object' ? request.resultContext : {}),
               });
+              source = data?.source === 'gemini' ? 'gemini' : 'fallback';
             }
           }
         }
       } catch {
         // Resilient fallback to local classifier when offline or during unit tests
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
       }
     }
 
@@ -703,10 +977,16 @@ export async function analyzeTaskTagsWithGemini(
         messages: request.messages,
         ...(typeof request.resultContext === 'object' ? request.resultContext : {}),
       });
+      source = 'fallback';
     }
 
     if (request.id) {
-      await persistTagsForSession(request.id, resolvedTags);
+      await persistTagsForSession(request.id, resolvedTags, {
+        stage,
+        source,
+        primaryCategory: resolvedTags[0] || 'General',
+        priority,
+      });
     }
 
     return resolvedTags;
@@ -852,12 +1132,18 @@ export async function tagTaskAfterCompletion(
 ): Promise<TaskTag[]> {
   if (!taskId) return ['General'];
 
+  const priority =
+    resultContext?.priority !== undefined
+      ? normalizeTaskPriority(resultContext.priority)
+      : getStoredSessionPriorities()[taskId];
+
   const tags = await analyzeTaskTagsWithGemini({
     id: taskId,
     prompt,
     content: typeof resultContext?.content === 'string' ? resultContext.content : undefined,
     messages: Array.isArray(resultContext?.messages) ? resultContext.messages : undefined,
     resultContext,
+    ...(priority ? { priority } : {}),
   });
 
   if (typeof window !== 'undefined') {

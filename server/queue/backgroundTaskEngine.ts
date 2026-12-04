@@ -29,6 +29,15 @@ import {
   type PersistenceMode,
 } from '../sandbox/durableStore';
 import { defaultLiveSyncHub, type LiveSyncHub } from '../realtime/liveSyncHub';
+import {
+  categorizeSessionWithGemini,
+  classifySessionCategoriesFallback,
+  normalizeTaskPriorityLevel,
+  type SessionCategorizationOptions,
+  type SessionCategorizationResult,
+  type TaskCategory,
+  type TaskPriorityLevel,
+} from '../geminiService';
 
 export type BackgroundTaskStatus =
   | 'queued'
@@ -52,6 +61,24 @@ export type BackgroundTaskPhase =
   | 'cancelled';
 
 export type BackgroundTaskPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type BackgroundTaskPriorityInput = BackgroundTaskPriority | TaskPriorityLevel | 'medium';
+
+export function resolveBackgroundTaskPriority(input?: BackgroundTaskPriorityInput | string): {
+  priority: BackgroundTaskPriority;
+  priorityLevel: TaskPriorityLevel;
+} {
+  const cleaned = typeof input === 'string' ? input.trim().toLowerCase() : '';
+  if (cleaned === 'urgent') {
+    return { priority: 'urgent', priorityLevel: 'High' };
+  }
+  if (cleaned === 'high') {
+    return { priority: 'high', priorityLevel: 'High' };
+  }
+  if (cleaned === 'low') {
+    return { priority: 'low', priorityLevel: 'Low' };
+  }
+  return { priority: 'normal', priorityLevel: 'Medium' };
+}
 
 export type BackgroundTaskType =
   | 'research'
@@ -290,12 +317,18 @@ export class DefaultExternalWorkerDispatcher implements ExternalWorkerDispatcher
   }
 }
 
+export type PreStartTaskCategorizer = (
+  options: SessionCategorizationOptions,
+) => Promise<SessionCategorizationResult>;
+
 export interface BackgroundTaskEngineOptions {
   store?: DurableCollectionStore;
   auditStore?: DurableExecutionStore;
   permissions?: PermissionsGatewayService;
   dispatcher?: ExternalWorkerDispatcher;
   syncHub?: LiveSyncHub;
+  categorizer?: PreStartTaskCategorizer;
+  preTagTimeoutMs?: number;
   maxConcurrentPerUser?: number;
   defaultLeaseMs?: number;
   defaultTimeoutMs?: number;
@@ -310,6 +343,8 @@ export class BackgroundTaskEngine {
   private readonly permissions: PermissionsGatewayService;
   private readonly dispatcher: ExternalWorkerDispatcher;
   private readonly syncHub: LiveSyncHub;
+  private readonly categorizer: PreStartTaskCategorizer;
+  private readonly preTagTimeoutMs: number;
   private readonly maxConcurrentPerUser: number;
   private readonly defaultLeaseMs: number;
   private readonly defaultTimeoutMs: number;
@@ -323,12 +358,66 @@ export class BackgroundTaskEngine {
     this.permissions = options?.permissions ?? permissionsGateway;
     this.dispatcher = options?.dispatcher ?? new DefaultExternalWorkerDispatcher();
     this.syncHub = options?.syncHub ?? defaultLiveSyncHub;
+    this.categorizer = options?.categorizer ?? categorizeSessionWithGemini;
+    this.preTagTimeoutMs = Math.max(100, options?.preTagTimeoutMs ?? 2_500);
     this.maxConcurrentPerUser = Math.max(1, options?.maxConcurrentPerUser ?? 3);
     this.defaultLeaseMs = Math.max(5_000, options?.defaultLeaseMs ?? 60_000);
     this.defaultTimeoutMs = Math.max(5_000, options?.defaultTimeoutMs ?? 15 * 60_000);
     this.defaultMaxAttempts = Math.max(1, options?.defaultMaxAttempts ?? 3);
     this.defaultBaseBackoffMs = Math.max(100, options?.defaultBaseBackoffMs ?? 2_000);
     this.explicitWorkerSecret = options?.workerSecret;
+  }
+
+  private async suggestCategoriesBeforeStart(input: {
+    sessionId: string;
+    title: string;
+    prompt: string;
+    priority?: TaskPriorityLevel;
+  }): Promise<SessionCategorizationResult> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Pre-start categorization timed out after ${this.preTagTimeoutMs}ms`));
+        }, this.preTagTimeoutMs);
+      });
+
+      const result = await Promise.race([
+        this.categorizer({
+          sessionId: input.sessionId,
+          title: input.title,
+          prompt: input.prompt,
+          stage: 'pre_start',
+          ...(input.priority ? { priority: input.priority } : {}),
+        }),
+        timeoutPromise,
+      ]);
+
+      if (result && Array.isArray(result.tags) && result.tags.length > 0) {
+        return {
+          tags: result.tags,
+          primaryCategory: result.primaryCategory || result.tags[0] || 'General',
+          source: result.source === 'gemini' ? 'gemini' : 'fallback',
+          stage: 'pre_start',
+          ...(input.priority ? { priority: input.priority } : {}),
+        };
+      }
+    } catch {
+      // Non-fatal: fall back to deterministic local classifier so task creation never blocks or fails
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+
+    const fallbackTags = classifySessionCategoriesFallback(`${input.title} ${input.prompt}`, '');
+    return {
+      tags: fallbackTags,
+      primaryCategory: fallbackTags[0] || 'General',
+      source: 'fallback',
+      stage: 'pre_start',
+      ...(input.priority ? { priority: input.priority } : {}),
+    };
   }
 
   public getHealth(ctx?: DurableRequestContext): {
@@ -367,7 +456,8 @@ export class BackgroundTaskEngine {
   }
 
   /**
-   * Create & durably persist a background task with idempotency deduplication and optional external worker dispatch.
+   * Create & durably persist a background task with automated Gemini pre-start category suggestion,
+   * idempotency deduplication, and optional external worker dispatch.
    */
   public async enqueueTask(
     ctx: DurableRequestContext,
@@ -375,7 +465,7 @@ export class BackgroundTaskEngine {
       title: string;
       prompt: string;
       type?: BackgroundTaskType;
-      priority?: BackgroundTaskPriority;
+      priority?: BackgroundTaskPriorityInput;
       payload?: Record<string, unknown>;
       idempotencyKey?: string;
       scheduleId?: string;
@@ -383,8 +473,17 @@ export class BackgroundTaskEngine {
       timeoutMs?: number;
       baseBackoffMs?: number;
       skipDispatch?: boolean;
+      skipPreTagging?: boolean;
     },
-  ): Promise<{ task: BackgroundTaskRecord; deduplicated: boolean; dispatch?: ExternalWorkerDispatchResult }> {
+  ): Promise<{
+    task: BackgroundTaskRecord;
+    deduplicated: boolean;
+    dispatch?: ExternalWorkerDispatchResult;
+    suggestedCategories?: TaskCategory[];
+    primaryCategory?: TaskCategory;
+    categorySource?: 'gemini' | 'fallback';
+    priorityLevel: TaskPriorityLevel;
+  }> {
     const title = (input.title || '').trim().slice(0, 180);
     const prompt = (input.prompt || '').trim().slice(0, 20_000);
     if (!title || !prompt) {
@@ -398,16 +497,62 @@ export class BackgroundTaskEngine {
       if (existingRef?.taskId) {
         const existingTask = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, existingRef.taskId);
         if (existingTask) {
-          return { task: existingTask, deduplicated: true };
+          const existingPayload = existingTask.payload || {};
+          const existingSuggested = Array.isArray(existingPayload.suggestedCategories)
+            ? (existingPayload.suggestedCategories as TaskCategory[])
+            : undefined;
+          const existingPrimary =
+            typeof existingPayload.primaryCategory === 'string'
+              ? (existingPayload.primaryCategory as TaskCategory)
+              : undefined;
+          const existingSource =
+            existingPayload.categorySource === 'gemini' || existingPayload.categorySource === 'fallback'
+              ? existingPayload.categorySource
+              : undefined;
+          const existingPriorityLevel =
+            normalizeTaskPriorityLevel(existingPayload.priorityLevel) ||
+            resolveBackgroundTaskPriority(existingTask.priority).priorityLevel;
+          return {
+            task: existingTask,
+            deduplicated: true,
+            suggestedCategories: existingSuggested,
+            primaryCategory: existingPrimary,
+            categorySource: existingSource,
+            priorityLevel: existingPriorityLevel,
+          };
         }
       }
     }
 
-    const priority: BackgroundTaskPriority =
-      input.priority && PRIORITY_SCORES[input.priority] ? input.priority : 'normal';
+    const { priority, priorityLevel } = resolveBackgroundTaskPriority(input.priority);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const taskId = `task_${nowMs}_${crypto.randomBytes(5).toString('hex')}`;
+
+    // Automatically trigger Gemini-based category suggestion (including priority metadata) before persisting/starting the task
+    const preStartCategorization = input.skipPreTagging
+      ? undefined
+      : await this.suggestCategoriesBeforeStart({
+          sessionId: taskId,
+          title,
+          prompt,
+          priority: priorityLevel,
+        });
+
+    const basePayload = input.payload && typeof input.payload === 'object' ? { ...input.payload } : {};
+    const enrichedPayload: Record<string, unknown> = preStartCategorization
+      ? {
+          ...basePayload,
+          priorityLevel,
+          suggestedCategories: preStartCategorization.tags,
+          primaryCategory: preStartCategorization.primaryCategory,
+          categorySource: preStartCategorization.source,
+          preTaggedAt: nowIso,
+        }
+      : {
+          ...basePayload,
+          priorityLevel,
+        };
 
     const task: BackgroundTaskRecord = {
       taskId,
@@ -415,7 +560,7 @@ export class BackgroundTaskEngine {
       type: input.type || 'general',
       title,
       prompt,
-      payload: input.payload && typeof input.payload === 'object' ? input.payload : {},
+      payload: enrichedPayload,
       status: 'queued',
       phase: 'queued',
       priority,
@@ -435,8 +580,21 @@ export class BackgroundTaskEngine {
         {
           timestamp: nowIso,
           event: 'queued',
-          message: `Task queued with priority '${priority}'.`,
+          message: preStartCategorization
+            ? `Task queued with priority '${priorityLevel}' (suggested categories: ${preStartCategorization.tags.join(', ')}).`
+            : `Task queued with priority '${priorityLevel}'.`,
           phase: 'queued',
+          metadata: {
+            priorityLevel,
+            ...(preStartCategorization
+              ? {
+                  suggestedCategories: preStartCategorization.tags,
+                  primaryCategory: preStartCategorization.primaryCategory,
+                  categorySource: preStartCategorization.source,
+                  stage: 'pre_start',
+                }
+              : {}),
+          },
         },
       ],
     };
@@ -478,7 +636,15 @@ export class BackgroundTaskEngine {
         category: 'background_task',
         resourceId: taskId,
         status: 'succeeded',
-        details: { type: task.type, priority: task.priority, scheduleId: task.scheduleId || null },
+        details: {
+          type: task.type,
+          priority: task.priority,
+          priorityLevel,
+          scheduleId: task.scheduleId || null,
+          suggestedCategories: preStartCategorization?.tags || [],
+          primaryCategory: preStartCategorization?.primaryCategory || null,
+          categorySource: preStartCategorization?.source || null,
+        },
       },
       this.auditStore,
     );
@@ -486,16 +652,33 @@ export class BackgroundTaskEngine {
     await this.syncHub.publish(ctx, {
       type: 'task:queued',
       title: `Queued: ${task.title}`,
-      message: `Background task queued (${task.priority} priority).`,
+      message: `Background task queued (${priorityLevel} priority).`,
       resourceId: task.taskId,
       taskId: task.taskId,
       scheduleId: task.scheduleId,
       severity: 'info',
       notifyUser: false,
-      data: { status: task.status, phase: task.phase, progress: task.progress, priority: task.priority },
+      data: {
+        status: task.status,
+        phase: task.phase,
+        progress: task.progress,
+        priority: task.priority,
+        priorityLevel,
+        suggestedCategories: preStartCategorization?.tags,
+        primaryCategory: preStartCategorization?.primaryCategory,
+        categorySource: preStartCategorization?.source,
+      },
     });
 
-    return { task, deduplicated: false, dispatch: dispatchResult };
+    return {
+      task,
+      deduplicated: false,
+      dispatch: dispatchResult,
+      suggestedCategories: preStartCategorization?.tags,
+      primaryCategory: preStartCategorization?.primaryCategory,
+      categorySource: preStartCategorization?.source,
+      priorityLevel,
+    };
   }
 
   public async getTask(ctx: DurableRequestContext, taskId: string): Promise<BackgroundTaskRecord | null> {

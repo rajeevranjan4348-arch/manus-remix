@@ -1,6 +1,6 @@
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
 import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
-import { categorizeSessionWithGemini } from '../../server/geminiService';
+import { categorizeSessionWithGemini, normalizeTaskPriorityLevel } from '../../server/geminiService';
 import { verifyBearerToken } from '../../src/middleware/auth';
 
 const jsonResponse = (data: unknown, status = 200, extraHeaders: Record<string, string> = {}) =>
@@ -49,6 +49,9 @@ export default async (req: Request) => {
   const body = parsed.value as Record<string, unknown>;
 
   try {
+    const requestStage = body.stage === 'pre_start' ? 'pre_start' : 'post_completion';
+    const requestPriority = normalizeTaskPriorityLevel(body.priority);
+
     if (Array.isArray(body.sessions)) {
       const batchEntries = body.sessions.slice(0, 25);
       const results: Record<string, string[]> = Object.create(null);
@@ -67,11 +70,13 @@ export default async (req: Request) => {
                   content: safeText(message?.content, 500) || '',
                 }))
               : undefined,
+            stage: entry?.stage === 'pre_start' ? 'pre_start' : requestStage,
+            priority: normalizeTaskPriorityLevel(entry?.priority, requestPriority),
           });
           results[sessionId] = categorized.tags;
         }),
       );
-      return jsonResponse({ results });
+      return jsonResponse({ results, stage: requestStage });
     }
 
     const title = safeText(body.title, 300) || '';
@@ -94,12 +99,17 @@ export default async (req: Request) => {
       prompt,
       content,
       messages,
+      stage: requestStage,
+      priority: requestPriority,
     });
 
     return jsonResponse({
       tags: categorized.tags,
+      suggestedCategories: categorized.tags,
       primaryCategory: categorized.primaryCategory,
       source: categorized.source,
+      stage: categorized.stage,
+      ...(categorized.priority ? { priority: categorized.priority } : {}),
     });
   } catch {
     return jsonResponse({ error: 'Failed to categorize task session', tags: [] }, 500);

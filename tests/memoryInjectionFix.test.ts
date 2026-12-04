@@ -230,7 +230,8 @@ describe('Deku AI — Global Branding Verification', () => {
     expect(readRepoFile('netlify/functions/web-search.ts')).not.toContain('manus.local');
 
     expect(readRepoFile('src/components/layout/Logo.tsx')).toContain('>deku<');
-    expect(readRepoFile('src/components/layout/Topbar.tsx')).toContain('Deku 1.6 Lite');
-    expect(readRepoFile('src/components/layout/Topbar.tsx')).toContain('Deku 1.6 Max');
+    expect(readRepoFile('src/components/layout/Topbar.tsx')).toContain('MODEL_CATALOG');
+    expect(readRepoFile('src/lib/modelCatalog.ts')).toContain('Full Cowling');
+    expect(readRepoFile('src/lib/modelCatalog.ts')).toContain('Faux 100%');
   });
 });

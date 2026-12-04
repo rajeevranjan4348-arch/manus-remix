@@ -37,12 +37,10 @@ import {
   readCurrentAttachmentMenuViewportMetrics,
   type AttachmentMenuViewportMetrics,
 } from '@/lib/attachmentMenuLayout';
-import { ToolMenuIcon } from './FloatingToolsMenu';
 import type { ChatToolId, ChatToolRuntimeState } from '@/lib/toolRegistry';
 import { useActiveConnectors, type ActiveConnector } from '@/lib/activeConnectors';
 import { CONNECTOR_CATALOG } from '../connectors/ConnectorsStorePanel';
 import {
-  PLUS_MENU_FEATURES,
   resolveConnectedPlugins,
   type ConnectedPluginEntry,
   type PluginIconKey,
@@ -144,8 +142,6 @@ export interface AttachmentMenuProps {
 export function AttachmentMenu({
   onFileSelect,
   onFilesSelect,
-  isThinkHarder,
-  onToggleThinkHarder,
   onTogglePlugin,
   onSendMessageToChat,
   conversationMessages,
@@ -153,11 +149,6 @@ export function AttachmentMenu({
   onVoiceExchangeComplete,
   onOpenGoogleDrivePicker,
   onOpenConnectors,
-  onSelectTool,
-  activeToolId = null,
-  isDeepResearchMode = false,
-  isStudyMode = false,
-  toolStates,
   connectedPlugins,
   activeConnectorTags = [],
   onSelectPlugin,
@@ -303,31 +294,6 @@ export function AttachmentMenu({
     e.target.value = '';
   };
 
-  const isFeatureSelected = (toolId: ChatToolId): boolean => {
-    if (toolId === 'thinking') return isThinkHarder || activeToolId === 'thinking';
-    if (toolId === 'deep_research') return isDeepResearchMode || activeToolId === 'deep_research';
-    if (toolId === 'study') return isStudyMode || activeToolId === 'study';
-    return activeToolId === toolId;
-  };
-
-  const handleFeatureSelect = (toolId: ChatToolId) => {
-    setIsOpen(false);
-    if (onSelectTool) {
-      onSelectTool(toolId);
-      return;
-    }
-    if (toolId === 'thinking') {
-      onToggleThinkHarder();
-      if (!isThinkHarder) {
-        toast.success('Thinking mode enabled');
-      } else {
-        toast.info('Thinking mode disabled');
-      }
-      return;
-    }
-    toast.info(`Opening ${PLUS_MENU_FEATURES.find((f) => f.id === toolId)?.label ?? toolId}...`);
-  };
-
   const handlePluginTap = (entry: ConnectedPluginEntry) => {
     setIsOpen(false);
     if (onSelectPlugin) {
@@ -421,65 +387,9 @@ export function AttachmentMenu({
             onTouchMove={(e) => e.stopPropagation()}
             className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] custom-scrollbar"
           >
-            {/* SECTION 1: FEATURES — Exact 6 built-in features always at the TOP matching reference screenshot */}
-            <div data-testid="plus-menu-features-section" className="flex flex-col gap-1.5">
-              <div className="px-3.5 pt-1.5 pb-1">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#777777] dark:text-[#9AA0A6]">
-                  FEATURES
-                </span>
-              </div>
-
-              {PLUS_MENU_FEATURES.map((feature) => {
-                const selected = isFeatureSelected(feature.id);
-                const runtimeStatus = toolStates?.[feature.id]?.status;
-                const isRunning = runtimeStatus === 'running';
-                const isCreateImage = feature.highlighted;
-
-                return (
-                  <button
-                    key={feature.id}
-                    type="button"
-                    data-testid={`plus-menu-feature-${feature.id}`}
-                    data-highlighted={isCreateImage ? 'true' : 'false'}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleFeatureSelect(feature.id);
-                    }}
-                    className={cn(
-                      'w-full shrink-0 touch-manipulation flex items-center justify-between gap-4 px-4 py-3 text-left transition-all duration-150 cursor-pointer active:scale-[0.985]',
-                      isCreateImage
-                        ? selected
-                          ? 'rounded-full bg-[#EAEAEA] dark:bg-white/[0.16] ring-1 ring-black/10 dark:ring-white/20'
-                          : 'rounded-full bg-[#F2F2F2] dark:bg-white/[0.11] hover:bg-[#EAEAEA] dark:hover:bg-white/[0.15]'
-                        : selected
-                          ? 'rounded-[18px] bg-[#F2F2F2] dark:bg-white/[0.10]'
-                          : 'rounded-[18px] hover:bg-[#F5F5F5] dark:hover:bg-white/[0.06]'
-                    )}
-                  >
-                    <div className="flex items-center gap-4 min-w-0">
-                      <ToolMenuIcon toolId={feature.id} />
-                      <span className="truncate text-[16px] font-semibold tracking-[-0.01em] text-[#111111] dark:text-[#F5F5F5]">
-                        {feature.label}
-                      </span>
-                    </div>
-
-                    {isRunning ? (
-                      <span className="inline-flex h-2 w-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
-                    ) : selected ? (
-                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#111111] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:text-[#111111] shrink-0">
-                        <Check size={12} strokeWidth={3} />
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* SECTION 2: PLUGINS — Dynamic connected plugins immediately below built-in features (shown only when connected) */}
+            {/* SECTION 1: PLUGINS — Dynamic connected plugins (shown only when connected) */}
             {resolvedPlugins.length > 0 && (
               <>
-                <div className="my-2.5 mx-1.5 border-t border-[#E6E6E6] dark:border-white/[0.08]" role="separator" />
                 <div data-testid="plus-menu-plugins-section" className="flex flex-col gap-1">
                   <div className="px-2.5 pt-0.5 pb-1">
                     <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#777777] dark:text-[#9AA0A6]">
@@ -542,13 +452,12 @@ export function AttachmentMenu({
                     );
                   })}
                 </div>
+                {/* Subtle Section Divider */}
+                <div className="my-2.5 mx-1.5 border-t border-[#E6E6E6] dark:border-white/[0.08]" role="separator" />
               </>
             )}
 
-            {/* Subtle Section Divider */}
-            <div className="my-2.5 mx-1.5 border-t border-[#E6E6E6] dark:border-white/[0.08]" role="separator" />
-
-            {/* SECTION 3: EXISTING UTILITIES — Camera, Live Screen Share, Live Transcribe, Photos, Files, Voice Call & Connectors */}
+            {/* SECTION 2: UTILITIES — Camera, Live Screen Share, Live Transcribe, Photos, Files, Voice Call & Connectors */}
             <div data-testid="plus-menu-utilities-section" className="flex flex-col gap-0.5">
 
               {/* Voice Call Option */}

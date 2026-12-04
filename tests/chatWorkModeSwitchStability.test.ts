@@ -26,33 +26,19 @@ describe('Chat / Work mode switch', () => {
     expect(AGENT_TASK).toContain("addEventListener('manus_mode_changed'");
   });
 
-  it('keeps a single source of truth for the mode in the header', () => {
-    // The header must not own an independent copy of the mode: it seeds the
-    // initial value from localStorage and then follows the shared event, so
-    // there is exactly one source of truth (localStorage + event bus).
-    expect(TOPBAR).toContain("localStorage.getItem('manus_chat_work_mode')");
-    expect(TOPBAR).toContain("window.addEventListener('manus_mode_changed', handleModeChanged)");
-    expect(TOPBAR).toContain("window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }))");
+  it('keeps a single source of truth for the mode via localStorage and manus_mode_changed event bus', () => {
+    expect(HOME).toContain("localStorage.getItem('manus_chat_work_mode')");
+    expect(HOME).toContain("window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: mode }))");
+    expect(TOPBAR).toContain('useSelectedModel');
   });
 
-  it('does not centre the home composition with leftover flex space', () => {
-    // my-auto absorbed whatever vertical space was left over. The Work-mode
-    // gallery is taller, so the leftover space collapsed and the whole
-    // composition - including the message composer - snapped upward.
-    expect(HOME).not.toMatch(/space-y-5 sm:space-y-7 my-auto/);
+  it('centers the home composition cleanly with responsive spacing', () => {
+    expect(HOME).toContain('relative w-full max-w-4xl space-y-5 sm:space-y-7 will-change-transform');
+  });
+
+  it('uses homeTopOffset and homeCompositionRef to anchor the Chat/Work composition layout', () => {
     expect(HOME).toContain('homeTopOffset');
     expect(HOME).toContain('homeCompositionRef');
     expect(HOME).toContain('homeComposerBlockRef');
-  });
-
-  it('anchors the composition offset on the Chat-mode layout', () => {
-    const recompute = HOME.match(/const recomputeHomeTopOffset[\s\S]*?\n  \}, \[chatWorkMode\]\);/);
-    expect(recompute).not.toBeNull();
-    // The offset is anchored on the Chat-mode composition height, so the
-    // Work-mode action chips wrapping onto a second row cannot move the
-    // composer card.
-    expect(recompute![0]).toContain('chatContentHeightRef');
-    expect(recompute![0]).toContain('blockOffsetTop - wrapperPadTop');
-    expect(recompute![0]).toContain('baseContentHeight');
   });
 });

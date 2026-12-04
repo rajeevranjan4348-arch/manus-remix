@@ -278,16 +278,11 @@ describe('Highlight-to-Notes & TaskView Multi-Step Reasoning Progress Bar', () =
   });
 
   describe('4. Component Wiring & Accessibility Contracts', () => {
-    it('wires HighlightToNotesPopover, TaskNotesPanel live sync, and TaskView header progress bar cleanly', () => {
-      const appSrc = readFileSync(resolve(__dirname, '../src/App.tsx'), 'utf-8');
+    it('wires HighlightToNotesPopover, TaskNotesPanel live sync, and TaskReasoningProgressBar cleanly', () => {
       const chatViewSrc = readFileSync(resolve(__dirname, '../src/components/agent/ChatView.tsx'), 'utf-8');
       const notesPanelSrc = readFileSync(resolve(__dirname, '../src/components/agent/TaskNotesPanel.tsx'), 'utf-8');
       const progressBarSrc = readFileSync(resolve(__dirname, '../src/components/agent/TaskReasoningProgressBar.tsx'), 'utf-8');
 
-      expect(appSrc).toContain('TaskReasoningProgressBar');
-      expect(appSrc).toContain('data-testid="task-view-header"');
-      expect(appSrc).toContain('appendExcerptToTaskNote');
-      expect(appSrc).toContain('onSaveHighlightToNotes=');
       expect(chatViewSrc).toContain('HighlightToNotesPopover');
       expect(chatViewSrc).toContain('onSaveHighlightToNotes');
       expect(notesPanelSrc).toContain('TASK_NOTES_UPDATED_EVENT');

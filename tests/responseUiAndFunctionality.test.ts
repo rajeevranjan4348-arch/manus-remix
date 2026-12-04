@@ -121,15 +121,11 @@ describe('Response UI & Functionality Fixes (Global Audit)', () => {
       expect(backend).toContain('modelId: chunk?.modelVersion');
       expect(backend).toContain('responseMetadataTracker.observe');
       expect(backend).toContain('options.onResponseMetadata?.(responseMetadata)');
-      expect(netlify).toContain("type: 'response-metadata'");
-      expect(netlify).toContain('responseModelTracker.observe');
-      expect(vite).toContain("type: 'response-metadata'");
-      expect(streamAdapter).toContain("emitWindowEvent('manus_stream_metadata'");
-      expect(hook).toContain("window.addEventListener('manus_stream_metadata'");
-      expect(hook).toContain('metadata: assistantMsg.metadata');
-      expect(chatView).toContain('formatResponseModelMetadata(msg.metadata?.responseModel)');
-      expect(myAIChat).toContain('formatResponseModelMetadata(msg.responseModel)');
-      expect(myAIChat).toContain("parsed.type === 'response-metadata'");
+      expect(netlify).toContain('sanitizeExecutionMetadata');
+      expect(vite).toContain('sanitizeExecutionMetadata');
+      expect(streamAdapter).toContain('parseBackendExecutionMetadata');
+      expect(hook).toContain('modelExecutionStore.bindRequestToMessage');
+      expect(hook).toContain('executionMetadata: verifiedExecutionMetadata');
     });
 
     it('does not trigger live web search for model identity questions', () => {

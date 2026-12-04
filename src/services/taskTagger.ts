@@ -8,16 +8,36 @@
 
 import {
   analyzeTaskTagsWithGemini,
+  getSessionPriority,
+  normalizeTaskPriority,
+  saveSessionPriority,
+  suggestTaskCategoriesBeforeStart,
   tagTaskAfterCompletion,
+  TASK_CATEGORIES_SUGGESTED_EVENT,
+  TASK_PRIORITY_LEVELS,
   TaskTag,
+  type PreStartCategorySuggestion,
+  type TaskPriority,
 } from '@/lib/taskTaggingService';
 
-export type { TaskTag };
+export type { TaskTag, TaskPriority, PreStartCategorySuggestion };
+export {
+  suggestTaskCategoriesBeforeStart,
+  TASK_CATEGORIES_SUGGESTED_EVENT,
+  TASK_PRIORITY_LEVELS,
+  normalizeTaskPriority,
+  saveSessionPriority,
+  getSessionPriority,
+};
 
 /**
- * Analyzes the completed task's prompt and content using the Gemini API to determine relevant tags.
+ * Analyzes the task's prompt and content using the Gemini API to determine relevant tags.
  */
-export async function tagTaskWithAI(prompt: string, content?: string): Promise<TaskTag[]> {
+export async function tagTaskWithAI(
+  prompt: string,
+  content?: string,
+  priority?: TaskPriority | string
+): Promise<TaskTag[]> {
   if ((!prompt || typeof prompt !== 'string') && (!content || typeof content !== 'string')) {
     return ['General'];
   }
@@ -25,6 +45,25 @@ export async function tagTaskWithAI(prompt: string, content?: string): Promise<T
   return analyzeTaskTagsWithGemini({
     prompt: (prompt || '').trim(),
     content: (content || '').trim(),
+    ...(priority !== undefined ? { priority } : {}),
+  });
+}
+
+/**
+ * Proactively triggers the Gemini-based tagger during task creation to suggest categories
+ * before the task begins executing, including user-assigned priority metadata.
+ */
+export async function suggestCategoriesBeforeStart(
+  prompt: string,
+  options?: { taskId?: string; title?: string; priority?: TaskPriority | string; timeoutMs?: number }
+): Promise<PreStartCategorySuggestion> {
+  return suggestTaskCategoriesBeforeStart({
+    id: options?.taskId,
+    title: options?.title,
+    prompt: (prompt || '').trim(),
+    ...(options?.priority !== undefined ? { priority: options.priority } : {}),
+    timeoutMs: options?.timeoutMs,
+    stage: 'pre_start',
   });
 }
 
@@ -34,17 +73,20 @@ export async function tagTaskWithAI(prompt: string, content?: string): Promise<T
 export async function processTaskTags(
   taskId: string,
   prompt: string,
-  content?: string
+  content?: string,
+  priority?: TaskPriority | string
 ): Promise<TaskTag[]> {
   if (!taskId) return ['General'];
 
   return tagTaskAfterCompletion(taskId, prompt, {
     content: (content || '').trim(),
+    ...(priority !== undefined ? { priority } : {}),
   });
 }
 
 export const taskTagger = {
   tagTaskWithAI,
+  suggestCategoriesBeforeStart,
   processTaskTags,
 };
 

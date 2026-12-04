@@ -4,6 +4,15 @@ import {
   type StudyConnectorId,
 } from '../../server/studySourceService';
 import { verifyBearerToken } from '../../src/middleware/auth';
+import {
+  buildApiSecurityHeaders,
+  enforceEndpointRateLimit,
+  extractClientFingerprint,
+  getCaseInsensitiveHeader,
+  parseEventJsonBodyLimited,
+  resolveCorrelationId,
+} from '../../server/security/apiSecurityGateway';
+import { redactSecurityText, securityMonitor } from '../../server/security/securityMonitor';
 
 const VALID_STUDY_CONNECTORS = new Set<StudyConnectorId>([
   'local',
@@ -14,21 +23,10 @@ const VALID_STUDY_CONNECTORS = new Set<StudyConnectorId>([
   'notion',
 ]);
 
-function getHeader(headers: Record<string, string | undefined>, name: string): string {
-  const lower = name.toLowerCase();
-  for (const [k, v] of Object.entries(headers || {})) {
-    if (k.toLowerCase() === lower && typeof v === 'string') {
-      return v;
-    }
-  }
-  return '';
-}
-
 export const handler = async (event: any) => {
-  const responseHeaders = {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store',
-  };
+  const reqHeaders = event?.headers || {};
+  const correlationId = resolveCorrelationId((name) => getCaseInsensitiveHeader(reqHeaders, name));
+  const responseHeaders = buildApiSecurityHeaders(correlationId);
 
   try {
     const method = String(event?.httpMethod || 'POST').toUpperCase();
@@ -36,14 +34,24 @@ export const handler = async (event: any) => {
       return {
         statusCode: 405,
         headers: responseHeaders,
-        body: JSON.stringify({ ok: false, error: 'Method not allowed' }),
+        body: JSON.stringify({ ok: false, error: 'Method not allowed', requestId: correlationId }),
       };
     }
 
-    const reqHeaders = event?.headers || {};
-    const authHeader = getHeader(reqHeaders, 'authorization');
+    const authHeader = getCaseInsensitiveHeader(reqHeaders, 'authorization');
     const decoded = await verifyBearerToken(authHeader);
     if (!decoded?.uid) {
+      securityMonitor.record({
+        type: 'auth_failure',
+        severity: 'medium',
+        service: 'study-mode',
+        detectionSource: 'netlify_function',
+        correlationId,
+        actor: extractClientFingerprint((name) => getCaseInsensitiveHeader(reqHeaders, name)),
+        endpoint: '/api/study',
+        remediationStatus: 'blocked',
+        summary: 'Blocked unauthenticated Study Mode API request.',
+      });
       return {
         statusCode: 401,
         headers: responseHeaders,
@@ -51,30 +59,60 @@ export const handler = async (event: any) => {
           ok: false,
           code: 'UNAUTHENTICATED',
           error: 'Authentication is required to access Study Mode sources.',
+          requestId: correlationId,
+        }),
+      };
+    }
+
+    const rateCheck = await enforceEndpointRateLimit({
+      bucketKey: `study:${decoded.uid}`,
+      limit: 40,
+      windowSeconds: 60,
+      service: 'study-mode',
+      endpoint: '/api/study',
+      correlationId,
+      actor: decoded.uid,
+    });
+    if (!rateCheck.allowed) {
+      return {
+        statusCode: rateCheck.status,
+        headers: {
+          ...responseHeaders,
+          ...(rateCheck.retryAfterSeconds ? { 'Retry-After': String(rateCheck.retryAfterSeconds) } : {}),
+        },
+        body: JSON.stringify({
+          ok: false,
+          code: rateCheck.code,
+          error: rateCheck.error,
+          requestId: correlationId,
         }),
       };
     }
 
     const googleAuthHeader =
-      getHeader(reqHeaders, 'x-google-authorization') ||
-      getHeader(reqHeaders, 'x-workspace-authorization') ||
+      getCaseInsensitiveHeader(reqHeaders, 'x-google-authorization') ||
+      getCaseInsensitiveHeader(reqHeaders, 'x-workspace-authorization') ||
       '';
-    const userEmailHeader = getHeader(reqHeaders, 'x-user-email') || decoded.email || '';
+    const userEmailHeader = getCaseInsensitiveHeader(reqHeaders, 'x-user-email') || decoded.email || '';
 
-    const rawBody = String(event?.body || '');
-    if (rawBody.length > 18 * 1024 * 1024) {
+    const parsed = parseEventJsonBodyLimited(event?.body, 18 * 1024 * 1024);
+    if (!parsed.ok) {
       return {
-        statusCode: 413,
+        statusCode: parsed.status,
         headers: responseHeaders,
         body: JSON.stringify({
           ok: false,
           code: 'INVALID_REQUEST',
-          error: 'Selected document exceeds the 12 MB Study Mode size limit.',
+          error:
+            parsed.status === 413
+              ? 'Selected document exceeds the 12 MB Study Mode size limit.'
+              : parsed.error,
+          requestId: correlationId,
         }),
       };
     }
 
-    const body = rawBody ? JSON.parse(rawBody) : {};
+    const body = parsed.value;
     const rawPath = String(event?.path || '');
     const connectorId = String(body?.connectorId || '').trim().toLowerCase() as StudyConnectorId;
 
@@ -86,6 +124,7 @@ export const handler = async (event: any) => {
           ok: false,
           code: 'UNSUPPORTED_CONNECTOR',
           error: `Connector "${connectorId || 'unknown'}" is not supported in Study Mode.`,
+          requestId: correlationId,
         }),
       };
     }
@@ -94,7 +133,7 @@ export const handler = async (event: any) => {
       const result = await listStudySourcesForConnector({
         userId: decoded.uid,
         connectorId,
-        query: typeof body?.query === 'string' ? body.query : undefined,
+        query: typeof body?.query === 'string' ? body.query.slice(0, 200) : undefined,
         googleAuthorizationHeader: googleAuthHeader,
         userEmailHeader,
       });
@@ -109,9 +148,9 @@ export const handler = async (event: any) => {
       const result = await readIsolatedStudySource({
         userId: decoded.uid,
         connectorId,
-        sourceId: typeof body?.sourceId === 'string' ? body.sourceId : undefined,
-        sourceName: typeof body?.sourceName === 'string' ? body.sourceName : undefined,
-        mimeType: typeof body?.mimeType === 'string' ? body.mimeType : undefined,
+        sourceId: typeof body?.sourceId === 'string' ? body.sourceId.slice(0, 256) : undefined,
+        sourceName: typeof body?.sourceName === 'string' ? body.sourceName.slice(0, 256) : undefined,
+        mimeType: typeof body?.mimeType === 'string' ? body.mimeType.slice(0, 128) : undefined,
         localFileBase64: typeof body?.localFileBase64 === 'string' ? body.localFileBase64 : undefined,
         googleAuthorizationHeader: googleAuthHeader,
         userEmailHeader,
@@ -126,16 +165,27 @@ export const handler = async (event: any) => {
     return {
       statusCode: 404,
       headers: responseHeaders,
-      body: JSON.stringify({ ok: false, error: 'Unknown Study Mode endpoint.' }),
+      body: JSON.stringify({ ok: false, error: 'Unknown Study Mode endpoint.', requestId: correlationId }),
     };
   } catch (err: any) {
+    securityMonitor.record({
+      type: 'provider_failure',
+      severity: 'medium',
+      service: 'study-mode',
+      detectionSource: 'netlify_function',
+      correlationId,
+      endpoint: '/api/study',
+      remediationStatus: 'observed',
+      summary: `Study Mode server error: ${redactSecurityText(err, 180)}`,
+    });
     return {
       statusCode: 500,
       headers: responseHeaders,
       body: JSON.stringify({
         ok: false,
         code: 'SOURCE_UNREADABLE',
-        error: err?.message || 'Study Mode encountered a server error while reading the selected source.',
+        error: 'Study Mode encountered a server error while reading the selected source.',
+        requestId: correlationId,
       }),
     };
   }

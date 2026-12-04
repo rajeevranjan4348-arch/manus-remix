@@ -245,7 +245,7 @@ describe('HistoryPanel Search & Date Filtering', () => {
     expect(source).toContain('data-testid="history-search-toolbar"');
     expect(source).toContain('sticky top-0');
     expect(source).toContain('data-testid="history-quick-date-filters"');
-    expect(source).toContain('data-testid="history-date-preset-today"');
+    expect(source).toContain('data-testid={`history-date-preset-${p.id}`}');
     expect(source).toContain('data-testid="history-active-filter-summary"');
   });
 

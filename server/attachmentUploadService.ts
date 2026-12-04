@@ -2,6 +2,10 @@ import crypto from 'crypto';
 import {
   extractTextFromDocxBuffer,
   extractTextFromPdfBuffer,
+  extractTextFromXlsxBuffer,
+  extractTextFromPptxBuffer,
+  extractTextFromCsvOrTsv,
+  extractTextFromLegacyOfficeBuffer,
 } from './studySourceService';
 
 export type ServerAttachmentCategory =
@@ -173,9 +177,23 @@ export function validateAndProcessUploadedAttachment(params: {
       if (buf.byteLength <= MAX_INLINE_PDF_BYTES) {
         pdfBase64 = cleanB64;
       }
-    } else if (ext === 'docx' || mime.includes('wordprocessingml')) {
-      extractedText = extractTextFromDocxBuffer(buf) || undefined;
-    } else if (category === 'code' || ext === 'txt' || ext === 'md' || ext === 'csv' || ext === 'tsv' || ext === 'rtf') {
+    } else if (ext === 'docx' || ext === 'doc' || mime.includes('wordprocessingml') || mime === 'application/msword') {
+      extractedText =
+        (ext === 'doc'
+          ? extractTextFromDocxBuffer(buf) || extractTextFromLegacyOfficeBuffer(buf, 'doc')
+          : extractTextFromDocxBuffer(buf)) || undefined;
+    } else if (ext === 'xlsx' || ext === 'xls' || mime.includes('spreadsheetml') || mime === 'application/vnd.ms-excel') {
+      const parsed = extractTextFromXlsxBuffer(buf);
+      pageCount = parsed.sheetCount || undefined;
+      extractedText = parsed.text || undefined;
+    } else if (ext === 'pptx' || ext === 'ppt' || mime.includes('presentationml') || mime === 'application/vnd.ms-powerpoint') {
+      const parsed = extractTextFromPptxBuffer(buf);
+      pageCount = parsed.slideCount || undefined;
+      extractedText = parsed.text || undefined;
+    } else if (ext === 'csv' || ext === 'tsv' || mime === 'text/csv' || mime === 'text/tab-separated-values') {
+      const rawCsv = buf.toString('utf8').slice(0, MAX_TEXT_EXTRACT_CHARS);
+      extractedText = extractTextFromCsvOrTsv(rawCsv, safeName) || rawCsv;
+    } else if (category === 'code' || ext === 'txt' || ext === 'md' || ext === 'rtf') {
       extractedText = buf.toString('utf8').slice(0, MAX_TEXT_EXTRACT_CHARS);
     }
   } else if (typeof params.textContent === 'string') {
@@ -194,7 +212,13 @@ export function validateAndProcessUploadedAttachment(params: {
         error: `"${safeName}" exceeds the 25 MB upload limit.`,
       };
     }
-    extractedText = params.textContent.slice(0, MAX_TEXT_EXTRACT_CHARS);
+    if (ext === 'csv' || ext === 'tsv' || mime === 'text/csv' || mime === 'text/tab-separated-values') {
+      extractedText =
+        extractTextFromCsvOrTsv(params.textContent.slice(0, MAX_TEXT_EXTRACT_CHARS), safeName) ||
+        params.textContent.slice(0, MAX_TEXT_EXTRACT_CHARS);
+    } else {
+      extractedText = params.textContent.slice(0, MAX_TEXT_EXTRACT_CHARS);
+    }
   } else if (resolvedSize <= 0) {
     return {
       ok: false,

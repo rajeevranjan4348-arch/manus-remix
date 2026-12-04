@@ -44,6 +44,11 @@ import {
 } from '@/lib/longTermMemory';
 import { requestMicrophonePermission } from '@/lib/permissionsManager';
 import { getActivePerformanceProfile } from '@/lib/performanceEngine';
+import { getSettings } from '@/lib/settingsStore';
+import {
+  detectSpokenTranslationIntent,
+  formatLiveTranslatedCaption,
+} from '@/lib/voiceTranslationEngine';
 import { MicrophonePermissionModal } from './MicrophonePermissionModal';
 import { toast } from 'sonner';
 
@@ -57,6 +62,14 @@ function isSpeechRecognitionSupported(): boolean {
 }
 
 function getBestRecognitionLang(): string {
+  try {
+    const configured = getSettings().voiceInputLanguage;
+    if (configured && configured !== 'auto') {
+      return configured;
+    }
+  } catch {
+    // ignore storage errors
+  }
   if (typeof navigator !== 'undefined' && navigator.language) {
     return navigator.language;
   }
@@ -601,8 +614,20 @@ export function VoiceCallModal({
             : query;
         const historyPayload = buildBackendHistory(effectiveVoiceQuery);
 
+        const translationIntent = detectSpokenTranslationIntent(
+          effectiveVoiceQuery,
+          getBestRecognitionLang()
+        );
+        sentenceQueueRef.current?.updateOptions({
+          lang: translationIntent.targetLanguageCode,
+        });
+
+        const translationDirective = translationIntent.isTranslationRequest
+          ? `\n\nREAL-TIME SPOKEN TRANSLATION MODE: The user wants real-time translation into ${translationIntent.targetLanguageName} (${translationIntent.targetLanguageCode}). Respond directly in natural, fluent ${translationIntent.targetLanguageName} so the speech synthesizer can speak the translated audio naturally and display live translated captions.`
+          : `\n\nMULTILINGUAL VOICE SUPPORT (70+ LANGUAGES): You support real-time spoken conversation and live translation across 70+ languages. Always respond in the language requested or spoken by the user so translated audio and live captions match naturally.`;
+
         const baseSystemInstruction =
-          `You are a warm, intelligent voice assistant in a live full-screen voice call. Give concise, natural, clear spoken responses in 2 to 4 sentences without markdown tables, code fences, or bullet symbols. Answer the user's question directly without prepending unsolicited greetings or self-introductions; only greet when the user greets you, and only mention your name (Deku AI) if explicitly asked who you are.\n\n${MEMORY_BEHAVIOR_POLICY}`;
+          `You are a warm, intelligent voice assistant in a live full-screen voice call. Give concise, natural, clear spoken responses in 2 to 4 sentences without markdown tables, code fences, or bullet symbols. Answer the user's question directly without prepending unsolicited greetings or self-introductions; only greet when the user greets you, and only mention your name (Deku AI) if explicitly asked who you are.${translationDirective}\n\n${MEMORY_BEHAVIOR_POLICY}`;
         const formattedMemory = memoryContext
           ? formatRelevantMemoryBlock(memoryContext, isExplicitMemoryRecallQuery(query))
           : '';
@@ -725,7 +750,7 @@ export function VoiceCallModal({
             '';
           if (typeof directText === 'string' && directText.trim()) {
             fullReply = directText.trim();
-            setActiveCaption(fullReply);
+            setActiveCaption(formatLiveTranslatedCaption(fullReply, translationIntent));
             isSpeakingRef.current = true;
             setCallState('speaking');
             sentenceQueueRef.current?.startStream();
@@ -769,7 +794,7 @@ export function VoiceCallModal({
                 : null;
             if (deltaChunk !== null && deltaChunk.length > 0) {
               fullReply += deltaChunk;
-              setActiveCaption(fullReply);
+              setActiveCaption(formatLiveTranslatedCaption(fullReply, translationIntent));
               if (!startedSpeakingStream) {
                 startedSpeakingStream = true;
                 isSpeakingRef.current = true;

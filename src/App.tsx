@@ -32,7 +32,9 @@ import {
   isConnectorsPanelActive,
   parsePanelFromSearch,
   resolveConnectorsSection,
+  shouldExitBeforeEnterPanel,
 } from './lib/panelNavigation';
+import { WORKSPACE_PANEL_EXIT_BEFORE_ENTER_MS } from './lib/panelMotion';
 
 import { Home } from './pages/Home';
 import {
@@ -152,14 +154,31 @@ function AppContent() {
   const [activePanel, setActivePanel] = React.useState<ActiveWorkspacePanel>(() =>
     parsePanelFromSearch(location.search)
   );
+  // `renderedPanel` implements exitBeforeEnter sequencing: when switching directly between
+  // two distinct workspace panels, `renderedPanel` first clears to `null` so the outgoing
+  // panel's spring-out exit animation completes before the incoming panel mounts/opens.
+  const [renderedPanel, setRenderedPanel] = React.useState<ActiveWorkspacePanel>(() =>
+    parsePanelFromSearch(location.search)
+  );
+  const renderedPanelRef = React.useRef<ActiveWorkspacePanel>(renderedPanel);
+  const exitBeforeEnterTimerRef = React.useRef<number | null>(null);
+  const lastConnectorsSectionRef = React.useRef<'connectors' | 'plugins'>(
+    resolveConnectorsSection(parsePanelFromSearch(location.search))
+  );
   const [historyInitialTab, setHistoryInitialTab] = React.useState<'sessions' | 'all' | 'photos' | 'videos' | 'docs'>('sessions');
   const [settingsInitialTab, setSettingsInitialTab] = React.useState<'general' | 'robot' | 'ai' | 'personalization' | 'voice' | 'data' | 'about'>('general');
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = React.useState(false);
 
-  const isHistoryOpen = activePanel === 'history';
-  const isSettingsOpen = activePanel === 'settings';
-  const isConnectorsOpen = isConnectorsPanelActive(activePanel);
-  const isTagAnalyticsOpen = activePanel === 'analytics';
+  if (isConnectorsPanelActive(renderedPanel)) {
+    lastConnectorsSectionRef.current = resolveConnectorsSection(renderedPanel);
+  } else if (isConnectorsPanelActive(activePanel)) {
+    lastConnectorsSectionRef.current = resolveConnectorsSection(activePanel);
+  }
+
+  const isHistoryOpen = renderedPanel === 'history';
+  const isSettingsOpen = renderedPanel === 'settings';
+  const isConnectorsOpen = isConnectorsPanelActive(renderedPanel);
+  const isTagAnalyticsOpen = renderedPanel === 'analytics';
 
   // Latch lazy workspace panels after first open so spring close/exit transitions can complete cleanly
   const [loadedPanels, setLoadedPanels] = React.useState(() => ({
@@ -170,12 +189,13 @@ function AppContent() {
   }));
 
   React.useEffect(() => {
-    if (!activePanel) return;
+    const panelToLatch = renderedPanel ?? activePanel;
+    if (!panelToLatch) return;
     setLoadedPanels((prev) => {
-      const nextHistory = prev.history || activePanel === 'history';
-      const nextSettings = prev.settings || activePanel === 'settings';
-      const nextConnectors = prev.connectors || isConnectorsPanelActive(activePanel);
-      const nextAnalytics = prev.analytics || activePanel === 'analytics';
+      const nextHistory = prev.history || panelToLatch === 'history';
+      const nextSettings = prev.settings || panelToLatch === 'settings';
+      const nextConnectors = prev.connectors || isConnectorsPanelActive(panelToLatch);
+      const nextAnalytics = prev.analytics || panelToLatch === 'analytics';
       if (
         nextHistory === prev.history &&
         nextSettings === prev.settings &&
@@ -191,7 +211,59 @@ function AppContent() {
         analytics: nextAnalytics,
       };
     });
+  }, [activePanel, renderedPanel]);
+
+  // Orchestrate exitBeforeEnter transition when switching between distinct workspace panels
+  React.useEffect(() => {
+    const currentRendered = renderedPanelRef.current;
+    const isMidExitHandoff = exitBeforeEnterTimerRef.current !== null;
+
+    if (exitBeforeEnterTimerRef.current !== null) {
+      window.clearTimeout(exitBeforeEnterTimerRef.current);
+      exitBeforeEnterTimerRef.current = null;
+    }
+
+    if (currentRendered === activePanel && !isMidExitHandoff) {
+      return;
+    }
+
+    const requiresExitPhase =
+      shouldExitBeforeEnterPanel(currentRendered, activePanel) ||
+      (isMidExitHandoff && activePanel !== null);
+
+    if (!requiresExitPhase) {
+      renderedPanelRef.current = activePanel;
+      setRenderedPanel(activePanel);
+      return;
+    }
+
+    // Phase 1 (Exit): Close outgoing panel so its spring-out animation completes gracefully
+    if (renderedPanelRef.current !== null) {
+      renderedPanelRef.current = null;
+      setRenderedPanel(null);
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const exitDelayMs = prefersReducedMotion ? 0 : WORKSPACE_PANEL_EXIT_BEFORE_ENTER_MS;
+
+    // Phase 2 (Enter): Open incoming panel after the outgoing spring-out completes
+    exitBeforeEnterTimerRef.current = window.setTimeout(() => {
+      exitBeforeEnterTimerRef.current = null;
+      renderedPanelRef.current = activePanel;
+      setRenderedPanel(activePanel);
+    }, exitDelayMs);
   }, [activePanel]);
+
+  React.useEffect(() => {
+    return () => {
+      if (exitBeforeEnterTimerRef.current !== null) {
+        window.clearTimeout(exitBeforeEnterTimerRef.current);
+        exitBeforeEnterTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Keep activePanel synchronized with URL query param on browser navigation/refresh
   React.useEffect(() => {
@@ -602,17 +674,19 @@ function AppContent() {
             </span>
           </div>
         )}
-        {!isWebsiteActive && !isImageStudioRoute && !isScheduledRoute && (
-          <Topbar 
-            onToggleSidebar={handleToggleSidebar}
-            isSidebarOpen={isSidebarOpen}
-            onOpenHistory={handleOpenHistory}
-            onSelectTask={handleSelectTask}
-            onNewTask={handleReset}
-            onOpenSettings={handleOpenSettings}
-            onExport={agentTask.exportToPDF}
-            showNewTask={hasSentMessage}
-          />
+        {!isWebsiteActive && !isImageStudioRoute && (
+          !isScheduledRoute && (
+            <Topbar 
+              onToggleSidebar={handleToggleSidebar}
+              isSidebarOpen={isSidebarOpen}
+              onOpenHistory={handleOpenHistory}
+              onSelectTask={handleSelectTask}
+              onNewTask={handleReset}
+              onOpenSettings={handleOpenSettings}
+              onExport={agentTask.exportToPDF}
+              showNewTask={hasSentMessage}
+            />
+          )
         )}
         <main className="flex-1 min-h-0 overflow-hidden relative transition-colors duration-150 ease-out">
           {isWebsiteActive ? (

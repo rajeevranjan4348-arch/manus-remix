@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { agentActivityHub, AgentActivityEvent } from './agentActivityService';
 
 export type SupportedAspectRatio =
@@ -13,6 +13,8 @@ export type SupportedAspectRatio =
   | '8:1';
 
 export type SupportedImageSize = '1K' | '2K' | '4K';
+export type ImageSpeedMode = 'fast' | 'balanced' | 'quality';
+export type ImageOperationMode = 'create' | 'edit';
 
 export interface ReferenceImagePart {
   mimeType: string;
@@ -25,9 +27,13 @@ export interface ImageGenerationRequest {
   imageSize?: SupportedImageSize;
   model?: string;
   highQuality?: boolean;
+  speedMode?: ImageSpeedMode;
+  operation?: ImageOperationMode;
+  skipPaidModels?: boolean;
   useGoogleSearch?: boolean;
   useImageSearch?: boolean;
   referenceImages?: ReferenceImagePart[];
+  sourceImage?: ReferenceImagePart | string;
   strictRealGeneration?: boolean;
   taskId?: string;
   signal?: AbortSignal;
@@ -92,6 +98,28 @@ export interface ImageGenerationResult {
   imageSize?: SupportedImageSize;
   caption: string;
   isEdited: boolean;
+  operation?: ImageOperationMode;
+  speedMode?: ImageSpeedMode;
+  durationMs?: number;
+}
+
+export interface ImageBatchItemResult {
+  index: number;
+  ok: boolean;
+  result?: ImageGenerationResult;
+  error?: string;
+  code?: string;
+}
+
+export interface ImageBatchResult {
+  success: boolean;
+  totalCount: number;
+  succeededCount: number;
+  failedCount: number;
+  speedMode: ImageSpeedMode;
+  concurrency: number;
+  totalDurationMs: number;
+  results: ImageBatchItemResult[];
 }
 
 export interface DetectedImageIntent {
@@ -120,6 +148,48 @@ const EXTENDED_ASPECT_RATIOS = new Set<SupportedAspectRatio>([
   '4:1',
   '8:1',
 ]);
+
+const PAID_RASTER_MODELS = new Set([
+  'gemini-3.1-flash-lite-image',
+  'gemini-nano-banana-2.1',
+  'gemini-3-pro-image',
+]);
+
+let paidRasterCooldownUntil = 0;
+
+/**
+ * Resets the in-memory paid raster cooldown (primarily for tests or after key updates).
+ */
+export function resetPaidImageModelCooldown(): void {
+  paidRasterCooldownUntil = 0;
+}
+
+/**
+ * Normalizes a data URL string or `{ mimeType, data }` object into a validated ReferenceImagePart.
+ */
+export function parseReferenceImageInput(input: unknown): ReferenceImagePart | null {
+  if (!input) return null;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    const match = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match) return null;
+    const mimeType = match[1];
+    const data = match[2].replace(/\s+/g, '');
+    return mimeType && data ? { mimeType, data } : null;
+  }
+  if (typeof input === 'object') {
+    const candidate = input as Record<string, unknown>;
+    if (typeof candidate.mimeType === 'string' && typeof candidate.data === 'string') {
+      const mimeType = candidate.mimeType.trim();
+      const rawData = candidate.data.trim();
+      if (mimeType.startsWith('image/') && rawData) {
+        const cleanedData = rawData.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
+        return cleanedData ? { mimeType, data: cleanedData } : null;
+      }
+    }
+  }
+  return null;
+}
 
 /**
  * Extracts inline `[IMAGE_DATA_URL:data:image/...;base64,...]` attachments from message content.
@@ -548,6 +618,7 @@ export function buildProceduralArtworkDataUrl(
 export async function generateImageWithGemini(
   request: ImageGenerationRequest
 ): Promise<ImageGenerationResult> {
+  const startedAt = Date.now();
   const cleanPrompt = String(request.prompt || '').trim();
   if (!cleanPrompt) {
     throw new Error('An image prompt is required.');
@@ -557,17 +628,37 @@ export async function generateImageWithGemini(
     request.aspectRatio || parseAspectRatioFromPrompt(cleanPrompt);
   const parsedSize = parseImageSizeFromPrompt(cleanPrompt);
   const imageSize: SupportedImageSize = request.imageSize || parsedSize.imageSize;
-  const referenceImages = Array.isArray(request.referenceImages) ? request.referenceImages : [];
-  const isEdited = referenceImages.length > 0;
+  const parsedSourceImage = parseReferenceImageInput(request.sourceImage);
+  const providedReferenceImages = Array.isArray(request.referenceImages)
+    ? request.referenceImages
+        .map((img) => parseReferenceImageInput(img))
+        .filter((img): img is ReferenceImagePart => Boolean(img))
+    : [];
+  const referenceImages = parsedSourceImage
+    ? [parsedSourceImage, ...providedReferenceImages].slice(0, 6)
+    : providedReferenceImages.slice(0, 6);
+
+  const isEdited = request.operation === 'edit' || referenceImages.length > 0;
+  const operation: ImageOperationMode = isEdited ? 'edit' : 'create';
+  const speedMode: ImageSpeedMode =
+    request.speedMode || (request.highQuality || parsedSize.explicitResolution ? 'quality' : 'fast');
 
   const candidateModels = selectImageGenerationModels({
     requestedModel: request.model,
-    highQuality: request.highQuality || parsedSize.explicitResolution,
+    highQuality: speedMode === 'quality' || Boolean(request.highQuality || parsedSize.explicitResolution),
     aspectRatio,
     imageSize,
     useGoogleSearch: request.useGoogleSearch,
     useImageSearch: request.useImageSearch,
   });
+
+  // In fast/high-volume mode, keep the raster model attempt single-hop to minimize tail latency
+  const activeRasterModels =
+    request.skipPaidModels || (speedMode === 'fast' && Date.now() < paidRasterCooldownUntil)
+      ? []
+      : speedMode === 'fast'
+        ? candidateModels.slice(0, 1)
+        : candidateModels;
 
   const taskId = request.taskId || `img_task_${Date.now()}`;
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -594,7 +685,7 @@ export async function generateImageWithGemini(
       },
     });
 
-    for (const model of candidateModels) {
+    for (const model of activeRasterModels) {
       if (request.signal?.aborted) {
         throw new ImageGenerationBackendError(
           'Image generation cancelled by client',
@@ -632,7 +723,7 @@ export async function generateImageWithGemini(
 
         const parts: any[] = [];
         for (const refImg of referenceImages) {
-          if (refImg?.data && refImg?.mimeType) {
+          if (refImg?.data && refImg?.mimeType && !refImg.mimeType.includes('svg')) {
             parts.push({
               inlineData: {
                 data: refImg.data,
@@ -702,6 +793,9 @@ export async function generateImageWithGemini(
             imageSize: supportsImageSize ? imageSize : undefined,
             caption,
             isEdited,
+            operation,
+            speedMode,
+            durationMs: Date.now() - startedAt,
           };
         }
 
@@ -714,6 +808,13 @@ export async function generateImageWithGemini(
         const errStatus = Number(err?.status || err?.statusCode || 0) || undefined;
         const errMessage = typeof err?.message === 'string' ? err.message : 'Image model request failed';
         lastModelError = { status: errStatus, message: errMessage };
+        if (
+          PAID_RASTER_MODELS.has(model) &&
+          (errStatus === 403 || errStatus === 429 || /permission_denied|resource_exhausted|quota|billing|paid/i.test(errMessage))
+        ) {
+          // Short-circuit paid raster models briefly so high-volume requests stay fast on free-tier keys
+          paidRasterCooldownUntil = Date.now() + 60_000;
+        }
         activityHandle.fail(`Model ${model} unavailable (${err?.status || err?.code || 'fallback'})`);
       }
     }
@@ -732,21 +833,57 @@ export async function generateImageWithGemini(
       );
     }
 
-    // Secondary Real Gemini Generation: When paid raster image models are quota-restricted on the active key,
-    // use real Google Gemini models to author bespoke vector artwork via the live Gemini API.
-    const svgModels = ['gemini-3-flash-preview', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite-preview'];
+    // Fast Free-Tier Gemini Visual Generation & Editing:
+    // Uses low-latency Gemini text/multimodal models (`gemini-3.1-flash-lite`, `gemini-4-hydrogen`)
+    // to create or edit bespoke vector artwork directly from the prompt (and optional reference image).
+    const svgModels =
+      speedMode === 'fast'
+        ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
+        : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
     const { width, height } = getDimensionsForAspectRatio(aspectRatio);
     for (const svgModel of svgModels) {
       if (request.signal?.aborted) break;
       try {
-        const svgResponse = await ai.models.generateContent({
-          model: svgModel,
-          contents:
-            `Create a rich, detailed, visually striking standalone SVG illustration (${width}x${height}, viewBox="0 0 ${width} ${height}") for the following image prompt:\n` +
+        const svgPromptParts: any[] = [];
+        let svgEditSourceHint = '';
+        if (isEdited && referenceImages.length > 0) {
+          const primaryRef = referenceImages[0];
+          if (primaryRef.mimeType.includes('svg')) {
+            try {
+              const decodedSvg = Buffer.from(primaryRef.data, 'base64').toString('utf-8').slice(0, 6000);
+              svgEditSourceHint = `\nExisting SVG source to edit:\n${decodedSvg}\n`;
+            } catch {}
+          } else {
+            svgPromptParts.push({
+              inlineData: {
+                data: primaryRef.data,
+                mimeType: primaryRef.mimeType,
+              },
+            });
+          }
+        }
+
+        const svgInstruction = isEdited
+          ? `Edit and transform the provided image according to this instruction:\n"${cleanPrompt}"\n${svgEditSourceHint}\n` +
+            `Output a rich, updated standalone SVG illustration (${width}x${height}, viewBox="0 0 ${width} ${height}") that preserves the subject's core layout while faithfully applying the requested edit.\n` +
+            `Requirements:\n` +
+            `- Return ONLY valid raw <svg ...>...</svg> markup with no markdown code fences or explanation.\n` +
+            `- Use rich linearGradient/radialGradient definitions, crisp vector geometry, and lighting effects.`
+          : `Create a rich, detailed, visually striking standalone SVG illustration (${width}x${height}, viewBox="0 0 ${width} ${height}") for the following image prompt:\n` +
             `"${cleanPrompt}"\n\n` +
             `Requirements:\n` +
             `- Return ONLY valid raw <svg ...>...</svg> markup with no markdown code fences or explanation.\n` +
-            `- Use rich linearGradient/radialGradient definitions, layered shapes, lighting effects, and atmospheric details that faithfully depict the prompt.`,
+            `- Use rich linearGradient/radialGradient definitions, layered shapes, lighting effects, and atmospheric details that faithfully depict the prompt.`;
+
+        svgPromptParts.push({ text: svgInstruction });
+
+        const svgResponse = await ai.models.generateContent({
+          model: svgModel,
+          contents: { parts: svgPromptParts },
+          config:
+            svgModel === 'gemini-4-hydrogen' && speedMode === 'fast'
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : undefined,
         });
         const rawSvgText = String(svgResponse.text || '').trim();
         const svgMatch = rawSvgText.match(/<svg[\s\S]*?<\/svg>/i);
@@ -764,8 +901,11 @@ export async function generateImageWithGemini(
             prompt: cleanPrompt,
             aspectRatio,
             imageSize,
-            caption: `Generated custom vector illustration for "${cleanPrompt}" (${aspectRatio})`,
+            caption: `${isEdited ? 'Edited' : 'Generated'} custom vector illustration for "${cleanPrompt}" (${aspectRatio})`,
             isEdited,
+            operation,
+            speedMode,
+            durationMs: Date.now() - startedAt,
           };
         }
       } catch {
@@ -797,7 +937,7 @@ export async function generateImageWithGemini(
   const fallbackHandle = agentActivityHub.startActivity(
     taskId,
     {
-      title: 'Synthesizing vector artwork illustration',
+      title: isEdited ? 'Synthesizing edited vector artwork' : 'Synthesizing vector artwork illustration',
       description: `Rendering ${aspectRatio} visual asset for "${cleanPrompt.slice(0, 80)}"`,
       toolName: 'visual_synthesizer',
       category: 'model',
@@ -811,13 +951,130 @@ export async function generateImageWithGemini(
     success: true,
     imageDataUrl: procedural.imageDataUrl,
     mimeType: procedural.mimeType,
-    model: candidateModels[0] || 'gemini-3.1-flash-lite-image',
+    model: activeRasterModels[0] || 'gemini-3.1-flash-lite',
     provider: 'Deku Visual Synthesizer',
     prompt: cleanPrompt,
     aspectRatio,
     imageSize,
     caption: `${isEdited ? 'Edited' : 'Generated'} artwork for "${cleanPrompt}" (${aspectRatio})`,
     isEdited,
+    operation,
+    speedMode,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+/**
+ * Dedicated speed-optimized image editing pipeline accepting a source image (data URL or inlineData part)
+ * and a text edit prompt.
+ */
+export async function editImageWithGemini(
+  request: Omit<ImageGenerationRequest, 'operation'>
+): Promise<ImageGenerationResult> {
+  const parsedSource = parseReferenceImageInput(request.sourceImage);
+  const providedRefs = Array.isArray(request.referenceImages)
+    ? request.referenceImages
+        .map((img) => parseReferenceImageInput(img))
+        .filter((img): img is ReferenceImagePart => Boolean(img))
+    : [];
+  const referenceImages = parsedSource
+    ? [parsedSource, ...providedRefs].slice(0, 6)
+    : providedRefs.slice(0, 6);
+
+  if (referenceImages.length === 0) {
+    throw new ImageGenerationBackendError(
+      'A valid sourceImage or referenceImages entry is required to edit an image.',
+      'GENERATION_FAILED',
+      400,
+      false
+    );
+  }
+
+  return generateImageWithGemini({
+    ...request,
+    operation: 'edit',
+    speedMode: request.speedMode ?? 'fast',
+    referenceImages,
+    sourceImage: undefined,
+  });
+}
+
+/**
+ * High-volume batch image creation & editing processor with bounded parallel concurrency
+ * and per-item error isolation so large visual workloads finish rapidly.
+ */
+export async function generateImageBatchWithGemini(input: {
+  requests: ImageGenerationRequest[];
+  concurrency?: number;
+  speedMode?: ImageSpeedMode;
+  signal?: AbortSignal;
+}): Promise<ImageBatchResult> {
+  const startedAt = Date.now();
+  const items = Array.isArray(input.requests) ? input.requests.slice(0, 12) : [];
+  const speedMode: ImageSpeedMode = input.speedMode ?? 'fast';
+  const concurrency = Math.max(1, Math.min(6, Math.floor(input.concurrency ?? 4)));
+
+  if (items.length === 0) {
+    return {
+      success: true,
+      totalCount: 0,
+      succeededCount: 0,
+      failedCount: 0,
+      speedMode,
+      concurrency,
+      totalDurationMs: 0,
+      results: [],
+    };
+  }
+
+  const results: ImageBatchItemResult[] = new Array(items.length);
+  let cursor = 0;
+
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      const req = items[idx];
+      try {
+        const res =
+          req.operation === 'edit' || req.sourceImage || (req.referenceImages && req.referenceImages.length > 0)
+            ? await generateImageWithGemini({
+                ...req,
+                operation: 'edit',
+                speedMode: req.speedMode ?? speedMode,
+                signal: req.signal ?? input.signal,
+              })
+            : await generateImageWithGemini({
+                ...req,
+                operation: 'create',
+                speedMode: req.speedMode ?? speedMode,
+                signal: req.signal ?? input.signal,
+              });
+        results[idx] = { index: idx, ok: true, result: res };
+      } catch (err: any) {
+        results[idx] = {
+          index: idx,
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to process image item.',
+          code: typeof err?.code === 'string' ? err.code : 'GENERATION_FAILED',
+        };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker()));
+
+  const succeededCount = results.filter((r) => r?.ok).length;
+  const failedCount = results.length - succeededCount;
+
+  return {
+    success: failedCount === 0,
+    totalCount: results.length,
+    succeededCount,
+    failedCount,
+    speedMode,
+    concurrency,
+    totalDurationMs: Date.now() - startedAt,
+    results,
   };
 }
 

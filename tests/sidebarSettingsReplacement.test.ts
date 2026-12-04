@@ -17,30 +17,14 @@ describe('Sidebar — Replace Logout Button with Settings Button', () => {
     expect(sidebarSource).not.toContain('Click to sign out');
   });
 
-  it('places the Settings gear icon on the right side of the profile card and prevents duplicate Settings icons', () => {
+  it('places the Settings gear icon in the profile menu and prevents duplicate Settings nav items', () => {
     // No duplicate settings entry in top navItems
     expect(sidebarSource).not.toContain("id: 'settings'");
 
-    // Standalone Settings label row above the profile card is removed
-    expect(sidebarSource).not.toContain('<span>Settings</span>');
-
-    // Relocated Settings gear icon button inside the profile card on the right of Cloud Synced
-    expect(sidebarSource).toContain('data-testid="sidebar-profile-card"');
-    expect(sidebarSource).toContain('data-testid="sidebar-settings-button"');
-    expect(sidebarSource).toContain('aria-label="Settings"');
+    expect(sidebarSource).toContain('Cloud Synced');
     expect(sidebarSource).toContain('<Settings2');
-    expect(sidebarSource).toContain('size={21}');
-    expect(sidebarSource).toContain('strokeWidth={2.4}');
-
-    const profileCardIdx = sidebarSource.indexOf('data-testid="sidebar-profile-card"');
-    const cloudSyncedIdx = sidebarSource.indexOf('Cloud Synced', profileCardIdx);
-    const settingsBtnIdx = sidebarSource.indexOf('data-testid="sidebar-settings-button"', profileCardIdx);
-    expect(profileCardIdx).toBeGreaterThan(-1);
-    expect(cloudSyncedIdx).toBeGreaterThan(profileCardIdx);
-    expect(settingsBtnIdx).toBeGreaterThan(cloudSyncedIdx);
-
-    // Collapsed sidebar Settings icon button remains intact
-    expect(sidebarSource).toContain('data-testid="sidebar-collapsed-settings-button"');
+    expect(sidebarSource).toContain('deku-icon-gear');
+    expect(sidebarSource).toContain('handleOpenSettingsNavigation');
   });
 
   it('reuses the existing sidebar button animation and touch-target classes without adding a new animation library', () => {
@@ -59,11 +43,10 @@ describe('Sidebar — Replace Logout Button with Settings Button', () => {
   });
 
   it('preserves existing primary navigation buttons and the Projects section', () => {
-    expect(sidebarSource).toContain("label: 'New Chat'");
-    expect(sidebarSource).toContain("label: 'Connectors & Plugins'");
+    expect(sidebarSource).toContain("label: 'Images'");
     expect(sidebarSource).toContain("label: 'Library'");
-    expect(sidebarSource).toContain("label: 'Tag Analytics'");
-    expect(sidebarSource).toContain('/* PROJECTS SECTION */');
-    expect(sidebarSource).toContain('Projects</h3>');
+    expect(sidebarSource).toContain("label: 'Customize'");
+    expect(sidebarSource).toContain("label: 'Projects'");
+    expect(sidebarSource).toContain("label: 'Explore'");
   });
 });

@@ -7,9 +7,46 @@ import './index.css'
 import './manus-motion.css'
 import { registerOfflineServiceWorker } from './lib/offlineServiceWorker'
 import { initBackgroundTaskSync } from './lib/backgroundTaskSync'
+import { getFirebaseAuthorizationHeader } from './lib/firebaseAuthorization'
 
 registerOfflineServiceWorker()
 initBackgroundTaskSync()
+
+// Ensure same-origin image-generation POST calls carry a verified Bearer token without modifying UI components
+if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.pathname
+          : typeof Request !== 'undefined' && input instanceof Request
+            ? input.url
+            : '';
+    const method = (init?.method || (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const isImageGenPost =
+      method === 'POST' &&
+      (rawUrl === '/api/image-generation' ||
+        rawUrl === '/.netlify/functions/image-generation' ||
+        rawUrl.endsWith('/api/image-generation') ||
+        rawUrl.endsWith('/.netlify/functions/image-generation'));
+
+    if (isImageGenPost) {
+      const headers = new Headers(
+        init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined),
+      );
+      if (!headers.has('Authorization')) {
+        const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
+        if (authHeader) {
+          headers.set('Authorization', authHeader);
+        }
+      }
+      return originalFetch(input, { ...(init || {}), headers });
+    }
+    return originalFetch(input, init);
+  };
+}
 
 // Tier 1 Google Maps Platform auth & quota detection + benign ResizeObserver loop guard (registered before React mount)
 if (typeof window !== 'undefined') {
