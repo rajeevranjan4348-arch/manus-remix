@@ -8,6 +8,8 @@
  * - Untrusted webpage instruction sanitization (defends against indirect prompt injection)
  */
 
+import { validateBrowserNavigationUrlWithDns } from '../sandbox/security';
+
 const PRIVATE_IP_PATTERNS = [
   /^127\./,
   /^10\./,
@@ -35,7 +37,14 @@ const BLOCKED_HOSTNAMES = new Set([
 ]);
 
 /**
- * Validates that an external URL is safe to fetch (prevents SSRF)
+ * Validates that an external URL is safe to fetch (prevents SSRF).
+ *
+ * Hardened: also blocks numeric/hex/octal-obfuscated IPv4 literals and
+ * IPv4-mapped IPv6 addresses that previously slipped past the regex list.
+ * Note: this static check is necessary but NOT sufficient — callers that
+ * fetch network resources MUST additionally use
+ * `validateBrowserNavigationUrlWithDns` (server/sandbox/security.ts) for
+ * DNS-level rebinding protection and re-validate after redirects.
  */
 export function validateSafeExternalUrl(rawUrl: string): {
   valid: boolean;
@@ -64,6 +73,40 @@ export function validateSafeExternalUrl(rawUrl: string): {
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (!hostname || BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
     return { valid: false, reason: 'Target host is restricted by SSRF policy.' };
+  }
+
+  // Numeric / hex / octal obfuscated IPv4 literals (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
+  if (/^(0x[0-9a-f]+|\d+)$/i.test(hostname)) {
+    return { valid: false, reason: 'Numeric/encoded IP literals are restricted by SSRF policy.' };
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+    for (const pattern of PRIVATE_IP_PATTERNS) {
+      if (pattern.test(hostname)) {
+        return { valid: false, reason: 'Private or loopback IP range is restricted by SSRF policy.' };
+      }
+    }
+  } else if (/^[0-7]+\.[0-7.]+$/.test(hostname)) {
+    return { valid: false, reason: 'Octal-encoded IP addresses are restricted by SSRF policy.' };
+  }
+
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1) and other IPv6 private ranges.
+  // URL normalization renders mapped addresses in hex form (::ffff:7f00:1),
+  // so decode the trailing 32 bits back to a dotted quad before testing.
+  if (hostname.includes(':')) {
+    const isBlockedV6 =
+      PRIVATE_IP_PATTERNS.some((pattern) => pattern.test(hostname));
+    if (isBlockedV6) {
+      return { valid: false, reason: 'Private or loopback IP range is restricted by SSRF policy.' };
+    }
+    const mappedMatch = hostname.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (mappedMatch) {
+      const high = parseInt(mappedMatch[1], 16);
+      const low = parseInt(mappedMatch[2], 16);
+      const dotted = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+      if (PRIVATE_IP_PATTERNS.some((pattern) => pattern.test(dotted))) {
+        return { valid: false, reason: 'Private or loopback IP range is restricted by SSRF policy.' };
+      }
+    }
   }
 
   for (const pattern of PRIVATE_IP_PATTERNS) {
@@ -174,6 +217,20 @@ export async function fetchAndExtractWebPage(
     };
   }
 
+  // DNS-level rebinding protection before any network I/O happens.
+  const dnsCheck = await validateBrowserNavigationUrlWithDns(check.normalizedUrl);
+  if (!dnsCheck.valid) {
+    return {
+      url: rawUrl,
+      title: rawUrl,
+      description: '',
+      textContent: '',
+      fetchedAt,
+      ok: false,
+      error: dnsCheck.error || 'Target host blocked by SSRF policy.',
+    };
+  }
+
   const targetUrl = check.normalizedUrl;
   try {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -192,6 +249,35 @@ export async function fetchAndExtractWebPage(
       redirect: 'follow',
       signal: combinedSignal,
     });
+
+    // Post-redirect re-validation: a public URL must not be able to bounce the
+    // fetch onto loopback/private/metadata targets (SSRF via 30x redirect).
+    if (res.url && res.url !== targetUrl) {
+      const redirectCheck = validateSafeExternalUrl(res.url);
+      if (!redirectCheck.valid) {
+        return {
+          url: targetUrl,
+          title: targetUrl,
+          description: '',
+          textContent: '',
+          fetchedAt,
+          ok: false,
+          error: 'Redirect target blocked by SSRF policy.',
+        };
+      }
+      const redirectDnsCheck = await validateBrowserNavigationUrlWithDns(res.url);
+      if (!redirectDnsCheck.valid) {
+        return {
+          url: targetUrl,
+          title: targetUrl,
+          description: '',
+          textContent: '',
+          fetchedAt,
+          ok: false,
+          error: 'Redirect target blocked by SSRF policy.',
+        };
+      }
+    }
 
     if (!res.ok) {
       return {

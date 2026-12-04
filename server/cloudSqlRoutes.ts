@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { verifyBearerToken } from '../src/middleware/auth.ts';
+import { checkSharedRateLimit } from './distributedRateLimiter.ts';
 import { getOrCreateUser } from '../src/db/users.ts';
 import {
   deleteConversationInSql,
@@ -14,13 +15,28 @@ import {
   upsertProjectInSql,
 } from '../src/db/queries.ts';
 
+// SECURITY: requests are capped at 512 KB — the largest legitimate payload
+// (message content batches) stays well below this; anything bigger is rejected
+// before being buffered into memory.
+const MAX_JSON_BODY_BYTES = 512 * 1024;
+
 function readJsonBody(req: IncomingMessage): Promise<Record<string, any>> {
   return new Promise((resolve) => {
     let bodyStr = '';
+    let totalBytes = 0;
+    let tooLarge = false;
     req.on('data', (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        tooLarge = true;
+        req.destroy();
+        resolve({});
+        return;
+      }
       bodyStr += chunk;
     });
     req.on('end', () => {
+      if (tooLarge) return; // already resolved
       try {
         resolve(bodyStr ? JSON.parse(bodyStr) : {});
       } catch {
@@ -55,6 +71,17 @@ export async function handleCloudSqlApiRequest(
   const uid = decodedUser.uid;
   const email = decodedUser.email || `${uid}@deku.user`;
   const displayName = decodedUser.name || null;
+
+  // SECURITY: per-user quota across all relational-data routes.
+  const rateLimit = await checkSharedRateLimit(`sql:${uid}`, 120, 60);
+  if (rateLimit.unavailable) {
+    sendJson(res, 503, { error: 'Database service temporarily unavailable', code: 'RATE_LIMIT_UNAVAILABLE' });
+    return true;
+  }
+  if (!rateLimit.allowed) {
+    sendJson(res, 429, { error: 'Too many requests. Please try again shortly.', code: 'RATE_LIMITED' });
+    return true;
+  }
 
   try {
     // POST /api/sql/users/sync — Link & upsert Firebase Auth user into PostgreSQL
@@ -228,8 +255,10 @@ export async function handleCloudSqlApiRequest(
     sendJson(res, 404, { error: 'SQL endpoint not found' });
     return true;
   } catch (error: any) {
+    // SECURITY: full details stay in server logs; clients receive a generic message
+    // so database internals (constraint names, SQL fragments) are never exposed.
     console.error('[Cloud SQL API] Request failed:', error);
-    sendJson(res, 500, { error: error?.message || 'Database query failed. Please try again later.' });
+    sendJson(res, 500, { error: 'Database query failed. Please try again later.' });
     return true;
   }
 }
