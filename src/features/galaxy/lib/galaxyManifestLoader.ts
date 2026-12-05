@@ -1,6 +1,7 @@
 import type { GalaxyComponent, GalaxyManifest, GalaxyTrait } from '../types';
 
 export const GALAXY_MANIFEST_URL = '/galaxy/manifest.json';
+export const GALAXY_MANIFEST_BASE = '/galaxy/';
 
 const CATEGORY_IDS = new Set<string>([
   'buttons',
@@ -28,6 +29,17 @@ const TRAIT_IDS = new Set<string>([
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+/** The lightweight index that points at the component record parts. */
+export interface GalaxyManifestIndex {
+  version: number;
+  source: string;
+  license: string;
+  attribution: string;
+  total: number;
+  counts: Record<string, number>;
+  parts: string[];
 }
 
 /**
@@ -59,7 +71,10 @@ export function parseGalaxyComponent(value: unknown): GalaxyComponent | null {
   };
 }
 
-/** Validates the manifest envelope and drops any malformed component rows. */
+/**
+ * Validates a payload that carries component records and drops any malformed
+ * rows.
+ */
 export function parseGalaxyManifest(value: unknown): GalaxyManifest {
   if (!value || typeof value !== 'object') {
     throw new Error('Galaxy manifest is not an object');
@@ -86,11 +101,37 @@ export function parseGalaxyManifest(value: unknown): GalaxyManifest {
   };
 }
 
+/** Validates the manifest index that lists the component record parts. */
+export function parseGalaxyManifestIndex(value: unknown): GalaxyManifestIndex {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Galaxy manifest index is not an object');
+  }
+  const record = value as Record<string, unknown>;
+  if (!isStringArray(record.parts) || record.parts.length === 0) {
+    throw new Error('Galaxy manifest index is missing its part list');
+  }
+  return {
+    version: typeof record.version === 'number' ? record.version : 1,
+    source: typeof record.source === 'string' ? record.source : '',
+    license: typeof record.license === 'string' ? record.license : 'MIT',
+    attribution: typeof record.attribution === 'string' ? record.attribution : '',
+    total: typeof record.total === 'number' ? record.total : 0,
+    counts:
+      record.counts && typeof record.counts === 'object'
+        ? (record.counts as Record<string, number>)
+        : {},
+    parts: record.parts,
+  };
+}
+
 let manifestPromise: Promise<GalaxyManifest> | null = null;
 
 /**
- * Loads (and memoises) the galaxy metadata index. The manifest is a static
- * asset, so a single fetch per session is enough.
+ * Loads (and memoises) the galaxy metadata index.
+ *
+ * The index is a tiny file that points at the component record parts. The parts
+ * are fetched in parallel and merged, which keeps every individual request
+ * small while the library still arrives in one round trip's worth of time.
  */
 export function loadGalaxyManifest(): Promise<GalaxyManifest> {
   if (!manifestPromise) {
@@ -101,7 +142,37 @@ export function loadGalaxyManifest(): Promise<GalaxyManifest> {
         }
         return response.json();
       })
-      .then(parseGalaxyManifest)
+      .then((value) => parseGalaxyManifestIndex(value))
+      .then((index) =>
+        Promise.all(
+          index.parts.map((part) =>
+            fetch(GALAXY_MANIFEST_BASE + part)
+              .then((response) => {
+                if (!response.ok) {
+                  throw new Error('Failed to load galaxy manifest part ' + part);
+                }
+                return response.json();
+              })
+          )
+        )
+          .then((parts) => {
+            const components: GalaxyComponent[] = [];
+            for (const part of parts) {
+              for (const component of parseGalaxyManifest(part).components) {
+                components.push(component);
+              }
+            }
+            return {
+              version: index.version,
+              source: index.source,
+              license: index.license,
+              attribution: index.attribution,
+              total: components.length,
+              counts: index.counts,
+              components,
+            };
+          })
+      )
       .catch((error) => {
         // Allow a later retry if the first attempt failed (e.g. offline start).
         manifestPromise = null;

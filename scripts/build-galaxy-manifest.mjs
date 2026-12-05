@@ -13,6 +13,7 @@
  *   --check  exits non-zero when the committed manifest is out of date.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -215,6 +216,42 @@ function buildManifest() {
   };
 }
 
+/**
+ * The component records are written in small part files next to a lightweight
+ * envelope. Small parts keep every static file small, let the client read the
+ * index first, and let the records be fetched in parallel.
+ */
+const MANIFEST_PARTS_DIR = path.join(galaxyDir, 'manifest');
+const MANIFEST_PARTS = 250;
+
+function writeManifestParts(manifest, targetDir, targetManifestPath) {
+  const partsDir = path.join(targetDir, 'manifest');
+  fs.mkdirSync(partsDir, { recursive: true });
+  for (const entry of fs.readdirSync(partsDir)) {
+    if (entry.endsWith('.json')) fs.rmSync(path.join(partsDir, entry));
+  }
+
+  const parts = [];
+  for (let index = 0; index < manifest.components.length; index += MANIFEST_PARTS) {
+    const slice = manifest.components.slice(index, index + MANIFEST_PARTS);
+    const name = 'part-' + String(parts.length + 1).padStart(3, '0') + '.json';
+    fs.writeFileSync(path.join(partsDir, name), JSON.stringify({ components: slice }), 'utf8');
+    parts.push('manifest/' + name);
+  }
+
+  const envelope = {
+    version: manifest.version,
+    source: manifest.source,
+    license: manifest.license,
+    attribution: manifest.attribution,
+    total: manifest.total,
+    counts: manifest.counts,
+    parts,
+  };
+  fs.writeFileSync(targetManifestPath, JSON.stringify(envelope), 'utf8');
+  return parts.length;
+}
+
 function main() {
   if (!fs.existsSync(galaxyDir)) {
     console.error(`[galaxy] Missing ${galaxyDir}`);
@@ -222,28 +259,49 @@ function main() {
   }
 
   const manifest = buildManifest();
-  const serialized = JSON.stringify(manifest);
 
   if (process.argv.includes('--check')) {
     if (!fs.existsSync(manifestPath)) {
       console.error('[galaxy] manifest.json is missing — run: node scripts/build-galaxy-manifest.mjs');
       process.exit(1);
     }
-    const existing = fs.readFileSync(manifestPath, 'utf8');
-    const existingHash = crypto.createHash('md5').update(existing.trim()).digest('hex');
-    const nextHash = crypto.createHash('md5').update(serialized.trim()).digest('hex');
-    if (existingHash !== nextHash) {
-      console.error('[galaxy] manifest.json is out of date — run: node scripts/build-galaxy-manifest.mjs');
+    // Rebuild into a scratch directory and compare the whole artefact set.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'galaxy-manifest-'));
+    writeManifestParts(manifest, scratch, path.join(scratch, 'manifest.json'));
+
+    const names = ['manifest.json'];
+    for (const entry of fs.readdirSync(path.join(scratch, 'manifest'))) {
+      names.push('manifest/' + entry);
+    }
+
+    let stale = false;
+    for (const name of names) {
+      const fresh = path.join(scratch, name);
+      const existing = path.join(galaxyDir, name);
+      const freshHash = crypto.createHash('md5').update(fs.readFileSync(fresh)).digest('hex');
+      const existingHash = fs.existsSync(existing)
+        ? crypto.createHash('md5').update(fs.readFileSync(existing)).digest('hex')
+        : '';
+      if (freshHash !== existingHash) {
+        console.error('[galaxy] ' + name + ' is out of date');
+        stale = true;
+      }
+    }
+    fs.rmSync(scratch, { recursive: true, force: true });
+
+    if (stale) {
+      console.error('[galaxy] manifest is out of date — run: node scripts/build-galaxy-manifest.mjs');
       process.exit(1);
     }
-    console.log(`[galaxy] manifest.json is up to date (${manifest.total} components)`);
+    console.log(`[galaxy] manifest is up to date (${manifest.total} components in ${names.length - 1} parts)`);
     return;
   }
 
-  fs.writeFileSync(manifestPath, serialized, 'utf8');
-  const kb = (Buffer.byteLength(serialized, 'utf8') / 1024).toFixed(1);
+  const parts = writeManifestParts(manifest, galaxyDir, manifestPath);
+  const kb = (Buffer.byteLength(fs.readFileSync(manifestPath, 'utf8'), 'utf8') / 1024).toFixed(1);
   console.log(
-    `[galaxy] manifest.json written: ${manifest.total} components, ${kb} kB\n` +
+    `[galaxy] manifest written: ${manifest.total} components in ${parts} parts (index ${kb} kB)
+` +
       Object.entries(manifest.counts)
         .map(([key, value]) => `  ${key.padEnd(12)} ${value}`)
         .join('\n')
