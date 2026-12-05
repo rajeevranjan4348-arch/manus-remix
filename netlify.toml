@@ -215,6 +215,14 @@
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
 
+# Galaxy UI Collection component sources. The file names are stable, so they can
+# be cached for a long time, but they are not content hashed, so they must not
+# be marked immutable.
+[[headers]]
+  for = "/galaxy/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=2592000"
+
 [[headers]]
   for = "/*"
   [headers.values]

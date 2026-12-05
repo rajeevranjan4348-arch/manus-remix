@@ -43,6 +43,7 @@ import {
   loadAndroidVoiceSettings,
   loadChatView,
   loadConnectorsStorePanel,
+  loadGalaxyCollectionPage,
   loadHistoryPanel,
   loadImageStudioPage,
   loadMyAIChat,
@@ -66,6 +67,7 @@ const TagAnalyticsModal = lazy(loadTagAnalyticsModal);
 const AndroidVoiceSettings = lazy(loadAndroidVoiceSettings);
 const AndroidConnectorsSettings = lazy(loadAndroidConnectorsSettings);
 const MyAIChat = lazy(loadMyAIChat);
+const GalaxyCollectionPage = lazy(loadGalaxyCollectionPage);
 
 function RouteLoadingFallback() {
   return (
@@ -757,6 +759,12 @@ function AppContent() {
                     <Route
                       path="/images/*"
                       element={<ImageStudioPage />}
+                    />
+                    <Route
+                      path="/galaxy"
+                      element={
+                        <GalaxyCollectionPage onOpenSidebar={handleToggleSidebar} />
+                      }
                     />
                     <Route
                       path="/scheduled"

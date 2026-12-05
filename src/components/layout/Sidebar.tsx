@@ -107,6 +107,7 @@ import {
   loadTagAnalyticsModal,
   preloadChatView,
   preloadConnectorsPanel,
+  preloadGalaxyCollectionPage,
   preloadHistoryPanel,
   preloadImageStudioPage,
   preloadProjectModals,
@@ -858,6 +859,21 @@ export const Sidebar = React.memo(function Sidebar({
     navigate('/scheduled');
   };
 
+  // Reveal the Explore section when the Galaxy collection is on screen so the
+  // new entry is visible. The user can still collapse it again.
+  useEffect(() => {
+    if (location.pathname.startsWith('/galaxy')) {
+      setShowExploreMenu(true);
+    }
+  }, [location.pathname]);
+
+  const handleOpenGalaxyNavigation = () => {
+    setActiveTab('galaxy');
+    preloadGalaxyCollectionPage();
+    triggerLightHaptic(8);
+    navigate('/galaxy');
+  };
+
   const handleOpenPluginsNavigation = () => {
     setActiveTab('plugins');
     preloadConnectorsPanel();
@@ -944,6 +960,7 @@ export const Sidebar = React.memo(function Sidebar({
       return (
         showExploreMenu ||
         location.pathname.startsWith('/scheduled') ||
+        location.pathname.startsWith('/galaxy') ||
         activePanel === 'connectors' || activePanel === 'plugins' ||
         isConnectorsOpen
       );
@@ -1974,6 +1991,35 @@ export const Sidebar = React.memo(function Sidebar({
                             />
                             <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-[#141414] dark:text-white flex-1 text-left">
                               Plugins
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={showExploreMenu ? 0 : -1}
+                            data-testid="sidebar-explore-galaxy"
+                            aria-current={location.pathname.startsWith('/galaxy') ? 'page' : undefined}
+                            onPointerEnter={preloadGalaxyCollectionPage}
+                            onFocus={preloadGalaxyCollectionPage}
+                            onTouchStart={preloadGalaxyCollectionPage}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleMobileSelect(handleOpenGalaxyNavigation);
+                            }}
+                            className={cn(
+                              'manus-sidebar-item-slide manus-touch-target group w-full min-h-[52px] flex items-center gap-4 px-3 py-2.5 rounded-2xl cursor-pointer transition-[background-color,transform,color,box-shadow] duration-200 active:scale-[0.985]',
+                              location.pathname.startsWith('/galaxy')
+                                ? 'bg-black/[0.08] text-[#141414] ring-1 ring-black/[0.06] dark:bg-white/[0.12] dark:text-white dark:ring-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
+                                : 'text-[#141414] hover:bg-black/[0.05] dark:text-white dark:hover:bg-white/[0.07]'
+                            )}
+                          >
+                            <Sparkles
+                              size={24}
+                              strokeWidth={1.85}
+                              className="manus-icon-spring shrink-0 text-[#141414] dark:text-white"
+                            />
+                            <span className="text-[18.5px] font-semibold tracking-[-0.01em] leading-tight text-[#141414] dark:text-white flex-1 text-left">
+                              Galaxy UI
                             </span>
                           </button>
                         </div>

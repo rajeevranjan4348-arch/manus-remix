@@ -72,6 +72,12 @@ export const loadMyAIChat = createCachedLoader(() =>
   import('@/components/chat/MyAIChat').then((m) => ({ default: m.MyAIChat }))
 );
 
+export const loadGalaxyCollectionPage = createCachedLoader(() =>
+  import('@/features/galaxy/GalaxyCollectionPage').then((m) => ({
+    default: m.GalaxyCollectionPage,
+  }))
+);
+
 export const loadProjectModal = createCachedLoader(() =>
   import('@/components/projects/ProjectModal').then((m) => ({ default: m.ProjectModal }))
 );
@@ -118,6 +124,10 @@ export function preloadConnectorsPanel(): void {
 
 export function preloadTagAnalyticsModal(): void {
   void loadTagAnalyticsModal().catch(() => {});
+}
+
+export function preloadGalaxyCollectionPage(): void {
+  void loadGalaxyCollectionPage().catch(() => {});
 }
 
 export function preloadProjectModals(): void {
