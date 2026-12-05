@@ -102,7 +102,7 @@ function TaskView({
     if (taskId) {
       loadTask(taskId);
     }
-  }, [taskId]);
+  }, [taskId, loadTask]);
 
   const effectiveStatus = (isLoading && taskStatus === 'idle' ? 'running' : taskStatus) as
     | 'idle'
