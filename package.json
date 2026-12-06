@@ -18,6 +18,8 @@
     "@capacitor/cli": "^7.4.3",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@types/pg": "^8.23.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.12.0",
     "typescript": "~5.9.3",
@@ -46,7 +48,7 @@
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",
     "@radix-ui/react-aspect-ratio": "^1.1.8",
-    "@radix-ui/react-avatar": "^1.1.11",
+    "@radix-ui/react-avatar": "^1.2.11",
     "@radix-ui/react-checkbox": "^1.3.3",
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-context-menu": "^2.2.16",
@@ -61,7 +63,7 @@
     "@radix-ui/react-radio-group": "^1.3.8",
     "@radix-ui/react-scroll-area": "^1.2.10",
     "@radix-ui/react-select": "^2.2.6",
-    "@radix-ui/react-separator": "^1.1.8",
+    "@radix-ui/react-separator": "^1.2.8",
     "@radix-ui/react-slider": "^1.3.6",
     "@radix-ui/react-slot": "^1.2.4",
     "@radix-ui/react-switch": "^1.2.6",
@@ -92,7 +94,7 @@
     "firebase-admin": "^14.5.0",
     "fflate": "^0.8.3",
     "framer-motion": "^12.26.2",
-    "glob": "^13.0.0",
+    "glob": "^15.0.0",
     "gsap": "^3.14.2",
     "input-otp": "^1.4.2",
     "lucide-motion": "^1.0.0",
@@ -100,9 +102,11 @@
     "motion": "^14.3.0",
     "next-themes": "^0.4.6",
     "pg": "^8.23.1",
-    "postcss": "8.4.31",
+    "postcss": "8.5.34",
     "pulsoicon-react": "6.2.0",
+    "react": "19.3.1",
     "react-day-picker": "^9.13.0",
+    "react-dom": "19.3.1",
     "react-hook-form": "^7.69.0",
     "react-markdown": "^10.1.0",
     "react-resizable-panels": "^4.2.0",
@@ -122,5 +126,8 @@
     "three": "^0.186.1",
     "vaul": "^1.1.2",
     "zod": "^4.3.4"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7"
   }
 }
