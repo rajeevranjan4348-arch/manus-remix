@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GALAXY_CATEGORIES, buildGalaxyCollections } from '../src/features/galaxy/lib/galaxyCatalog';
-import { parseGalaxyManifest } from '../src/features/galaxy/lib/galaxyManifestLoader';
+import { parseGalaxyManifest, parseGalaxyManifestIndex } from '../src/features/galaxy/lib/galaxyManifestLoader';
 import type { GalaxyComponent } from '../src/features/galaxy/types';
 
 const REPO = path.resolve(__dirname, '..');
@@ -10,8 +10,22 @@ const GALAXY_DIR = path.join(REPO, 'public', 'galaxy');
 const MANIFEST_PATH = path.join(GALAXY_DIR, 'manifest.json');
 
 function readManifest(): { components: GalaxyComponent[]; total: number; counts: Record<string, number> } {
-  const raw = fs.readFileSync(MANIFEST_PATH, 'utf-8');
-  return parseGalaxyManifest(JSON.parse(raw)) as never;
+  // The shipped manifest is a small index that points at component record
+  // parts under public/galaxy/manifest/. Mirror the runtime loader
+  // (loadGalaxyManifest) by reading the index and stitching every part.
+  const index = parseGalaxyManifestIndex(JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf-8')));
+  const components: GalaxyComponent[] = [];
+  for (const part of index.parts) {
+    const raw = fs.readFileSync(path.join(GALAXY_DIR, part), 'utf-8');
+    for (const component of parseGalaxyManifest(JSON.parse(raw)).components) {
+      components.push(component);
+    }
+  }
+  return {
+    components,
+    total: components.length,
+    counts: index.counts,
+  } as never;
 }
 
 function listComponentFiles(): string[] {
