@@ -333,22 +333,19 @@ export function speakCleanHumanVoice(text: string, options: SpeakOptions = {}): 
 
   utterance.onstart = () => {
     emitRobotEvent('VOICE_PLAYBACK_STARTED');
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'speaking' }));
     options.onStart?.();
   };
 
   utterance.onend = () => {
     emitRobotEvent('VOICE_PLAYBACK_ENDED');
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
     options.onEnd?.();
   };
 
   utterance.onerror = (e) => {
-    emitRobotEvent('VOICE_PLAYBACK_ENDED');
-    if (e.error !== 'interrupted' && e.error !== 'canceled') emitRobotEvent('TASK_FAILED');
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
+    const cancelled = e.error === 'interrupted' || e.error === 'canceled';
+    emitRobotEvent((cancelled ? 'VOICE_PLAYBACK_ENDED' : 'VOICE_PLAYBACK_FAILED') as any);
     // Only fire if not an intentional cancel
-    if (e.error !== 'interrupted' && e.error !== 'canceled') {
+    if (!cancelled) {
       options.onError?.(e);
     } else {
       options.onEnd?.();
@@ -366,6 +363,5 @@ export function stopCleanSpeech(): void {
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
     emitRobotEvent('VOICE_PLAYBACK_ENDED');
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
   }
 }

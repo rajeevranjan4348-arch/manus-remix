@@ -1,5 +1,4 @@
 import React, { useState, useRef } from 'react';
-import { RobotHead } from 'robot-heads';
 import { 
   Mic, 
   Layout, 
@@ -27,6 +26,10 @@ import {
 } from 'lucide-react';
 import { Plus } from 'pulsoicon-react';
 import { cn } from '@/lib/utils';
+import { RobotStage } from '@/components/robot/RobotStage';
+import { RobotDialogue } from '@/components/robot/RobotDialogue';
+import { useRobotSnapshot, useRobotWelcome, dispatchRobotEvent } from '@/hooks/useRobotLifecycle';
+import { getRobotStatusText } from '@/lib/robot/greeting';
 import { gsap } from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -198,10 +201,9 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
   const [robotAntenna, setRobotAntenna] = useState(() => initialSettings.robotAntenna ?? true);
   const [robotFloorShadow, setRobotFloorShadow] = useState(() => initialSettings.robotFloorShadow ?? true);
   const [robotSeed, setRobotSeed] = useState(() => initialSettings.robotSeed ?? 0.3);
-  const [isHappyExpression, setIsHappyExpression] = useState(false);
-  const [ambientRobotState, setAmbientRobotState] = useState<RobotHeadState>('idle');
+  const robotSnapshot = useRobotSnapshot();
+  const { active: welcomeActive, greeting: welcomeGreeting, reducedMotion: prefersReducedMotionRobot } = useRobotWelcome();
   const [manualOverrideState, setManualOverrideState] = useState<RobotHeadState | null>(null);
-  const [isTypingPrompt, setIsTypingPrompt] = useState(false);
   const [showIndiaClock, setShowIndiaClock] = useState(false);
   const [indiaClockTime, setIndiaClockTime] = useState('');
   const [indiaClockDate, setIndiaClockDate] = useState('');
@@ -215,46 +217,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
       if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
     };
   }, []);
-  const typingTimerRef = useRef<number | null>(null);
-
-  // Ambient multi-expression cycle (normal/idle -> thinking 🤔 -> happy 😊 -> searching -> working)
-  React.useEffect(() => {
-    if (robotPaused || robotState !== 'idle') return;
-    let stepIndex = 0;
-    let timerId: number;
-
-    const scheduleNextExpression = () => {
-      const currentStep = AMBIENT_ROBOT_EXPRESSION_SEQUENCE[stepIndex];
-      setAmbientRobotState(currentStep.state);
-      timerId = window.setTimeout(() => {
-        stepIndex = (stepIndex + 1) % AMBIENT_ROBOT_EXPRESSION_SEQUENCE.length;
-        scheduleNextExpression();
-      }, currentStep.durationMs);
-    };
-
-    scheduleNextExpression();
-    return () => window.clearTimeout(timerId);
-  }, [robotPaused, robotState]);
-
-  // Trigger typing animation state when user types in the prompt
-  React.useEffect(() => {
-    if (!prompt.trim()) {
-      setIsTypingPrompt(false);
-      return;
-    }
-    setIsTypingPrompt(true);
-    if (typingTimerRef.current) {
-      window.clearTimeout(typingTimerRef.current);
-    }
-    typingTimerRef.current = window.setTimeout(() => {
-      setIsTypingPrompt(false);
-    }, 2400);
-    return () => {
-      if (typingTimerRef.current) {
-        window.clearTimeout(typingTimerRef.current);
-      }
-    };
-  }, [prompt]);
 
   React.useEffect(() => {
     if (!showIndiaClock) return;
@@ -287,14 +249,11 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     if (robotTapCountRef.current >= 3) {
       robotTapCountRef.current = 0;
       setShowIndiaClock((visible) => !visible);
-      setIsHappyExpression(false);
       setManualOverrideState(null);
       return;
     }
 
-    const nextState = getNextCycledRobotState(
-      manualOverrideState || (isHappyExpression ? 'happy' : ambientRobotState)
-    );
+    const nextState = getNextCycledRobotState(manualOverrideState || robotState);
     setManualOverrideState(nextState);
     if (manualOverrideTimerRef.current) {
       window.clearTimeout(manualOverrideTimerRef.current);
@@ -943,7 +902,6 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     setToolStates(createInitialToolStates());
     setShowIndiaClock(false);
     setManualOverrideState(null);
-    setIsHappyExpression(false);
     clearScreenScrollPosition('screen:home');
     containerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
     onResetWorkspace?.();
@@ -1179,23 +1137,25 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+    dispatchRobotEvent({ type: 'WELCOME_COMPLETED' });
+    dispatchRobotEvent({ type: 'REQUEST_SUBMITTED', mode: options.mode === 'work' ? 'work' : 'chat' });
     onStartTask(taskPrompt, options);
     setIsExpanded(false);
   };
 
   const effectiveRobotState = resolveContextualRobotState({
-    baseState: robotState,
+    baseState: (robotSnapshot.visual as RobotHeadState) || 'idle',
     manualOverrideState,
-    ambientState: ambientRobotState,
-    isHappyExpression,
     isExtracting,
     isListening,
     isThinkHarder,
-    isTypingPrompt,
-    promptText: prompt,
     activeIntentLabel: activeIntent?.label ?? null,
     chatWorkMode,
   });
+  const robotLanguage = welcomeGreeting?.language ?? (initialSettings.language === 'hi' ? 'hinglish' : 'en');
+  const robotStatusText = getRobotStatusText(robotSnapshot.phase, robotLanguage);
+  const robotStatusTone =
+    robotSnapshot.phase === 'SUCCESS' ? 'success' : robotSnapshot.phase === 'ERROR' ? 'error' : 'neutral';
 
   const showPullIndicator = pullToRefresh.active || isPullRefreshing;
   const contentPullOffsetPx =
@@ -1273,24 +1233,31 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
               }
             }}
           >
-            <RobotHead
-              state={effectiveRobotState}
-              shape={robotShape}
-              size={148}
-              color={ROBOT_THEMES[robotTheme]?.shell || ROBOT_THEMES[0].shell}
-              trimColor={ROBOT_THEMES[robotTheme]?.trim || ROBOT_THEMES[0].trim}
-              screenColor={ROBOT_THEMES[robotTheme]?.screen || ROBOT_THEMES[0].screen}
-              speed={robotSpeed}
-              paused={robotPaused}
-              interactive={robotInteractive}
-              antenna={robotAntenna}
-              floorShadow={robotFloorShadow}
-              seed={robotSeed}
-              aria-label={`Deku AI robot assistant, ${effectiveRobotState}`}
-              data-hero-robot-shape={robotShape}
-              data-robot-state={effectiveRobotState}
-              className={`shrink-0 transform transition-transform manus-hero-robot-gloss ${robotPaused ? '' : 'manus-hero-robot-breathe'} ${showIndiaClock ? 'opacity-20' : ''}`}
-            />
+            <div data-robot-state={effectiveRobotState}>
+              <RobotStage
+                phase={robotSnapshot.phase}
+                visual={effectiveRobotState}
+                entrance={!prefersReducedMotionRobot}
+                showStatus={false}
+                className="shrink-0"
+                robotProps={{
+                  shape: robotShape,
+                  size: 148,
+                  color: ROBOT_THEMES[robotTheme]?.shell || ROBOT_THEMES[0].shell,
+                  trimColor: ROBOT_THEMES[robotTheme]?.trim || ROBOT_THEMES[0].trim,
+                  screenColor: ROBOT_THEMES[robotTheme]?.screen || ROBOT_THEMES[0].screen,
+                  speed: robotSpeed,
+                  paused: robotPaused,
+                  interactive: robotInteractive,
+                  antenna: robotAntenna,
+                  floorShadow: robotFloorShadow,
+                  seed: robotSeed,
+                  'aria-label': `Deku AI robot assistant, ${effectiveRobotState}`,
+                  'data-hero-robot-shape': robotShape,
+                  className: `shrink-0 transform transition-transform manus-hero-robot-gloss ${robotPaused ? '' : 'manus-hero-robot-breathe'} ${showIndiaClock ? 'opacity-20' : ''}`,
+                } as any}
+              />
+            </div>
             {showIndiaClock && (
               <div
                 className="manus-dropdown-spring absolute inset-x-3 top-1/2 -translate-y-1/2 z-10 rounded-xl border border-white/[0.15] bg-[#0A0A0A]/95 backdrop-blur-md text-[#FFFFFF] px-2 py-3 text-center shadow-xl pointer-events-none"
@@ -1303,6 +1270,13 @@ function HomeComponent({ onStartTask, onResetWorkspace, personality, onPersonali
               </div>
             )}
           </div>
+          <RobotDialogue
+            phase={robotSnapshot.phase}
+            welcomeActive={welcomeActive}
+            greeting={welcomeGreeting}
+            statusText={robotStatusText}
+            statusTone={robotStatusTone}
+          />
         </div>
 
         <div ref={homeComposerBlockRef} className="w-full max-w-3xl mx-auto space-y-5 sm:space-y-6 animate-on-load">

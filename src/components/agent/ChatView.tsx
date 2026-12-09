@@ -1457,40 +1457,10 @@ export function ChatView({
     setInput(restored);
   }, []);
 
-  // Granular robot reaction sync with task status and active execution step
-  useEffect(() => {
-    if (status === 'error') {
-      window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'error' }));
-      return;
-    }
-
-    if (status === 'completed') {
-      window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'happy' }));
-      const timer = setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
-      }, 4000);
-      return () => clearTimeout(timer);
-    }
-
-    if (status === 'running' || isLoading) {
-      const runningStep = steps.find(s => s.status === 'running');
-      if (runningStep) {
-        const label = runningStep.label.toLowerCase();
-        if (label.includes('search') || label.includes('fetch') || label.includes('research') || label.includes('url')) {
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'searching' }));
-        } else if (label.includes('code') || label.includes('data') || label.includes('chart') || label.includes('building') || label.includes('execut') || label.includes('script')) {
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'working' }));
-        } else {
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'thinking' }));
-        }
-      } else {
-        window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'thinking' }));
-      }
-      return;
-    }
-
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
-  }, [status, isLoading, steps]);
+  // Robot reactions are owned by the centralized lifecycle bridge
+  // (src/lib/robot/robotEventBridge.ts). This view deliberately does not
+  // dispatch visual states from render state, which previously caused the
+  // celebration to replay on every step update and while loading history.
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
   const [composerMenuNav, setComposerMenuNav] = useState(INITIAL_COMPOSER_MENU_NAV_STATE);
   const isPlusMenuOpen = composerMenuNav.current === 'plus_menu';

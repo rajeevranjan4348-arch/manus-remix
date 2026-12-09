@@ -4,7 +4,9 @@ import { toast } from 'sonner';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { useAgentTask } from './hooks/useAgentTask';
+import { useRobotEventBridge } from './hooks/useRobotLifecycle';
 import { useWebsiteBuilder } from './hooks/useWebsiteBuilder';
+import { isWorkModeBuildRequest, planProjectRequest } from './lib/projectPlanning';
 import { BlinkProvider, BlinkAuthProvider, useBlinkAuth } from '@blinkdotnew/react';
 import { FirebaseProvider } from './context/FirebaseContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -324,7 +326,9 @@ function AppContent() {
     return () => window.removeEventListener('gmp-quota-exceeded', handleGmpQuotaExceeded);
   }, []);
   useBlinkAuth();
-  
+  // Central bridge: real SSE / task / tool / voice / Work Mode events -> robot.
+  useRobotEventBridge();
+
   // Data analysis hook
   const agentTask = useAgentTask();
   const { startTask, resetTask } = agentTask;
@@ -548,17 +552,34 @@ function AppContent() {
   const {
     startBuilding,
     resetBuilder,
+    refineProject,
+    exportProject,
+    prepareDeployment,
+    refreshFiles,
+    readFile,
     currentTask: websiteTask,
+    plan: websitePlan,
     steps: websiteSteps,
     taskStatus: websiteStatus,
     previewUrl,
     isLoading: isBuilding,
-    isInitializing
+    isInitializing,
+    files: projectFiles,
+    isFilesLoading,
+    fileError,
+    isExporting,
+    deploymentPrep,
+    isPreparingDeployment,
+    repairAttempts,
   } = useWebsiteBuilder();
 
   const handleStartTask = useCallback(async (prompt: string, options: any = {}) => {
-    if (options?.format === 'website') {
-      const websiteName = options.websiteName || prompt.split(' ').slice(0, 3).join(' ') + ' Website';
+    const wantsProjectBuild =
+      options?.format === 'website' ||
+      (options?.mode === 'work' && isWorkModeBuildRequest(prompt, options));
+    if (wantsProjectBuild) {
+      const plan = planProjectRequest(prompt, { ...options, format: 'website' });
+      const websiteName = options.websiteName || plan.title;
       startBuilding(prompt, websiteName);
     } else {
       preloadChatView();
@@ -695,12 +716,25 @@ function AppContent() {
             <div className="w-full h-full min-h-0 manus-transition-enter">
               <Suspense fallback={<RouteLoadingFallback />}>
                 <WebsiteBuilderView
-                  websiteName={websiteTask?.websiteName || 'Website'}
+                  websiteName={websiteTask?.websiteName || websitePlan?.title || 'Project'}
                   steps={websiteSteps}
                   status={websiteStatus === 'idle' ? 'running' : websiteStatus as any}
                   onReset={handleReset}
                   previewUrl={previewUrl}
                   isLoading={isBuilding || isInitializing}
+                  plan={websitePlan}
+                  files={projectFiles}
+                  isFilesLoading={isFilesLoading}
+                  fileError={fileError}
+                  isExporting={isExporting}
+                  deploymentPrep={deploymentPrep}
+                  isPreparingDeployment={isPreparingDeployment}
+                  repairAttempts={repairAttempts}
+                  onRefine={refineProject}
+                  onExport={exportProject}
+                  onPrepareDeployment={prepareDeployment}
+                  onRefreshFiles={refreshFiles}
+                  onReadFile={readFile}
                 />
               </Suspense>
             </div>

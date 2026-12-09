@@ -99,6 +99,7 @@ import webhooksFunctionHandler from './netlify/functions/webhooks';
 import mcpFunctionHandler from './netlify/functions/mcp';
 import syncFunctionHandler from './netlify/functions/sync';
 import capabilitiesFunctionHandler from './netlify/functions/capabilities';
+import workProjectsFunctionHandler from './netlify/functions/work-projects';
 
 class StreamCircuitBreaker {
   private failureCount = 0;
@@ -240,7 +241,9 @@ function geminiApiPlugin(): Plugin {
             url.startsWith('/api/sync') ||
             url.startsWith('/.netlify/functions/sync') ||
             url.startsWith('/api/capabilities') ||
-            url.startsWith('/.netlify/functions/capabilities'))
+            url.startsWith('/.netlify/functions/capabilities') ||
+            url.startsWith('/api/work') ||
+            url.startsWith('/.netlify/functions/work-projects'))
         ) {
           const chunks: Buffer[] = [];
           const abortController = new AbortController();
@@ -269,9 +272,11 @@ function geminiApiPlugin(): Plugin {
               });
 
               const handler =
-                url.startsWith('/api/capabilities') || url.startsWith('/.netlify/functions/capabilities')
-                  ? capabilitiesFunctionHandler
-                  : url.startsWith('/api/sandbox') || url.startsWith('/.netlify/functions/sandbox')
+                url.startsWith('/api/work') || url.startsWith('/.netlify/functions/work-projects')
+                  ? workProjectsFunctionHandler
+                  : url.startsWith('/api/capabilities') || url.startsWith('/.netlify/functions/capabilities')
+                    ? capabilitiesFunctionHandler
+                    : url.startsWith('/api/sandbox') || url.startsWith('/.netlify/functions/sandbox')
                     ? sandboxFunctionHandler
                     : url.startsWith('/api/browser') || url.startsWith('/.netlify/functions/browser')
                       ? browserFunctionHandler
