@@ -121,9 +121,9 @@ interface CategorySignal {
 const CATEGORY_SIGNALS: CategorySignal[] = [
   { category: 'game_arcade_2d', keywords: /\b(snake|tetris|arcade|shooting game|shooter|space invaders|pong|breakout|flappy|racing game|2d game|platformer|endless runner|runner game)\b/i, weight: 3 },
   { category: 'game_runner', keywords: /\b(endless runner|jumping game|dodge game)\b/i, weight: 2 },
-  { category: 'game_puzzle', keywords: /\b(puzzle game|memory game|match[- ]?3|sudoku|2048|quiz game|word game)\b/i, weight: 3 },
+  { category: 'game_puzzle', keywords: /\b(puzzle game|memory game|match[- ]?3|sudoku|2048|quiz game|word game)\b/i, weight: 4 },
   { category: 'game_board_card', keywords: /\b(chess|checkers|board game|card game|tic[- ]?tac[- ]?toe|connect four|blackjack|solitaire)\b/i, weight: 3 },
-  { category: 'game_3d_lite', keywords: /\b(3d game|three\.?js game|3d scene|first[- ]person|3d racing)\b/i, weight: 3 },
+  { category: 'game_3d_lite', keywords: /\b(3d game|three\.?js game|3d scene|first[- ]person|3d racing)\b/i, weight: 4 },
   { category: 'rest_api', keywords: /\b(rest api|backend service|api server|microservice|endpoint|express server|crud api)\b/i, weight: 3 },
   { category: 'admin_dashboard', keywords: /\b(admin (panel|dashboard)|analytics dashboard|metrics dashboard|internal tool|crm|management dashboard)\b/i, weight: 3 },
   { category: 'saas_web_app', keywords: /\b(saas|web app|web application|subscription app|multi[- ]tenant|crud app|client portal)\b/i, weight: 3 },
