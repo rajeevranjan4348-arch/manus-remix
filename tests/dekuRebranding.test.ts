@@ -55,7 +55,10 @@ describe('Global Rebranding Verification — Manus AI → Deku AI', () => {
     const catalogSrc = readText('src/lib/modelCatalog.ts');
     expect(topbarSrc).toContain('MODEL_CATALOG');
     expect(catalogSrc).toContain('Full Cowling');
-    expect(topbarSrc).toContain('Deku is typing...');
+    // Topbar copy moved into the robot status helper so it reflects real state.
+    expect(topbarSrc).toContain('getTopbarStatusText(robotSnapshot.phase)');
+    const greetingSrc = readText('src/lib/robot/greeting.ts');
+    expect(greetingSrc).toContain("'Deku is typing...'");
 
     const workThinkingSrc = readText('src/components/agent/WorkModeThinkingAnimation.tsx');
     expect(workThinkingSrc).toContain("'Deku Deep Reasoning'");

@@ -5,6 +5,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { useAgentTask } from './hooks/useAgentTask';
 import { useRobotEventBridge } from './hooks/useRobotLifecycle';
+import { useUniversalButtonAnimations } from './hooks/useUniversalButtonAnimations';
 import { useWebsiteBuilder } from './hooks/useWebsiteBuilder';
 import { isWorkModeBuildRequest, planProjectRequest } from './lib/projectPlanning';
 import { BlinkProvider, BlinkAuthProvider, useBlinkAuth } from '@blinkdotnew/react';
@@ -328,6 +329,8 @@ function AppContent() {
   useBlinkAuth();
   // Central bridge: real SSE / task / tool / voice / Work Mode events -> robot.
   useRobotEventBridge();
+  // One delegated animation layer for every button-like control.
+  useUniversalButtonAnimations();
 
   // Data analysis hook
   const agentTask = useAgentTask();
