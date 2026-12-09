@@ -6,7 +6,8 @@ export type CapabilityId =
   | 'thinking'
   | 'deep_research'
   | 'study'
-  | 'game_studio';
+  | 'game_studio'
+  | 'universal_builder';
 
 export type CapabilityExecutionStatus = 'completed' | 'error' | 'cancelled';
 
@@ -85,6 +86,7 @@ export const ALL_CAPABILITY_IDS: readonly CapabilityId[] = [
   'deep_research',
   'study',
   'game_studio',
+  'universal_builder',
 ] as const;
 
 const executionHistory: CapabilityExecutionRecord[] = [];
@@ -469,6 +471,14 @@ export function getCapabilityStatusSnapshot() {
     configured,
     provider: 'Google Gemini',
     capabilities: {
+      universal_builder: {
+        id: 'universal_builder',
+        label: 'Universal Builder',
+        available: configured,
+        endpoint: '/api/capabilities/universal-builder',
+        models: [CAPABILITY_PRIMARY_MODEL, ...CAPABILITY_FALLBACK_MODELS],
+        usage: usage.universal_builder,
+      },
       create_image: {
         id: 'create_image',
         label: 'Create Image',

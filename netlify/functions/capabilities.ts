@@ -19,6 +19,7 @@ import { executeThinkingCapability } from '../../server/thinkingService';
 import { executeDeepResearchCapability } from '../../server/deepResearchService';
 import { executeStudyCapability } from '../../server/studyService';
 import { executeGameStudioCapability } from '../../server/gameStudioService';
+import { executeUniversalBuilderCapability } from '../../server/universalBuilderService';
 import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
 import { verifyBearerToken } from '../../src/middleware/auth';
@@ -198,6 +199,19 @@ async function dispatchCapability(
         currentHtml: typeof body.currentHtml === 'string' ? body.currentHtml : undefined,
         files: Array.isArray(body.files) ? body.files : undefined,
         engine: body.engine,
+        taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+        signal,
+        onProgress,
+      });
+    }
+
+    case 'universal-builder':
+    case 'universal_builder': {
+      return executeUniversalBuilderCapability({
+        action: body.action,
+        prompt: typeof body.prompt === 'string' ? body.prompt : '',
+        category: typeof body.category === 'string' ? body.category : undefined,
+        files: Array.isArray(body.files) ? body.files : undefined,
         taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
         signal,
         onProgress,
