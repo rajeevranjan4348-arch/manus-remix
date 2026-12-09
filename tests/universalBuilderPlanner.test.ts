@@ -75,7 +75,7 @@ describe('selectStack', () => {
 
 describe('buildUniversalPlan', () => {
   it('produces a complete plan with all workflow phases', () => {
-    const plan = buildUniversalPlan({ prompt: 'Build a Tetris-style puzzle game' });
+    const plan = buildUniversalPlan({ prompt: 'Build a puzzle game with win conditions' });
     expect(plan.stack).toBe('dom-puzzle');
     expect(plan.phases.map((p) => p.id)).toEqual([
       'understand', 'plan', 'architecture', 'create_files', 'implement',
