@@ -33,7 +33,6 @@ import {
   PROJECT_LIMITS,
   selectStack,
   type ProjectDiagnostics,
-  type ProjectFileInput,
   type UniversalBuildPlan,
   type UniversalProjectCategory,
 } from './projectPlanner';
@@ -75,8 +74,6 @@ export interface UniversalBuilderResult {
   model: string;
   durationMs: number;
 }
-
-const MAX_REPAIR_ATTEMPTS = 1;
 
 function emitProgress(
   request: UniversalBuilderRequest,
