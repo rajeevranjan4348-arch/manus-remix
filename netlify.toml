@@ -130,6 +130,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/work/*"
+  to = "/.netlify/functions/work-projects"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/browser/*"
   to = "/.netlify/functions/browser"
   status = 200

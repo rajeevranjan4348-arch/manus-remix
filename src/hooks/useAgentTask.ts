@@ -1283,7 +1283,7 @@ export function useAgentTask() {
     setTaskStatus('completed');
     setPhase('completed');
     setSteps(prev => prev.map(step => step.status === 'running' ? { ...step, status: 'completed' as const } : step));
-    emitRobotEvent('AI_GENERATION_ENDED');
+    emitRobotEvent('AI_GENERATION_CANCELLED' as any);
     window.dispatchEvent(new CustomEvent('manus_agent_generating', {
       detail: { isGenerating: false, mode: 'work' }
     }));
@@ -1637,11 +1637,22 @@ export function useAgentTask() {
           .map((p: any) => ({
             toolName: p.toolName,
             args: p.input,
+            state: p.state,
+            result: p.result,
           }));
       if (lastMessage.role === 'assistant' && toolInvocations && toolInvocations.length > 0) {
         toolInvocations.forEach((invocation: any) => {
           const toolName = invocation.toolName;
           const invocationKey = `${lastMessage.id || 'last'}_${toolName}_${JSON.stringify(invocation.args || {})}`;
+          const invocationState = String(invocation.state || '');
+          const isResultState = /^(result|output-available|completed|success)$/i.test(invocationState);
+          if (isResultState) {
+            if (!processedInvocationsRef.current.has(invocationKey)) {
+              processedInvocationsRef.current.add(invocationKey);
+              emitRobotEvent((toolName === 'web_search' ? 'SEARCH_ENDED' : 'TOOL_COMPLETED') as any);
+            }
+            return;
+          }
           if (processedInvocationsRef.current.has(invocationKey)) {
             return;
           }
