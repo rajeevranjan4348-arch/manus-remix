@@ -1565,7 +1565,77 @@ class ToolRegistryService {
         };
       },
     });
+
+    // 36. universal_build_project
+    this.register({
+      name: 'universal_build_project',
+      displayName: 'Universal Project Builder',
+      description:
+        'Plan, generate, verify, and self-repair complete software projects (websites, landing pages, business sites, e-commerce, SaaS apps, dashboards, social or education apps, AI apps, REST APIs, utilities, and 2D/3D-lite browser games) from a natural-language description. Returns a build plan, complete project files, static verification diagnostics, and a sandboxed preview document for browser projects.',
+      category: 'coding',
+      riskLevel: 'moderate',
+      parameters: {
+        prompt: {
+          type: 'string',
+          description: 'Natural-language description of the project to build, including required features.',
+          required: true,
+        },
+        action: {
+          type: 'string',
+          description: 'Build action: plan (blueprint only), generate (full build), iterate (apply a change), or debug (repair reported issues).',
+          enum: ['plan', 'generate', 'iterate', 'debug'],
+          default: 'generate',
+        },
+        category: {
+          type: 'string',
+          description: 'Optional project category override, e.g. game_arcade_2d, saas_web_app, rest_api, landing_page.',
+        },
+      },
+      handler: async (args, context) => {
+        const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
+        if (!authHeader) {
+          return {
+            success: false,
+            error: 'AUTHENTICATION_REQUIRED',
+            summary: 'Sign in to build projects with the Universal Builder.',
+          };
+        }
+        const res = await fetch('/api/capabilities/universal-builder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: authHeader },
+          signal: context.signal,
+          body: JSON.stringify({
+            action: typeof args.action === 'string' ? args.action : 'generate',
+            prompt: String(args.prompt || ''),
+            category: typeof args.category === 'string' ? args.category : undefined,
+            taskId: context.taskId,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          return {
+            success: false,
+            data,
+            error: data?.error || `HTTP ${res.status}`,
+            summary: data?.error || `Universal build failed (HTTP ${res.status}).`,
+          };
+        }
+        const result = data.result ?? data;
+        const fileCount = Array.isArray(result?.files) ? result.files.length : 0;
+        const repaired = result?.repairAttempts ? ` Self-repair ran ${result.repairAttempts} time(s).` : '';
+        const verifiedText =
+          result?.verified === false
+            ? `Generated with ${result?.diagnostics?.errors?.length ?? 'unknown'} unresolved issue(s)`
+            : 'Verified';
+        return {
+          success: true,
+          data: result,
+          summary: `Project "${result?.title || 'untitled'}" (${result?.category}, stack: ${result?.stack}): ${verifiedText}, ${fileCount} file(s).${repaired}`,
+        };
+      },
+    });
   }
+
 }
 
 export const toolRegistry = new ToolRegistryService();
