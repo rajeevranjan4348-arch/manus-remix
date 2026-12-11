@@ -70,15 +70,39 @@ const defaultPreviewProbe: PreviewProbeFn = async (url, timeoutMs) => {
     return { ok: false, error: urlCheck.error || 'Preview URL failed security validation.' };
   }
   try {
-    const res = await fetch(urlCheck.normalizedUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    let currentUrl = urlCheck.normalizedUrl;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+      res = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location || hop === 3) {
+          return { ok: false, status: res.status, error: location ? 'Preview redirect limit exceeded.' : `Preview returned HTTP ${res.status}` };
+        }
+        let resolved: string;
+        try {
+          resolved = new URL(location, currentUrl).toString();
+        } catch {
+          return { ok: false, error: 'Preview server returned an invalid redirect URL.' };
+        }
+        const hopCheck = validateBrowserNavigationUrl(resolved);
+        if (!hopCheck.valid || !hopCheck.normalizedUrl) {
+          return { ok: false, error: hopCheck.error || 'Preview redirect target failed security validation.' };
+        }
+        currentUrl = hopCheck.normalizedUrl;
+        continue;
+      }
+      break;
+    }
+    const status = res?.status ?? 0;
     return {
-      ok: res.status >= 200 && res.status < 500,
-      status: res.status,
-      error: res.status >= 500 ? `Preview server returned HTTP ${res.status}` : undefined,
+      ok: status >= 200 && status < 500,
+      status,
+      error: status >= 500 ? `Preview server returned HTTP ${status}` : undefined,
     };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Preview server is unreachable.' };

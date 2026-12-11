@@ -29,7 +29,7 @@ export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
     id: 'manus-1.6-lite',
     name: 'Full Cowling',
     shortBadge: 'Full Cowling',
-    badge: '5% Fast',
+    badge: 'Fast',
     desc: 'Fast execution for quick chats and requests (1M context)',
     iconKey: 'zap',
     agentModelId: 'google/manus-1.6-lite',
@@ -37,9 +37,9 @@ export const MODEL_CATALOG: readonly ModelCatalogItem[] = [
   },
   {
     id: 'manus-1.6-max',
-    name: 'Faux 100%',
-    shortBadge: 'Faux 100%',
-    badge: 'Overdrive',
+    name: 'Overdrive',
+    shortBadge: 'Overdrive',
+    badge: 'Max',
     desc: 'Deep reasoning & autonomous workflows (2M context)',
     iconKey: 'brain',
     agentModelId: 'google/manus-1.6-max',
@@ -175,10 +175,10 @@ export function resolveResponseModelBadge(
   if (executionMetadata?.fallbackUsed && actualRaw && actualRaw !== 'unavailable') {
     const lowerActual = actualRaw.toLowerCase();
     if (lowerActual.includes('3.1-pro')) {
-      return { label: 'Faux 100%', title: `Answered by ${actualRaw}` };
+      return { label: 'Overdrive', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('4-neon') || lowerActual.includes('4-carbon')) {
-      return { label: 'Faux 100%', title: `Answered by ${actualRaw}` };
+      return { label: 'Overdrive', title: `Answered by ${actualRaw}` };
     }
     if (lowerActual.includes('4-hydrogen')) {
       return { label: 'Gearshift', title: `Answered by ${actualRaw}` };
@@ -219,7 +219,7 @@ export function resolveResponseModelBadge(
 
   if (actualRaw && actualRaw !== 'unavailable') {
     const lowerActual = actualRaw.toLowerCase();
-    if (lowerActual.includes('3.1-pro')) return { label: 'Faux 100%', title: actualRaw };
+    if (lowerActual.includes('3.1-pro')) return { label: 'Overdrive', title: actualRaw };
     if (lowerActual.includes('flash-lite')) return { label: 'Full Cowling', title: actualRaw };
     if (lowerActual.includes('flash') || lowerActual.includes('4-hydrogen')) {
       return { label: 'Gearshift', title: actualRaw };

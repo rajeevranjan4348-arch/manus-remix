@@ -474,7 +474,7 @@ export function getCapabilityStatusSnapshot() {
         label: 'Create Image',
         available: configured,
         endpoint: '/api/capabilities/create-image',
-        models: ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1'],
+        models: ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image'],
         usage: usage.create_image,
       },
       sketch: {

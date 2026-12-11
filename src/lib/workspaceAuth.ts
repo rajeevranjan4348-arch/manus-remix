@@ -623,57 +623,68 @@ export const initWorkspaceAuth = (
   });
 };
 
+let inFlightWorkspaceGoogleSignIn: Promise<{ user: User; accessToken: string } | null> | null = null;
+
 /**
  * Sign in with Google to obtain access token for Google Workspace APIs.
  * Always awaits browserLocalPersistence on the singleton Firebase Auth instance before launching OAuth.
  */
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
-  try {
-    isSigningIn = true;
-    await ensureAuthPersistence();
-    workspaceGoogleProvider.setCustomParameters({
-      prompt: 'consent',
-      access_type: 'offline',
-    });
-
-    const result = await signInWithPopup(auth, workspaceGoogleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-
-    const token = credential?.accessToken || (await result.user.getIdToken());
-    if (!token) {
-      throw new Error('Failed to retrieve access token from Google authentication');
-    }
-
-    setCachedAccessToken(token, {
-      expiresInMs: DEFAULT_GOOGLE_TOKEN_TTL_MS,
-      source: 'google_oauth',
-    });
-    getWorkspaceMemoryStore().currentUser = result.user;
-    return { user: result.user, accessToken: token };
-  } catch (error: any) {
-    if (
-      error?.code === 'auth/popup-closed-by-user' ||
-      error?.code === 'auth/cancelled-popup-request' ||
-      error?.code === 'auth/popup-blocked' ||
-      error?.message?.includes('popup-closed-by-user')
-    ) {
-      console.warn('Google Sign-In popup closed by user.');
-      return null;
-    }
-    if (error?.code === 'auth/unauthorized-domain' || error?.message?.includes('unauthorized-domain')) {
-      const host = typeof window !== 'undefined' ? window.location.hostname : 'current domain';
-      console.warn('Google Workspace Sign-In unauthorized domain:', host);
-      toast.error(`Domain "${host}" is not authorized for Firebase Auth.`, {
-        description: 'Add this domain in Firebase Console > Authentication > Settings > Authorized domains.',
-        duration: 8000,
-      });
-      return null;
-    }
-    console.error('Google Workspace Sign-In Error:', error);
-    throw error;
-  } finally {
-    isSigningIn = false;
+  if (inFlightWorkspaceGoogleSignIn) {
+    return inFlightWorkspaceGoogleSignIn;
   }
+
+  inFlightWorkspaceGoogleSignIn = (async () => {
+    try {
+      isSigningIn = true;
+      await ensureAuthPersistence();
+      workspaceGoogleProvider.setCustomParameters({
+        prompt: 'consent',
+        access_type: 'offline',
+      });
+
+      const result = await signInWithPopup(auth, workspaceGoogleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+
+      const token = credential?.accessToken || (await result.user.getIdToken());
+      if (!token) {
+        throw new Error('Failed to retrieve access token from Google authentication');
+      }
+
+      setCachedAccessToken(token, {
+        expiresInMs: DEFAULT_GOOGLE_TOKEN_TTL_MS,
+        source: 'google_oauth',
+      });
+      getWorkspaceMemoryStore().currentUser = result.user;
+      return { user: result.user, accessToken: token };
+    } catch (error: any) {
+      if (
+        error?.code === 'auth/popup-closed-by-user' ||
+        error?.code === 'auth/cancelled-popup-request' ||
+        error?.code === 'auth/popup-blocked' ||
+        error?.message?.includes('popup-closed-by-user')
+      ) {
+        console.warn('Google Sign-In popup closed by user.');
+        return null;
+      }
+      if (error?.code === 'auth/unauthorized-domain' || error?.message?.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'current domain';
+        console.warn('Google Workspace Sign-In unauthorized domain:', host);
+        toast.error(`Domain "${host}" is not authorized for Firebase Auth.`, {
+          description: 'Add this domain in Firebase Console > Authentication > Settings > Authorized domains.',
+          duration: 8000,
+        });
+        return null;
+      }
+      console.error('Google Workspace Sign-In Error:', error);
+      throw error;
+    } finally {
+      isSigningIn = false;
+      inFlightWorkspaceGoogleSignIn = null;
+    }
+  })();
+
+  return inFlightWorkspaceGoogleSignIn;
 };
 
 /**

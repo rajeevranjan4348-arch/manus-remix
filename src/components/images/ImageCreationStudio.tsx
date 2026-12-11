@@ -40,6 +40,7 @@ import {
 } from '@/lib/imageStudio';
 import { ImageComposer } from './ImageComposer';
 import { StudioImageCard } from './StudioImageCard';
+import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 
 interface SessionResult {
   id: string;
@@ -341,17 +342,33 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
     toast.success('Added as reference. Describe your edit and generate.');
   }, []);
 
+  const [pendingDeleteRecord, setPendingDeleteRecord] = useState<ImageHistoryRecord | null>(null);
+  const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+
   const handleDeleteHistory = useCallback(
-    async (recordId: string) => {
-      try {
-        await deleteImageRecord(recordId, userId);
-      } catch {
-        // best-effort
+    (recordId: string) => {
+      const target = history.find((item) => item.id === recordId) || null;
+      if (target) {
+        setPendingDeleteRecord(target);
       }
-      setHistory((prev) => prev.filter((item) => item.id !== recordId));
     },
-    [userId]
+    [history]
   );
+
+  const confirmDeleteHistory = useCallback(async () => {
+    if (!pendingDeleteRecord) return;
+    const recordId = pendingDeleteRecord.id;
+    setIsDeletingHistory(true);
+    try {
+      await deleteImageRecord(recordId, userId);
+    } catch {
+      // best-effort
+    } finally {
+      setHistory((prev) => prev.filter((item) => item.id !== recordId));
+      setPendingDeleteRecord(null);
+      setIsDeletingHistory(false);
+    }
+  }, [pendingDeleteRecord, userId]);
 
   const isGenerating = results.some((item) => item.status === 'generating');
   const activeTemplate = IMAGE_TEMPLATES.find((t) => t.id === activeTemplateId) || null;
@@ -657,6 +674,16 @@ export function ImageCreationStudio({ onBack }: { onBack: () => void }) {
         }
         onGenerate={() => void handleGenerate()}
         isGenerating={isGenerating}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteRecord)}
+        title="Delete image?"
+        itemName={pendingDeleteRecord?.prompt?.slice(0, 60)}
+        isDeleting={isDeletingHistory}
+        onCancel={() => setPendingDeleteRecord(null)}
+        onConfirm={confirmDeleteHistory}
+        testId="image-history-delete-modal"
       />
     </div>
   );

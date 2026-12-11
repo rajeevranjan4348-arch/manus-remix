@@ -3,10 +3,12 @@ import { MicOff, ExternalLink, Phone, Camera, Smartphone } from 'lucide-react';
 import { Mic } from 'pulsoicon-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { matchVoiceCommand, executeOpenUrl, executeDeviceCommand, VoiceCommandResult } from '@/lib/voiceCommands';
+import { matchVoiceCommand, executeAndLogVoiceCommand, VoiceCommandResult } from '@/lib/voiceCommands';
 import { speakCleanHumanVoice } from '@/lib/speechSynthesis';
-import { getSettings } from '@/lib/settingsStore';
+import { getSettings, recordVoiceCommandHistory } from '@/lib/settingsStore';
 import { emitRobotEvent } from '@/hooks/useRobotStateController';
+import { emitRobotLifecycleEvent } from '@/lib/robotStateMachine';
+import { robotVoiceSync } from '@/lib/robotVoiceSync';
 import { MicrophonePermissionModal } from './MicrophonePermissionModal';
 import { checkMicrophonePermissionState } from '@/lib/permissionsManager';
 import {
@@ -278,8 +280,8 @@ export function VoiceInputButton({
     updateVideoSearchActive(false);
     callbacksRef.current.onListeningStateChange?.(false);
     callbacksRef.current.onInterimChange?.('');
+    robotVoiceSync.stopListening();
     emitRobotEvent('VOICE_LISTENING_STOPPED');
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
   };
 
   const scheduleVideoSearchSilenceTimeout = () => {
@@ -329,6 +331,7 @@ export function VoiceInputButton({
         if (frameTime - lastEmitTimestamp >= 33) {
           lastEmitTimestamp = frameTime;
           setAudioLevel(normalized);
+          robotVoiceSync.updateListeningLevel(normalized);
           callbacksRef.current.onAudioLevelChange?.(normalized);
           callbacksRef.current.onFrequencyDataChange?.(computeFrequencyBands(freqDataArray, 5));
           callbacksRef.current.onWaveformBarsChange?.(computeDynamicWaveformBars(freqDataArray, timeDomainArray, 24));
@@ -469,8 +472,8 @@ export function VoiceInputButton({
         if (!wasRestarting) {
           rapidRestartCountRef.current = 0;
           callbacksRef.current.onListeningStateChange?.(true);
+          robotVoiceSync.startListening();
           emitRobotEvent('VOICE_LISTENING_STARTED');
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'listening' }));
           startAudioMeter();
           toast.info('🎙️ Listening... Speak your prompt', { duration: 2500 });
         }
@@ -525,6 +528,12 @@ export function VoiceInputButton({
           const videoSearchTrigger = parseVoiceVideoSearchTrigger(transcript);
           if (videoSearchTrigger.triggered && videoSearchTrigger.queryContext) {
             setPendingVoiceVideoContext(videoSearchTrigger);
+            recordVoiceCommandHistory({
+              transcript,
+              action: 'video_search',
+              targetName: videoSearchTrigger.rawTopic || videoSearchTrigger.queryContext,
+              source: 'voice_input',
+            });
             callbacksRef.current.onTranscript(videoSearchTrigger.queryContext);
             clearSilenceTimer();
             stopListening();
@@ -536,12 +545,18 @@ export function VoiceInputButton({
             return;
           }
 
-          // Check for voice/device commands
+          // Check for workspace navigation, task initiation, and voice/device commands
           const cmd = matchVoiceCommand(finalTranscript.trim());
           if (cmd && cmd.matched) {
+            const isWorkspaceCommand =
+              cmd.action === 'workspace_navigate' ||
+              cmd.action === 'workspace_task' ||
+              cmd.action === 'workspace_ui';
+
             const needsApproval =
-              policy === 'ask_all' ||
-              (policy === 'ask_sensitive' && cmd.riskLevel === 'sensitive');
+              !isWorkspaceCommand &&
+              (policy === 'ask_all' ||
+                (policy === 'ask_sensitive' && cmd.riskLevel === 'sensitive'));
 
             if (needsApproval && callbacksRef.current.onRequestApproval) {
               toast.info(`Approval required for ${cmd.targetName}`);
@@ -549,11 +564,17 @@ export function VoiceInputButton({
               return;
             }
 
-            if (cmd.action === 'open_url' || cmd.action === 'search') {
-              if (cmd.url) executeOpenUrl(cmd.url);
-            } else {
-              await executeDeviceCommand(cmd);
+            if (isWorkspaceCommand) {
+              clearSilenceTimer();
+              lastTranscriptRef.current = '';
+              callbacksRef.current.onTranscript('');
+              stopListening();
             }
+
+            await executeAndLogVoiceCommand(cmd, {
+              transcript: finalTranscript.trim(),
+              source: 'voice_input',
+            });
 
             toast.success(`${cmd.targetName}: ${cmd.feedbackSpeech}`, {
               icon: cmd.action === 'phone_call' ? <Phone size={16} /> : <ExternalLink size={16} />,
@@ -611,29 +632,29 @@ export function VoiceInputButton({
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
           console.warn('[Voice Recognition] Permission blocked:', event.error);
           toast.error('Microphone permission is blocked in browser settings.');
-          emitRobotEvent('TASK_FAILED');
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'error' }));
+          robotVoiceSync.stopListening();
+          emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Microphone permission blocked' });
         } else if (event.error === 'audio-capture') {
           console.warn('[Voice Recognition] Audio capture error:', event.error);
           toast.error('No microphone found or another app is using it.');
-          emitRobotEvent('TASK_FAILED');
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'error' }));
+          robotVoiceSync.stopListening();
+          emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Audio capture error' });
         } else if (event.error === 'network') {
           console.warn('[Voice Recognition] Network error:', event.error);
           toast.error('Speech recognition requires an internet connection. Please try again.');
-          emitRobotEvent('TASK_FAILED');
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'error' }));
+          robotVoiceSync.stopListening();
+          emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Speech recognition network error' });
         } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
           console.warn('[Voice Recognition]', event.error);
           toast.error(`Microphone error: ${event.error}`);
-          emitRobotEvent('TASK_FAILED');
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'error' }));
+          robotVoiceSync.stopListening();
+          emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: `Microphone error: ${event.error}` });
         } else {
           if (event.error === 'no-speech' && !isExplicitStopRef.current && isListeningRef.current) {
             // Keep session alive through brief silence
             return;
           }
-          window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
+          robotVoiceSync.stopListening();
         }
         isExplicitStopRef.current = true;
         isListeningRef.current = false;
@@ -681,8 +702,8 @@ export function VoiceInputButton({
         updateVideoSearchActive(false);
         callbacksRef.current.onListeningStateChange?.(false);
         callbacksRef.current.onInterimChange?.('');
+        robotVoiceSync.stopListening();
         emitRobotEvent('VOICE_LISTENING_STOPPED');
-        window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
       };
 
       recognitionRef.current = recognition;
@@ -699,7 +720,8 @@ export function VoiceInputButton({
       setIsListening(false);
       callbacksRef.current.onListeningStateChange?.(false);
       callbacksRef.current.onInterimChange?.('');
-      window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'error' }));
+      robotVoiceSync.stopListening();
+      emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Could not start microphone' });
     }
   };
 

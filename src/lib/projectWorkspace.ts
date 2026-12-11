@@ -1,131 +1,42 @@
-import { getFirebaseAuthorizationHeader } from '@/lib/firebaseAuthorization';
 import type { ProjectPlan } from '@/lib/projectPlanning';
+import { getFirebaseAuthorizationHeader } from '@/lib/firebaseAuthorization';
 
 export interface ProjectFileEntry {
-  name: string;
   path: string;
+  name: string;
   type: 'file' | 'directory';
   size: number;
-  modifiedAt?: string;
 }
 
 export interface ProjectFileContent {
   path: string;
   content: string;
-  byteLength: number;
-  binaryOrTruncated?: boolean;
+  size: number;
 }
 
 export interface ProjectArtifact {
   filename: string;
+  data: Uint8Array;
   mimeType: string;
-  encoding: 'base64';
-  sizeBytes: number;
-  contentBase64: string;
   fileCount: number;
-  createdAt: string;
+  sizeBytes: number;
 }
 
-export interface DeploymentConfigFile {
+export interface DeploymentFile {
   path: string;
-  content: string;
   description: string;
+  content: string;
 }
 
 export interface DeploymentPreparation {
-  projectTitle: string;
   targets: string[];
-  files: DeploymentConfigFile[];
-  requiredSecrets: string[];
   blockers: string[];
-  requiresConfirmation: boolean;
+  files: DeploymentFile[];
+  requiredSecrets: string[];
   provisioned: false;
-  notes: string[];
 }
 
-function base64ToBlob(contentBase64: string, mimeType: string): Blob {
-  const binary = atob(contentBase64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
-}
-
-function safeFilename(name: string): string {
-  const clean = String(name || 'deku-project').replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 120);
-  return clean || 'deku-project';
-}
-
-/** Downloads an exported workspace artifact as a real file in the browser. */
-export function downloadProjectArtifact(artifact: ProjectArtifact): string {
-  const filename = safeFilename(artifact.filename || 'deku-project.zip');
-  const blob = base64ToBlob(artifact.contentBase64, artifact.mimeType);
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4_000);
-  return filename;
-}
-
-async function workApi<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
-  const response = await fetch(`/api/work${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(authHeader ? { Authorization: authHeader } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.ok) {
-    throw new Error(payload?.error || `Work Mode service returned HTTP ${response.status}.`);
-  }
-  return payload as T;
-}
-
-export async function prepareProjectDeployment(
-  plan: ProjectPlan,
-  targets: string[] = plan.deploymentTargets,
-): Promise<DeploymentPreparation> {
-  const response = await workApi<{ preparation: DeploymentPreparation }>('/deployment/prepare', {
-    prompt: plan.prompt,
-    title: plan.title,
-    targets,
-  });
-  return response.preparation;
-}
-
-export interface WorkCapabilities {
-  aiProviders: Array<{ id: string; label: string; configured: boolean; models: string[] }>;
-  sandbox: { configured: boolean; provider: string; capabilities: string[] };
-  workModeRuntime?: { configured: boolean; provider: string; note: string };
-  cloud: Array<{ id: string; label: string; configured: boolean }>;
-  supportedProjectKinds: string[];
-  limitations: string[];
-}
-
-export async function getWorkCapabilities(): Promise<WorkCapabilities> {
-  const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
-  const response = await fetch('/api/work/capabilities', {
-    headers: authHeader ? { Authorization: authHeader } : undefined,
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.ok) {
-    throw new Error(payload?.error || 'Could not read Work Mode capabilities.');
-  }
-  return payload.capabilities as WorkCapabilities;
-}
-
-/** Persists a lightweight project manifest for cross-session continuity. */
-const PROJECT_MANIFEST_PREFIX = 'deku.work.project.';
-const LAST_PROJECT_KEY = 'deku.work.lastProject';
-
-export interface StoredProjectManifest {
+export interface ProjectManifestRecord {
   plan: ProjectPlan;
   taskId: string | null;
   sandboxId: string | null;
@@ -134,33 +45,135 @@ export interface StoredProjectManifest {
   updatedAt: string;
 }
 
-export function saveProjectManifest(manifest: StoredProjectManifest): void {
+const MANIFEST_STORAGE_KEY = 'deku_work_project_manifests';
+
+export function saveProjectManifest(record: ProjectManifestRecord): void {
+  if (typeof window === 'undefined') return;
   try {
-    const key = `${PROJECT_MANIFEST_PREFIX}${manifest.plan.id}`;
-    localStorage.setItem(key, JSON.stringify(manifest));
-    localStorage.setItem(LAST_PROJECT_KEY, manifest.plan.id);
+    const raw = window.localStorage.getItem(MANIFEST_STORAGE_KEY);
+    const list: ProjectManifestRecord[] = raw ? JSON.parse(raw) : [];
+    const filtered = Array.isArray(list)
+      ? list.filter((item) => item?.plan?.id !== record.plan.id)
+      : [];
+    filtered.unshift(record);
+    window.localStorage.setItem(MANIFEST_STORAGE_KEY, JSON.stringify(filtered.slice(0, 25)));
   } catch {
-    // Storage quota/private mode must never break the build.
+    // Ignore restricted storage environments.
   }
 }
 
-export function loadProjectManifest(projectId: string): StoredProjectManifest | null {
-  try {
-    const raw = localStorage.getItem(`${PROJECT_MANIFEST_PREFIX}${projectId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed?.plan?.id) return null;
-    return parsed as StoredProjectManifest;
-  } catch {
-    return null;
+export function downloadProjectArtifact(artifact: ProjectArtifact): string {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return artifact.filename;
   }
+  const bytes = new Uint8Array(artifact.data.byteLength);
+  bytes.set(artifact.data);
+  const blob = new Blob([bytes.buffer], { type: artifact.mimeType || 'application/zip' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = artifact.filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+  return artifact.filename;
 }
 
-export function loadLastProjectManifest(): StoredProjectManifest | null {
+function buildLocalDeploymentPreparation(plan: ProjectPlan): DeploymentPreparation {
+  const isNext = plan.stack.runtime === 'nextjs';
+  const netlifyToml = isNext
+    ? `[build]\n  command = "${plan.stack.buildCommand}"\n  publish = ".next"\n\n[[plugins]]\n  package = "@netlify/plugin-nextjs"\n`
+    : `[build]\n  command = "${plan.stack.buildCommand}"\n  publish = "dist"\n\n[[redirects]]\n  from = "/*"\n  to = "/index.html"\n  status = 200\n`;
+
+  const envExample =
+    plan.requiredSecrets.length > 0
+      ? plan.requiredSecrets.map((name) => `${name}=`).join('\n') + '\n'
+      : '# No required environment secrets detected for this project.\n';
+
+  const deploymentMd = [
+    `# Deployment Guide — ${plan.title}`,
+    '',
+    `Stack: ${plan.stack.label}`,
+    `Build command: \`${plan.stack.buildCommand}\``,
+    '',
+    '## Steps',
+    '1. Export the project archive and push to a Git repository.',
+    '2. Connect the repository to Netlify (or your preferred host).',
+    '3. Configure any required environment variables listed in `.env.example`.',
+    '4. Trigger a production deploy and verify the live URL.',
+    '',
+    '> Note: Nothing has been provisioned or deployed automatically.',
+  ].join('\n');
+
+  const blockers = [
+    'Connect your repository and hosting provider token to deploy live.',
+    ...plan.requiredSecrets.map((secret) => `Configure required environment variable: ${secret}`),
+  ];
+
+  return {
+    targets: plan.deploymentTargets.length > 0 ? plan.deploymentTargets : ['netlify'],
+    blockers,
+    requiredSecrets: plan.requiredSecrets,
+    provisioned: false,
+    files: [
+      {
+        path: 'netlify.toml',
+        description: 'Netlify build and routing configuration.',
+        content: netlifyToml,
+      },
+      {
+        path: '.env.example',
+        description: 'Environment variable template (names only, no secret values).',
+        content: envExample,
+      },
+      {
+        path: 'DEPLOYMENT.md',
+        description: 'Manual deployment checklist and prerequisites.',
+        content: deploymentMd,
+      },
+    ],
+  };
+}
+
+export async function prepareProjectDeployment(
+  plan: ProjectPlan,
+): Promise<DeploymentPreparation> {
   try {
-    const id = localStorage.getItem(LAST_PROJECT_KEY);
-    return id ? loadProjectManifest(id) : null;
+    const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
+    if (authHeader) {
+      const response = await fetch('/api/work/deployment/prepare', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: authHeader,
+        },
+        body: JSON.stringify({
+          prompt: plan.requirements.join('\n') || plan.title,
+          title: plan.title,
+          targets: plan.deploymentTargets,
+        }),
+      });
+      if (response.ok) {
+        const json = await response.json();
+        if (json?.preparation) {
+          return {
+            targets: Array.isArray(json.preparation.targets) ? json.preparation.targets : plan.deploymentTargets,
+            blockers: Array.isArray(json.preparation.blockers) ? json.preparation.blockers : [],
+            files: Array.isArray(json.preparation.files) ? json.preparation.files : [],
+            requiredSecrets: Array.isArray(json.preparation.requiredSecrets) ? json.preparation.requiredSecrets : plan.requiredSecrets,
+            provisioned: false,
+          };
+        }
+      }
+    }
   } catch {
-    return null;
+    // Fall back to deterministic local config preparation when offline/unauthenticated.
   }
+
+  return buildLocalDeploymentPreparation(plan);
 }

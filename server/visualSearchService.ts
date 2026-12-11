@@ -121,6 +121,30 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
           .filter(Boolean)
       );
 
+      let activeProfile = entityProfile;
+      if (entityProfile.isRelationalLookup && pages.length > 0) {
+        const strippedBase = normalizePageKey(
+          entityProfile.canonicalName.replace(/\b(wife|husband|spouse|mother|father|son|daughter)\b/gi, '')
+        );
+        const firstPage: any = pages.find((p: any) => {
+          const title = String(p?.title || '').trim();
+          const normTitle = normalizePageKey(title);
+          return (
+            title &&
+            !/\b(disambiguation|list of|family|filmography)\b/i.test(title) &&
+            normTitle !== strippedBase
+          );
+        });
+        if (firstPage?.title) {
+          const cleanTitle = String(firstPage.title).replace(/\s*\([^)]*\)\s*$/g, '').trim();
+          const promoted = resolveVerifiedEntityProfile(cleanTitle, 'person');
+          if (!promoted.needsClarification && promoted.canonicalName) {
+            activeProfile = promoted;
+            allowedPageTitles.add(normalizePageKey(promoted.canonicalName));
+          }
+        }
+      }
+
       for (const page of pages as any[]) {
         const thumbUrl = page?.thumbnail?.source;
         const pageTitle = String(page?.title || '');
@@ -134,7 +158,7 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
           pageTitle.replace(/\s*\([^)]*\)\s*$/g, '')
         );
         if (
-          entityProfile.category === 'person' &&
+          activeProfile.category === 'person' &&
           strippedPageTitle &&
           !allowedPageTitles.has(strippedPageTitle)
         ) {
@@ -149,23 +173,33 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
           caption: pageDesc ? `${pageTitle} — ${pageDesc}` : pageTitle,
           sourceUrl: pageUrl,
           sourceName: 'Wikipedia',
-          subject: subjectLabel,
-          franchise: entityProfile.franchise,
+          subject: activeProfile.displayName || subjectLabel,
+          franchise: activeProfile.franchise,
           width: page?.thumbnail?.width,
           height: page?.thumbnail?.height,
         };
 
-        if (scoreImageRelevanceToEntity(probeImg, entityProfile) < MIN_IMAGE_RELEVANCE_SCORE) {
+        const probeScore = scoreImageRelevanceToEntity(probeImg, activeProfile);
+        if (probeScore < MIN_IMAGE_RELEVANCE_SCORE) {
           continue;
         }
 
         verifiedPages.push(page);
         if (thumbUrl && isValidPhotoUrl(thumbUrl)) {
-          addVerified({
-            ...probeImg,
-            url: thumbUrl,
-            thumbnailUrl: thumbUrl,
-          });
+          const verifiedSource = resolveVerifiedImageSource(probeImg.sourceUrl, probeImg.sourceName);
+          const key = canonicalImageKey(thumbUrl);
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            images.push({
+              ...probeImg,
+              url: thumbUrl,
+              thumbnailUrl: thumbUrl,
+              sourceUrl: verifiedSource.sourceUrl,
+              sourceName: verifiedSource.sourceName,
+              sourceVerified: verifiedSource.sourceVerified,
+              relevanceScore: probeScore,
+            });
+          }
         }
       }
 

@@ -46,6 +46,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/agent"
+  to = "/.netlify/functions/agent"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/health"
   to = "/.netlify/functions/health"
   status = 200
@@ -124,14 +130,20 @@
   force = true
 
 [[redirects]]
+  from = "/api/sandbox"
+  to = "/.netlify/functions/sandbox"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/sandbox/*"
   to = "/.netlify/functions/sandbox"
   status = 200
   force = true
 
 [[redirects]]
-  from = "/api/work/*"
-  to = "/.netlify/functions/work-projects"
+  from = "/api/browser"
+  to = "/.netlify/functions/browser"
   status = 200
   force = true
 
@@ -160,6 +172,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/scheduler"
+  to = "/.netlify/functions/scheduler"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/scheduler/*"
   to = "/.netlify/functions/scheduler"
   status = 200
@@ -172,8 +190,20 @@
   force = true
 
 [[redirects]]
+  from = "/api/webhooks"
+  to = "/.netlify/functions/webhooks"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/webhooks/*"
   to = "/.netlify/functions/webhooks"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/mcp"
+  to = "/.netlify/functions/mcp"
   status = 200
   force = true
 
@@ -192,6 +222,24 @@
 [[redirects]]
   from = "/api/transcribe"
   to = "/.netlify/functions/transcribe"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/tag-task"
+  to = "/.netlify/functions/tag-task"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/summarize-session"
+  to = "/.netlify/functions/summarize-session"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/support-chat"
+  to = "/.netlify/functions/support-chat"
   status = 200
   force = true
 
@@ -220,14 +268,6 @@
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
-
-# Galaxy UI Collection component sources. The file names are stable, so they can
-# be cached for a long time, but they are not content hashed, so they must not
-# be marked immutable.
-[[headers]]
-  for = "/galaxy/*"
-  [headers.values]
-    Cache-Control = "public, max-age=604800, stale-while-revalidate=2592000"
 
 [[headers]]
   for = "/*"

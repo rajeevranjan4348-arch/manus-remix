@@ -43,6 +43,7 @@ import {
 import { cn } from '@/lib/utils';
 import { getCurrentUser, getAccessToken, googleSignIn } from '@/lib/workspaceAuth';
 import { getConnectorState, startOAuthFlow, disconnectConnector, handleConnectorError } from '@/lib/connectors';
+import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 import { toast } from 'sonner';
 
 export interface ConnectorConfigModalProps {
@@ -364,6 +365,7 @@ export function ConnectorConfigModal({
   const [activeTab, setActiveTab] = useState<'config' | 'status' | 'docs'>('status');
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'idle'>('idle');
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
 
   // Custom parameters state stored locally
   const [paramHorizon, setParamHorizon] = useState('7_days');
@@ -784,11 +786,7 @@ export function ConnectorConfigModal({
           {onRemoveConnector ? (
             <button
               type="button"
-              onClick={() => {
-                onRemoveConnector(metadata.id);
-                toast.info(`Removed ${metadata.name} tag`);
-                onClose();
-              }}
+              onClick={() => setShowRemoveConfirm(true)}
               className="text-xs font-semibold text-red-500 hover:text-red-600 dark:hover:text-red-400 flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Trash2 size={14} />
@@ -807,6 +805,20 @@ export function ConnectorConfigModal({
           </div>
         </div>
       </DialogContent>
+      <ConfirmDeleteModal
+        isOpen={showRemoveConfirm}
+        title="Remove connector?"
+        itemName={metadata.name}
+        confirmLabel="Remove"
+        onCancel={() => setShowRemoveConfirm(false)}
+        onConfirm={() => {
+          setShowRemoveConfirm(false);
+          onRemoveConnector?.(metadata.id);
+          toast.info(`Removed ${metadata.name} tag`);
+          onClose();
+        }}
+        testId="connector-remove-modal"
+      />
     </Dialog>
   );
 }

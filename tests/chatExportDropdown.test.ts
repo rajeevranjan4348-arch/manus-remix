@@ -159,4 +159,16 @@ describe('Topbar Chat Session Export (PDF, Markdown, JSON)', () => {
     );
     expect(agentViewSource).toContain('ExportChatDropdown');
   });
+
+  it('exposes Export as JSON in the Sidebar task settings menu and handles json format labeling', () => {
+    const sidebarSource = fs.readFileSync(
+      path.resolve(__dirname, '../src/components/layout/Sidebar.tsx'),
+      'utf-8'
+    );
+
+    expect(sidebarSource).toContain("handleExportSession(task, 'json')");
+    expect(sidebarSource).toContain('<span>Export as JSON</span>');
+    expect(sidebarSource).toContain("format === 'json'");
+    expect(sidebarSource).toContain('getMessagesFromFirestore(task.id)');
+  });
 });

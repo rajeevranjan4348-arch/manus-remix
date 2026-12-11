@@ -65,12 +65,29 @@ const ChartContainer = React.forwardRef<
 })
 ChartContainer.displayName = "Chart"
 
+const SAFE_CSS_IDENT_RE = /[^a-zA-Z0-9_-]/g;
+const SAFE_CSS_COLOR_RE =
+  /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab|lch|lab)\([0-9a-zA-Z.,%\s/+-]{1,80}\)|var\(--[a-zA-Z0-9_-]{1,64}\)|[a-zA-Z]{3,24})$/;
+
+function sanitizeCssIdentifier(raw: string): string {
+  return String(raw || '').replace(SAFE_CSS_IDENT_RE, '');
+}
+
+function sanitizeCssColorValue(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 96) return null;
+  if (/[;{}<>\\]|url\(|@import|expression\(/i.test(trimmed)) return null;
+  return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : null;
+}
+
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
   const colorConfig = Object.entries(config).filter(
     ([, config]) => config.theme || config.color
   )
 
-  if (!colorConfig.length) {
+  const safeId = sanitizeCssIdentifier(id)
+  if (!colorConfig.length || !safeId) {
     return null
   }
 
@@ -80,14 +97,17 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
         __html: Object.entries(THEMES)
           .map(
             ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
+${prefix} [data-chart=${safeId}] {
 ${colorConfig
   .map(([key, itemConfig]) => {
-    const color =
+    const safeKey = sanitizeCssIdentifier(key)
+    const rawColor =
       itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
       itemConfig.color
-    return color ? `  --color-${key}: ${color};` : null
+    const safeColor = sanitizeCssColorValue(rawColor)
+    return safeKey && safeColor ? `  --color-${safeKey}: ${safeColor};` : null
   })
+  .filter(Boolean)
   .join("\n")}
 }
 `

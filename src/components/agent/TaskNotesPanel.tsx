@@ -31,6 +31,7 @@ import {
   type TaskNoteRecord,
 } from '@/lib/taskNotesService';
 import { cn } from '@/lib/utils';
+import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 
 type NotesViewMode = 'write' | 'preview' | 'split';
 type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
@@ -256,11 +257,11 @@ export function TaskNotesPanel({
     }
   };
 
-  const handleClear = async () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
+  const handleClear = () => {
+    setConfirmClear(true);
+  };
+
+  const confirmClearNotes = async () => {
     setConfirmClear(false);
     setContent('');
     lastSavedContentRef.current = '';
@@ -447,20 +448,14 @@ export function TaskNotesPanel({
                 <button
                   type="button"
                   data-testid="task-notes-clear-btn"
-                  onClick={() => void handleClear()}
+                  onClick={handleClear}
                   disabled={!content.trim()}
-                  className={cn(
-                    'inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-35',
-                    confirmClear
-                      ? 'bg-[#000000] dark:bg-[#FFFFFF] text-[#FFFFFF] dark:text-[#000000]'
-                      : 'text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A]'
-                  )}
-                  title={confirmClear ? 'Click again to confirm clearing notes' : 'Clear notes'}
-                  aria-label={confirmClear ? 'Confirm clear notes' : 'Clear notes'}
-                ><span>
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-35 text-[#777777] hover:text-[#000000] dark:hover:text-[#FFFFFF] hover:bg-[#F2F2F2] dark:hover:bg-[#1A1A1A]"
+                  title="Clear notes"
+                  aria-label="Clear notes"
+                >
                   <Trash2 size={14} />
-                  {confirmClear && <span className="text-[11px]">Confirm</span>}
-                </span></button>
+                </button>
               </div>
             </div>
 
@@ -578,6 +573,15 @@ export function TaskNotesPanel({
               </span>
             </div>
           </motion.aside>
+          <ConfirmDeleteModal
+            isOpen={confirmClear}
+            title="Clear task notes?"
+            itemName={taskTitle || 'Task notes'}
+            confirmLabel="Clear notes"
+            onCancel={() => setConfirmClear(false)}
+            onConfirm={confirmClearNotes}
+            testId="task-notes-delete-modal"
+          />
         </>
       )}
     </AnimatePresence>

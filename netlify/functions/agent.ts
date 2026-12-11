@@ -59,6 +59,15 @@ import {
   extractClientFingerprint,
   resolveCorrelationId,
 } from '../../server/security/apiSecurityGateway';
+import {
+  buildCleanUnavailableMessage,
+  buildSystemContextSection,
+  createStreamingResponseSanitizer,
+  extractInternalContextFromPrompt,
+  sanitizeAssistantResponse,
+  stripAllInternalContext,
+  synthesizeGroundedFallbackFromContext,
+} from '../../src/lib/responseSanitizer';
 import { securityMonitor } from '../../server/security/securityMonitor';
 import { scanForPromptInjection } from '../../server/security/promptInjectionGuard';
 
@@ -210,17 +219,22 @@ export default async (req: Request) => {
   function buildFallbackAnswer(
     promptText: string,
     _modelId = configuredModelId,
-    realtimeSnapshot?: ResearchOrchestrationResult | null
+    realtimeSnapshot?: ResearchOrchestrationResult | null,
+    internalContextBlocks: string[] = []
   ): string {
     if (
       realtimeSnapshot?.route?.category === 'prices_statistics' &&
       realtimeSnapshot?.directFallbackMarkdown
     ) {
-      return realtimeSnapshot.directFallbackMarkdown;
+      return sanitizeAssistantResponse(realtimeSnapshot.directFallbackMarkdown);
     }
-    const strippedPrompt = promptText
-      .replace(/\n*\[(?:SILENT USER MEMORY CONTEXT|USER SAVED MEMORIES|USER SAVED PREFERENCES & FACTUAL MEMORY|WORKSPACE KNOWLEDGE BASE PASSAGES|VERIFIED RESEARCH CACHE|CONNECTED WORKSPACE CONTEXT)[^\]]*\][\s\S]*$/i, '')
-      .trim();
+    // Preserve SILENT USER MEMORY CONTEXT stripping + full internal context separation
+    const strippedPrompt = stripAllInternalContext(
+      promptText.replace(
+        /\n*\[(?:SILENT USER MEMORY CONTEXT|USER SAVED MEMORIES|USER SAVED PREFERENCES & FACTUAL MEMORY|WORKSPACE KNOWLEDGE BASE PASSAGES|VERIFIED RESEARCH CACHE|CONNECTED WORKSPACE CONTEXT)[^\]]*\][\s\S]*$/i,
+        ''
+      )
+    );
     const clean = strippedPrompt
       .toLowerCase()
       .replace(/[\u2018\u2019\u02BC`]/g, "'")
@@ -325,20 +339,28 @@ export default async (req: Request) => {
       return multiPartAnswer;
     }
     if (realtimeSnapshot?.directFallbackMarkdown) {
-      return realtimeSnapshot.directFallbackMarkdown;
+      return sanitizeAssistantResponse(realtimeSnapshot.directFallbackMarkdown);
     }
     if (/who are you|what can you do|what is (deku|manus)/i.test(clean)) {
       return `I am **${DEKU_PRODUCT_NAME}**, an independent AI workspace assistant. I can answer questions, research topics, write and debug code, analyze data, and help with everyday tasks.`;
     }
-    return `Here is a direct response regarding **${promptText.trim() || 'your request'}**:\n\nI have processed your question. Let me know if you would like more specific details, examples, or a deeper breakdown.`;
+    const groundedContextAnswer = synthesizeGroundedFallbackFromContext(
+      strippedPrompt,
+      internalContextBlocks
+    );
+    if (groundedContextAnswer) {
+      return sanitizeAssistantResponse(groundedContextAnswer);
+    }
+    return buildCleanUnavailableMessage(strippedPrompt);
   }
 
   function createFallbackSseResponse(
-    text: string,
+    rawText: string,
     finishReason: 'stop' | 'error' = 'stop',
     stageEvents: ResearchProgressEvent[] = [],
     executionMetadata?: VerifiedExecutionMetadata | null
   ) {
+    const text = sanitizeAssistantResponse(rawText) || buildCleanUnavailableMessage('');
     const resolvedMetadata = sanitizeExecutionMetadata(
       executionMetadata ||
         buildUnavailableExecutionMetadata({
@@ -396,15 +418,50 @@ export default async (req: Request) => {
       process.env.OPENROUTER_CHAT_API_KEY,
     ].filter(Boolean) as string[];
 
-    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const collectedInternalContextBlocks: string[] = [];
+    if (Array.isArray(body.internalContext)) {
+      for (const item of body.internalContext) {
+        if (typeof item === 'string' && item.trim()) {
+          collectedInternalContextBlocks.push(item.trim());
+        }
+      }
+    } else if (typeof body.internalContext === 'string' && body.internalContext.trim()) {
+      collectedInternalContextBlocks.push(body.internalContext.trim());
+    }
+
+    // Separate internal RAG/memory/tool context out of user messages so user turns stay clean
+    const messages = rawMessages.map((m: any) => {
+      if (!m || m.role !== 'user' || typeof m.content !== 'string') {
+        return m;
+      }
+      const extracted = extractInternalContextFromPrompt(m.content);
+      if (extracted.internalContextBlocks.length > 0) {
+        collectedInternalContextBlocks.push(...extracted.internalContextBlocks);
+      }
+      const rebuiltContent = [
+        ...extracted.imageMarkers,
+        extracted.cleanUserPrompt,
+      ]
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+      return {
+        ...m,
+        content: rebuiltContent || extracted.cleanUserPrompt,
+      };
+    });
+
+    const rawBodyPrompt = typeof body.prompt === 'string' ? body.prompt : '';
+    const extractedBodyPrompt = extractInternalContextFromPrompt(rawBodyPrompt);
+    if (extractedBodyPrompt.internalContextBlocks.length > 0) {
+      collectedInternalContextBlocks.push(...extractedBodyPrompt.internalContextBlocks);
+    }
+
     const rawLatestUserText =
-      [...messages].reverse().find((m: any) => m?.role === 'user' && typeof m?.content === 'string')?.content
-      || (typeof body.prompt === 'string' ? body.prompt : '');
-    const latestUserText = rawLatestUserText
-      .replace(/\n*\[(?:SILENT USER MEMORY CONTEXT|USER SAVED MEMORIES|USER SAVED PREFERENCES & FACTUAL MEMORY|WORKSPACE KNOWLEDGE BASE PASSAGES|VERIFIED RESEARCH CACHE|CONNECTED WORKSPACE CONTEXT)[^\]]*\][\s\S]*$/i, '')
-      .replace(/\[IMAGE_DATA_URL:[^\]]+\]\s*/gi, '')
-      .replace(/\[Attached Image:[^\]]*\]\s*/gi, '')
-      .trim();
+      [...rawMessages].reverse().find((m: any) => m?.role === 'user' && typeof m?.content === 'string')?.content
+      || rawBodyPrompt;
+    const latestUserText = stripAllInternalContext(rawLatestUserText);
 
     const collectedStages: ResearchProgressEvent[] = [];
     let realtimeSnapshot: ResearchOrchestrationResult | null = null;
@@ -454,10 +511,11 @@ export default async (req: Request) => {
     }
 
     if (/\[MODE:DEEP_RESEARCH\]/i.test(rawLatestUserText)) {
-      const cleanResearchQuery = rawLatestUserText
-        .replace(/\[MODE:DEEP_RESEARCH\]\s*/gi, '')
-        .replace(/\[Think Harder[^\]]*\]\s*/gi, '')
-        .trim();
+      const cleanResearchQuery = stripAllInternalContext(
+        rawLatestUserText
+          .replace(/\[MODE:DEEP_RESEARCH\]\s*/gi, '')
+          .replace(/\[Think Harder[^\]]*\]\s*/gi, '')
+      );
       analyzeHandle.complete('Intent: deep_research (multi-step web investigation)');
       try {
         const researchResult = await executeDeepResearchCapability({
@@ -612,7 +670,7 @@ export default async (req: Request) => {
     const candidateModels = resolveCandidateModels(adaptiveModelId);
 
     let systemInstruction = body.systemInstruction ||
-      'Answer the user\'s question directly from the first sentence with clear, helpful, high-quality responses. Never prepend unsolicited greetings, self-introductions, or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions. Only greet when the user greets you. Do not generate fake reports or fake charts unless specifically asked for them. Never expose private internal chain-of-thought.';
+      'Answer the user\'s question directly from the first sentence with clear, helpful, high-quality responses. Never prepend unsolicited greetings, self-introductions, filler preambles (such as "Certainly! I would be more than happy to assist you..." or "As an AI language model"), or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions, and never append repetitive closing boilerplate. Only greet when the user greets you. Do not generate fake reports or fake charts unless specifically asked for them. Never expose private internal chain-of-thought.';
 
     if (!systemInstruction.includes('[MEMORY USAGE POLICY]')) {
       systemInstruction +=
@@ -725,6 +783,13 @@ export default async (req: Request) => {
         'Never invent sources, URLs, dates, headlines, or live facts. If search results are insufficient, say so.';
     }
 
+    // Inject separated internal context (RAG passages, memory, verified cache, tool outputs)
+    // strictly inside systemInstruction with explicit non-leakage rules — NEVER inside user turns.
+    const separatedContextSection = buildSystemContextSection(collectedInternalContextBlocks);
+    if (separatedContextSection) {
+      systemInstruction += separatedContextSection;
+    }
+
     const parseMessageParts = (rawContent: string) => {
       const parts: any[] = [];
       const mediaRegex = /\[(?:IMAGE_DATA_URL|PDF_DATA_URL):(data:((?:image\/[a-zA-Z0-9.+-]+)|application\/pdf);base64,([A-Za-z0-9+/=\s]+))\]/gi;
@@ -775,12 +840,20 @@ export default async (req: Request) => {
           : [{ text: m.content }],
       }));
 
-    if (contents.length === 0 && body.prompt) {
+    const cleanBodyPrompt = [
+      ...extractedBodyPrompt.imageMarkers,
+      extractedBodyPrompt.cleanUserPrompt,
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+
+    if (contents.length === 0 && cleanBodyPrompt) {
       contents.push({
         role: 'user',
-        parts: typeof body.prompt === 'string' && (body.prompt.includes('[IMAGE_DATA_URL:') || body.prompt.includes('[PDF_DATA_URL:'))
-          ? parseMessageParts(body.prompt)
-          : [{ text: body.prompt }],
+        parts: cleanBodyPrompt.includes('[IMAGE_DATA_URL:') || cleanBodyPrompt.includes('[PDF_DATA_URL:')
+          ? parseMessageParts(cleanBodyPrompt)
+          : [{ text: cleanBodyPrompt }],
       });
     }
 
@@ -884,6 +957,7 @@ export default async (req: Request) => {
                   let latestUsageMetadata: any = null;
                   let metadataEmitted = false;
                   const introFilter = createLeadingIntroStreamFilter(latestUserText);
+                  const streamSanitizer = createStreamingResponseSanitizer();
                   const isGemini4Model = model.startsWith('gemini-4-');
                   try {
                     const guardedStream = iterateStreamWithTimeouts(
@@ -917,7 +991,8 @@ export default async (req: Request) => {
                       }
                       const text = chunk.text;
                       if (text) {
-                        const filteredText = introFilter.push(text);
+                        const sanitizedChunk = streamSanitizer.push(text);
+                        const filteredText = sanitizedChunk ? introFilter.push(sanitizedChunk) : '';
                         if (filteredText) {
                           if (!metadataEmitted) {
                             metadataEmitted = true;
@@ -939,7 +1014,8 @@ export default async (req: Request) => {
                       }
                     }
 
-                    const trailingFiltered = introFilter.flush();
+                    const flushedSanitized = streamSanitizer.flush();
+                    const trailingFiltered = (flushedSanitized ? introFilter.push(flushedSanitized) : '') + introFilter.flush();
                     if (trailingFiltered) {
                       if (!metadataEmitted) {
                         metadataEmitted = true;
@@ -1051,7 +1127,7 @@ export default async (req: Request) => {
                 reason: 'External LLM provider unavailable',
               });
               safeEnqueue(`data: ${JSON.stringify({ type: 'execution-metadata', requestId, executionMetadata: capturedExecutionMetadata })}\n\n`);
-              const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot);
+              const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot, collectedInternalContextBlocks);
               safeEnqueue(`data: ${JSON.stringify({ type: 'text-delta', delta: fallback, textDelta: fallback, requestId })}\n\n`);
               hasEmittedText = true;
             }
@@ -1073,7 +1149,7 @@ export default async (req: Request) => {
               const durationMs = Math.max(1, Date.now() - waterfallStartMs);
               const finalExecutionMetadata = sanitizeExecutionMetadata(capturedExecutionMetadata);
               if (!hasEmittedText && !req.signal?.aborted) {
-                const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot);
+                const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot, collectedInternalContextBlocks);
                 safeEnqueue(`data: ${JSON.stringify({ type: 'text-delta', delta: fallback, textDelta: fallback, requestId })}\n\n`);
                 safeEnqueue(`data: ${JSON.stringify({ type: 'finish', finishReason: 'stop', requestId, durationMs, executionMetadata: finalExecutionMetadata })}\n\n`);
               } else if (hasEmittedText) {
@@ -1163,6 +1239,7 @@ export default async (req: Request) => {
             let actualReturnedModel = orModel;
             let orExecutionMetadata: VerifiedExecutionMetadata | null = null;
             const orIntroFilter = createLeadingIntroStreamFilter(latestUserText);
+            const orStreamSanitizer = createStreamingResponseSanitizer();
 
             const stream = new ReadableStream({
               async start(controller) {
@@ -1177,7 +1254,8 @@ export default async (req: Request) => {
                       const trimmed = line.trim();
                       if (!trimmed || trimmed.startsWith(':')) continue;
                       if (trimmed === 'data: [DONE]') {
-                        const trailingOr = orIntroFilter.flush();
+                        const orFlushed = orStreamSanitizer.flush();
+                        const trailingOr = (orFlushed ? orIntroFilter.push(orFlushed) : '') + orIntroFilter.flush();
                         if (trailingOr) {
                           if (!orExecutionMetadata) {
                             const isFallback = !requestedRoute.requestedRaw || requestedRoute.requestedRaw !== actualReturnedModel;
@@ -1204,7 +1282,7 @@ export default async (req: Request) => {
                             executionStatus: 'degraded',
                             reason: 'OpenRouter returned an empty completion',
                           });
-                          const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot);
+                          const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot, collectedInternalContextBlocks);
                           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'text-delta', delta: fallback, textDelta: fallback, requestId })}\n\n`));
                         }
                         const durationMs = Math.max(1, Date.now() - orStartedAt);
@@ -1236,7 +1314,8 @@ export default async (req: Request) => {
                           }
                           const delta = json.choices?.[0]?.delta?.content;
                           if (delta) {
-                            const filteredDelta = orIntroFilter.push(String(delta));
+                            const sanitizedDelta = orStreamSanitizer.push(String(delta));
+                            const filteredDelta = sanitizedDelta ? orIntroFilter.push(sanitizedDelta) : '';
                             if (filteredDelta) {
                               if (!orExecutionMetadata) {
                                 const isFallback = !requestedRoute.requestedRaw || requestedRoute.requestedRaw !== actualReturnedModel;
@@ -1259,6 +1338,12 @@ export default async (req: Request) => {
                       }
                     }
                   }
+                  const orEofFlushed = orStreamSanitizer.flush();
+                  const orEofTrailing = (orEofFlushed ? orIntroFilter.push(orEofFlushed) : '') + orIntroFilter.flush();
+                  if (orEofTrailing) {
+                    hasEmittedText = true;
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'text-delta', delta: orEofTrailing, textDelta: orEofTrailing, requestId })}\n\n`));
+                  }
                   openRouterCircuitBreaker.recordSuccess();
                   recoveryTelemetry.record({ component: 'openrouter', action: 'provider_recovered', outcome: 'success', requestId });
                   if (!hasEmittedText) {
@@ -1268,7 +1353,7 @@ export default async (req: Request) => {
                       executionStatus: 'degraded',
                       reason: 'OpenRouter returned an empty completion',
                     });
-                    const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot);
+                    const fallback = buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot, collectedInternalContextBlocks);
                     controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'text-delta', delta: fallback, textDelta: fallback, requestId })}\n\n`));
                   }
                   const durationMs = Math.max(1, Date.now() - orStartedAt);
@@ -1318,7 +1403,10 @@ export default async (req: Request) => {
       }
     }
 
-    return createFallbackSseResponse(buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot), 'stop');
+    return createFallbackSseResponse(
+      buildFallbackAnswer(latestUserText, configuredModelId, realtimeSnapshot, collectedInternalContextBlocks),
+      'stop'
+    );
   } catch (error: any) {
     return jsonResponse({
       error: error?.message || 'Internal server error',

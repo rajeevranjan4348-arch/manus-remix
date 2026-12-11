@@ -1,12 +1,24 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useAgent, Agent, webSearch, sandboxTools, fetchUrl, useBlinkAuth } from '@blinkdotnew/react';
-import { blink, abortActiveAutonomousStreams, setActiveStreamContext, createAutonomousStreamResponse } from '@/lib/blink';
+import {
+  blink,
+  abortActiveAutonomousStreams,
+  setActiveStreamContext,
+  setActiveStreamInternalContext,
+  getActiveStreamContext,
+  createAutonomousStreamResponse,
+} from '@/lib/blink';
+import {
+  sanitizeAssistantResponse,
+  stripAllInternalContext,
+} from '@/lib/responseSanitizer';
 import type { Sandbox } from '@blinkdotnew/sdk';
 import { getSettings, playNotificationSound } from '@/lib/settingsStore';
 import { speakCleanHumanVoice } from '@/lib/speechSynthesis';
 import { sendBackgroundNotification } from '@/lib/permissionsManager';
 import { emitRobotEvent } from '@/hooks/useRobotStateController';
-import { matchVoiceCommand, executeOpenUrl, executeDeviceCommand } from '@/lib/voiceCommands';
+import { emitRobotLifecycleEvent } from '@/lib/robotStateMachine';
+import { matchVoiceCommand, executeAndLogVoiceCommand } from '@/lib/voiceCommands';
 import { parseVoiceVideoSearchTrigger } from '@/lib/voiceVideoSearch';
 import { detectToolIntent, executeConnectorTool, getConnectorState, handleConnectorError } from '@/lib/connectors';
 import { fetchWorkspaceContextSummary } from '@/lib/workspaceContextService';
@@ -468,6 +480,10 @@ export function useAgentTask() {
           synthesizedMarked = true;
           setPhase('text-generation');
           setSteps(prev => advanceWorkflowSteps(prev, 'synthesizing'));
+          emitRobotLifecycleEvent({
+            type: 'GENERATING_STARTED',
+            requestId: activeStreamRequestIdRef.current || activeRequestIdRef.current,
+          });
         }
         streamBatcher.schedule(detail.text);
       }
@@ -511,8 +527,18 @@ export function useAgentTask() {
 
       if (detail?.stage === 'preparing_answer') {
         setSteps(prev => advanceWorkflowSteps(prev, 'synthesizing'));
+        emitRobotLifecycleEvent({
+          type: 'GENERATING_STARTED',
+          requestId: activeStreamRequestIdRef.current || activeRequestIdRef.current,
+        });
         return;
       }
+
+      emitRobotLifecycleEvent({
+        type: 'SEARCH_STARTED',
+        requestId: activeStreamRequestIdRef.current || activeRequestIdRef.current,
+        detail: label || stageDetail || 'Searching...',
+      });
 
       setSteps(prev =>
         prev.map((s, idx) => {
@@ -688,8 +714,9 @@ export function useAgentTask() {
 
     RESPONSE STYLE & IDENTITY POLICY:
     - Answer the user's actual question directly from the very first sentence.
-    - NEVER prepend unsolicited greetings, self-introductions, or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions, factual queries, coding help, or tasks.
-    - Only respond with a brief, natural greeting when the user greets you (e.g., "Hi", "Hello").
+    - NEVER prepend unsolicited greetings, self-introductions, filler preambles (such as "Certainly! I would be more than happy to assist you...", "Of course! Great question!", "As an AI language model", or "Let me explain this step by step. Before we begin..."), or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions, factual queries, coding help, or tasks.
+    - NEVER append repetitive closing boilerplate (such as "Feel free to ask if you have any other questions!" or "Let me know if you need anything else!"), promotional capability lists, or unrequested disclaimers.
+    - Only respond with a brief, natural greeting when the user greets you (e.g., "Hi", "Hello" -> "How can I help?").
     - Your product name is "Deku AI". Mention your name only when the user explicitly asks who you are or what assistant this is. Never identify yourself as Gemini, Claude, ChatGPT, GPT, or any other provider persona.
     - Never falsely claim to be a proprietary foundation model trained from scratch.
     - Never guess or claim an underlying model name from client assumptions; rely strictly on verified backend execution metadata when asked about your underlying model, or state that you cannot verify the exact model if unavailable.
@@ -708,7 +735,7 @@ export function useAgentTask() {
     - When the request is ordinary conversation (for example "hello", "hi", casual questions, explanations, or follow-up discussion), respond naturally and directly like a normal chat assistant.
     - Do NOT call web_search, fetch_url, sandbox, or other tools for simple conversation.
     - Do NOT create analysis steps, reports, charts, files, or research workflows unless the user explicitly asks for them.
-    - For a greeting such as "hello", answer briefly and warmly, e.g. "Hello! How can I help you?".
+    - For a greeting such as "hello", answer briefly and directly, e.g. "How can I help?".
     - Only use web/tools when the user explicitly asks for current/live information, web research, a URL, file/data analysis, code execution, or another task that genuinely requires a tool.
     - In Chat mode, prioritize a fast conversational answer over autonomous task execution.
     - Format user-facing answers for easy scanning: use Markdown headings, short paragraphs, bullets, numbered steps, and code blocks when they improve clarity.
@@ -875,7 +902,8 @@ export function useAgentTask() {
       setChartData(null);
     }
 
-    const cleanedText = parsedChartData?.content || rawText.replace(/```json\n?[\s\S]*?\n?```/g, '').trim() || rawText;
+    const rawCleanedText = parsedChartData?.content || rawText.replace(/```json\n?[\s\S]*?\n?```/g, '').trim() || rawText;
+    const cleanedText = sanitizeAssistantResponse(rawCleanedText) || rawCleanedText;
     const assistantMsgId = activeAssistantMsgIdRef.current || ('msg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8));
     taskMetricsStore.bindMessageId(activeId, activeStreamRequestIdRef.current, assistantMsgId);
     const verifiedExecutionMetadata = modelExecutionStore.bindRequestToMessage(
@@ -932,7 +960,10 @@ export function useAgentTask() {
     setPhase('completed');
     const completedSteps = stepsRef.current.map(s => ({ ...s, status: 'completed' as const }));
     setSteps(completedSteps);
-    emitRobotEvent('TASK_SUCCEEDED');
+    emitRobotLifecycleEvent({
+      type: 'TASK_SUCCEEDED',
+      requestId: activeStreamRequestIdRef.current || reqId,
+    });
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('manus_agent_generating', {
         detail: { isGenerating: false, mode: 'work' }
@@ -994,10 +1025,11 @@ export function useAgentTask() {
           });
         }
         if (sourceLinks.length > 0) {
-          const lastUserPrompt =
+          const rawLastUserPrompt =
             [...persistentMessagesRef.current].reverse().find(msg => msg?.role === 'user')?.content ||
             activeTask?.prompt ||
             '';
+          const lastUserPrompt = stripAllInternalContext(rawLastUserPrompt);
           if (lastUserPrompt) {
             const activeUserId = user?.id || 'usr_manus_default';
             const cleanSummary = cleanedText.split('**Sources**')[0].trim().slice(0, 2000);
@@ -1090,7 +1122,11 @@ export function useAgentTask() {
           ...step,
           status: step.status === 'completed' ? 'completed' as const : 'error' as const,
         })));
-        emitRobotEvent('TASK_FAILED');
+        emitRobotLifecycleEvent({
+          type: 'TASK_FAILED',
+          requestId: activeStreamRequestIdRef.current || reqId,
+          detail: errorContent,
+        });
         agentActivityTracker.failActiveActivities(currentTaskIdRef.current || taskId, errorContent);
         window.dispatchEvent(new CustomEvent('manus_agent_generating', {
           detail: { isGenerating: false, mode: 'work' }
@@ -1135,7 +1171,11 @@ export function useAgentTask() {
       setSteps(prev => prev.map(step => step.status === 'running'
         ? { ...step, status: 'error' as const }
         : step));
-      emitRobotEvent('TASK_FAILED');
+      emitRobotLifecycleEvent({
+        type: 'TASK_FAILED',
+        requestId: activeStreamRequestIdRef.current || reqId,
+        detail: failureText,
+      });
       agentActivityTracker.failActiveActivities(activeId, failureText);
       window.dispatchEvent(new CustomEvent('manus_agent_generating', {
         detail: { isGenerating: false, mode: 'work' }
@@ -1186,10 +1226,12 @@ export function useAgentTask() {
     const liveMode = currentTaskRef.current?.options?.mode === 'work' ? 'work' : 'chat';
     const liveFormat = currentTaskRef.current?.options?.format;
     const liveModel = resolveAgentModelForSelection(getSelectedModelId());
+    const activeCtx = getActiveStreamContext();
     const response = createAutonomousStreamResponse(
       {
         requestId: activeStreamRequestIdRef.current || `req_direct_${Date.now()}_${reqId}`,
         messages: historyToSend,
+        ...(activeCtx?.internalContext?.length ? { internalContext: activeCtx.internalContext } : {}),
         mode: liveMode,
         outputFormat: liveFormat,
         model: liveModel,
@@ -1283,13 +1325,103 @@ export function useAgentTask() {
     setTaskStatus('completed');
     setPhase('completed');
     setSteps(prev => prev.map(step => step.status === 'running' ? { ...step, status: 'completed' as const } : step));
-    emitRobotEvent('AI_GENERATION_CANCELLED' as any);
+    emitRobotLifecycleEvent({
+      type: 'TASK_CANCELLED',
+      requestId: interruptedReqId,
+      detail: 'Stopped by user',
+    });
     window.dispatchEvent(new CustomEvent('manus_agent_generating', {
       detail: { isGenerating: false, mode: 'work' }
     }));
-    window.dispatchEvent(new CustomEvent('manus_robot_state_change', { detail: 'idle' }));
     toast.info('Generation stopped');
   }, [useAgentResult, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted, taskId]);
+
+  const [isTaskPaused, setIsTaskPaused] = useState(false);
+  const pausedTaskContextRef = useRef<{
+    taskId: string | null;
+    prompt: string;
+    partialContent: string;
+    pausedAt: number;
+  } | null>(null);
+
+  const pauseTask = useCallback(() => {
+    const isActiveTurn = Boolean(isLoading || taskStatus === 'running' || isSubmittingRef.current);
+    if (!isActiveTurn) {
+      toast.info('No active task is currently running to pause.');
+      return false;
+    }
+
+    const interruptedReqId = activeRequestIdRef.current;
+    const activeId = currentTaskIdRef.current || taskId;
+    const partialText = liveStreamTextRef.current.trim();
+    const lastUserMsg = [...persistentMessagesRef.current]
+      .reverse()
+      .find((m) => m?.role === 'user' && typeof m.content === 'string' && m.content.trim());
+    const resumePrompt = (lastUserMsg?.content || currentTaskRef.current?.prompt || '').trim();
+
+    pausedTaskContextRef.current = {
+      taskId: activeId || null,
+      prompt: resumePrompt,
+      partialContent: partialText,
+      pausedAt: Date.now(),
+    };
+    setIsTaskPaused(true);
+
+    if (partialText) {
+      finalizeRequestTurn(interruptedReqId, activeId, partialText);
+    }
+
+    agentActivityTracker.cancelTaskActivities(activeId, 'Paused by user');
+    if (activeId && typeof fetch === 'function') {
+      fetch('/api/agent/activity/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: activeId, reason: 'Paused by user' }),
+      }).catch(() => {});
+    }
+
+    finalizedRequestIdsRef.current.add(interruptedReqId);
+    activeRequestIdRef.current += 1;
+    activeStreamRequestIdRef.current = '';
+    setActiveStreamContext(null);
+    abortActiveAutonomousStreams();
+    clearStepTimers();
+    markExistingSdkMessagesCompleted();
+
+    const stop = (useAgentResult as any).stop || (useAgentResult as any).abort || (useAgentResult as any).cancel;
+    if (typeof stop === 'function') {
+      try { void stop(); } catch (error) { console.warn('[Agent] Pause stream abort failed:', error); }
+    }
+
+    if (autoSaveControllerRef.current) {
+      autoSaveControllerRef.current.stop({ flushInterrupted: true });
+      autoSaveControllerRef.current = null;
+    }
+
+    isSubmittingRef.current = false;
+    liveStreamTextRef.current = '';
+    setLiveStreamText('');
+    setTaskStatus('completed');
+    setPhase('completed');
+    emitRobotLifecycleEvent({
+      type: 'TASK_CANCELLED',
+      requestId: interruptedReqId,
+      detail: 'Paused by user',
+    });
+    window.dispatchEvent(new CustomEvent('manus_agent_generating', {
+      detail: { isGenerating: false, mode: 'work', paused: true }
+    }));
+    toast.info('Task paused. Say "Resume task" to continue.');
+    return true;
+  }, [
+    isLoading,
+    taskStatus,
+    taskId,
+    finalizeRequestTurn,
+    clearStepTimers,
+    markExistingSdkMessagesCompleted,
+    useAgentResult,
+  ]);
 
   const lastSubmitRef = useRef<{ prompt: string; timestamp: number }>({ prompt: '', timestamp: 0 });
 
@@ -1424,12 +1556,16 @@ export function useAgentTask() {
     const simplePrompt = isSimpleConversationalPrompt(prompt);
 
     const buildEnrichedPrompt = async (): Promise<string> => {
-      let enriched = prompt;
+      // Strictly separate all internal RAG, memory, cache, and tool context blocks from the user-facing prompt
+      // so internal headers and retrieved passages NEVER appear in user messages or fallback outputs.
+      const internalContextBlocks: string[] = [];
+      const cleanPromptForRetrieval = stripAllInternalContext(prompt) || prompt;
+
       // 1. Inject Long-Term Memory (hybrid vector + local/Firestore with strict greeting/non-personal guards)
       try {
-        const memoryContext = await longTermMemory.getRelevantContextHybrid(activeUserId, prompt);
+        const memoryContext = await longTermMemory.getRelevantContextHybrid(activeUserId, cleanPromptForRetrieval);
         if (memoryContext) {
-          const isExplicitRecall = isExplicitMemoryRecallQuery(prompt);
+          const isExplicitRecall = isExplicitMemoryRecallQuery(cleanPromptForRetrieval);
           if (activeActivityTaskId) {
             agentActivityTracker.ingestEvent({
               taskId: activeActivityTaskId,
@@ -1443,7 +1579,7 @@ export function useAgentTask() {
           }
           const formattedMemory = formatRelevantMemoryBlock(memoryContext, isExplicitRecall);
           if (formattedMemory) {
-            enriched += `\n\n${formattedMemory}`;
+            internalContextBlocks.push(formattedMemory);
           }
         }
       } catch {}
@@ -1451,8 +1587,8 @@ export function useAgentTask() {
       // 2. Inject Workspace Knowledge Base RAG (hybrid semantic embeddings + BM25, strictly bounded)
       try {
         const ragPassages = simplePrompt
-          ? knowledgeBase.retrieve(prompt, activeUserId, 4)
-          : await knowledgeBase.retrieveHybrid(prompt, activeUserId, { limit: 4, timeoutMs: 1500 });
+          ? knowledgeBase.retrieve(cleanPromptForRetrieval, activeUserId, 4)
+          : await knowledgeBase.retrieveHybrid(cleanPromptForRetrieval, activeUserId, { limit: 4, timeoutMs: 1500 });
         if (ragPassages.length > 0) {
           if (activeActivityTaskId) {
             agentActivityTracker.ingestEvent({
@@ -1468,7 +1604,9 @@ export function useAgentTask() {
           const textPassages = ragPassages
             .map(r => `Document "${r.citation.title}":\n${r.chunk.content}`)
             .join('\n\n');
-          enriched += `\n\n[WORKSPACE KNOWLEDGE BASE PASSAGES]:\n${textPassages}\n[INSTRUCTION: Use the provided workspace documents as silent background context when relevant. Do NOT append a "Source references:" footer or cite internal "Verified Research:" titles.]`;
+          internalContextBlocks.push(
+            `[WORKSPACE KNOWLEDGE BASE PASSAGES]:\n${textPassages}\n[INSTRUCTION: Use the provided workspace documents as silent background context when relevant. Do NOT echo internal document titles, headers, or copy unrelated documents as a template.]`
+          );
         }
       } catch {}
 
@@ -1476,8 +1614,8 @@ export function useAgentTask() {
       if (!simplePrompt) {
         try {
           const [exactResearch, relatedResearch] = await Promise.all([
-            persistentKnowledgeStore.findFreshRecord(activeUserId, prompt),
-            persistentKnowledgeStore.searchRelevantRecords(activeUserId, prompt, 3),
+            persistentKnowledgeStore.findFreshRecord(activeUserId, cleanPromptForRetrieval),
+            persistentKnowledgeStore.searchRelevantRecords(activeUserId, cleanPromptForRetrieval, 3),
           ]);
           const combinedRecords = [
             ...(exactResearch ? [exactResearch] : []),
@@ -1508,13 +1646,13 @@ export function useAgentTask() {
                 return `Topic: ${rec.query}\nVerified At: ${rec.lastVerifiedAt}\nSummary:\n${rec.summary.slice(0, 900)}\nSources:\n${srcList}`;
               })
               .join('\n\n---\n\n');
-            enriched += `\n\n[VERIFIED RESEARCH CACHE]:\n${formattedBlocks}`;
+            internalContextBlocks.push(`[VERIFIED RESEARCH CACHE]:\n${formattedBlocks}`);
           }
         } catch {}
       }
 
       // 3. Inject Live Google Workspace Context ONLY when explicit @mentions are present
-      const detectedMentions = prompt.match(/@[\w_]+/g) || [];
+      const detectedMentions = cleanPromptForRetrieval.match(/@[\w_]+/g) || [];
       if (detectedMentions.length > 0) {
         const wsHandle = activeActivityTaskId
           ? agentActivityTracker.startActivity(activeActivityTaskId, {
@@ -1528,7 +1666,7 @@ export function useAgentTask() {
           const workspaceContext = await fetchWorkspaceContextSummary(detectedMentions);
           if (workspaceContext) {
             wsHandle?.complete('Retrieved live Workspace context');
-            enriched += workspaceContext;
+            internalContextBlocks.push(workspaceContext.trim());
           } else {
             wsHandle?.complete('No matching Workspace items returned');
           }
@@ -1541,7 +1679,7 @@ export function useAgentTask() {
       // 4. Client-side Autonomous Workspace Tool Intent Execution (skip for simple conversational prompts)
       if (!simplePrompt) {
         try {
-          const toolIntent = detectToolIntent(prompt);
+          const toolIntent = detectToolIntent(cleanPromptForRetrieval);
           if (toolIntent && toolIntent.matched && !toolIntent.requiresConfirmation) {
             const state = getConnectorState(toolIntent.connectorId);
             if (state.status === 'connected') {
@@ -1556,7 +1694,9 @@ export function useAgentTask() {
               const toolResult = await executeConnectorTool(toolIntent.toolName, toolIntent.args);
               if (toolResult.success) {
                 toolHandle?.complete(toolResult.message || 'Workspace action succeeded');
-                enriched += `\n\n[Google Workspace Action Executed via ${toolIntent.connectorName} - ${toolIntent.suggestedAction}]\nResult: ${JSON.stringify(toolResult.data || toolResult.message)}\nUse this live data to complete the user's request.`;
+                internalContextBlocks.push(
+                  `[Google Workspace Action Executed via ${toolIntent.connectorName} - ${toolIntent.suggestedAction}]\nResult: ${JSON.stringify(toolResult.data || toolResult.message)}\nUse this live data to complete the user's request.`
+                );
               } else {
                 toolHandle?.fail(toolResult.error || toolResult.message || 'Workspace tool failed');
               }
@@ -1569,7 +1709,7 @@ export function useAgentTask() {
 
       // 5. Autonomous Built-in Computational Skills Execution
       try {
-        const skillRes = await skillsRegistry.detectAndExecute(prompt);
+        const skillRes = await skillsRegistry.detectAndExecute(cleanPromptForRetrieval);
         if (skillRes && skillRes.success) {
           if (activeActivityTaskId) {
             agentActivityTracker.ingestEvent({
@@ -1582,7 +1722,9 @@ export function useAgentTask() {
               resultSummary: skillRes.summary,
             }, false);
           }
-          enriched += `\n\n[AUTONOMOUS COMPUTATIONAL SKILL EXECUTED]:\nSummary: ${skillRes.summary}\nData: ${JSON.stringify(skillRes.output)}\n[INSTRUCTION: Directly cite these exact computed numbers or converted measurements in your response.]`;
+          internalContextBlocks.push(
+            `[AUTONOMOUS COMPUTATIONAL SKILL EXECUTED]:\nSummary: ${skillRes.summary}\nData: ${JSON.stringify(skillRes.output)}\n[INSTRUCTION: Directly cite these exact computed numbers or converted measurements in your response.]`
+          );
         }
       } catch (skillErr) {
         console.warn('[Autonomous Skill Execution] Notice:', skillErr);
@@ -1591,7 +1733,7 @@ export function useAgentTask() {
       // 6. External connector dispatch (skipped automatically for simple conversational prompts)
       if (!simplePrompt) {
         try {
-          const dispatch = await executeMatchingConnector(prompt);
+          const dispatch = await executeMatchingConnector(cleanPromptForRetrieval);
           if (dispatch.matched) {
             if (activeActivityTaskId) {
               agentActivityTracker.ingestEvent({
@@ -1604,14 +1746,21 @@ export function useAgentTask() {
                 resultSummary: 'Connector returned structured response',
               }, false);
             }
-            return enriched + '\n\n[Connected app result from ' + dispatch.connectorName + ']\n' +
-              JSON.stringify(dispatch.result) + '\n\nUse this returned data as the source for your answer.';
+            internalContextBlocks.push(
+              `[Connected app result from ${dispatch.connectorName}]\n${JSON.stringify(dispatch.result)}\nUse this returned data as the source for your answer.`
+            );
           }
         } catch (error) {
           console.warn('[Connectors] Dispatch failed; continuing with text generation:', error);
         }
       }
-      return enriched;
+
+      // Attach internal context strictly to the out-of-band stream context (never concatenated into the user prompt)
+      if (internalContextBlocks.length > 0) {
+        setActiveStreamInternalContext(internalContextBlocks);
+      }
+
+      return prompt;
     };
 
     try {
@@ -1637,22 +1786,11 @@ export function useAgentTask() {
           .map((p: any) => ({
             toolName: p.toolName,
             args: p.input,
-            state: p.state,
-            result: p.result,
           }));
       if (lastMessage.role === 'assistant' && toolInvocations && toolInvocations.length > 0) {
         toolInvocations.forEach((invocation: any) => {
           const toolName = invocation.toolName;
           const invocationKey = `${lastMessage.id || 'last'}_${toolName}_${JSON.stringify(invocation.args || {})}`;
-          const invocationState = String(invocation.state || '');
-          const isResultState = /^(result|output-available|completed|success)$/i.test(invocationState);
-          if (isResultState) {
-            if (!processedInvocationsRef.current.has(invocationKey)) {
-              processedInvocationsRef.current.add(invocationKey);
-              emitRobotEvent((toolName === 'web_search' ? 'SEARCH_ENDED' : 'TOOL_COMPLETED') as any);
-            }
-            return;
-          }
           if (processedInvocationsRef.current.has(invocationKey)) {
             return;
           }
@@ -1737,6 +1875,8 @@ export function useAgentTask() {
       return;
     }
     lastSubmitRef.current = { prompt: content.trim(), timestamp: now };
+    pausedTaskContextRef.current = null;
+    setIsTaskPaused(false);
     isSubmittingRef.current = true;
     abortActiveAutonomousStreams();
     markExistingSdkMessagesCompleted();
@@ -1752,7 +1892,11 @@ export function useAgentTask() {
 
     setTaskStatus('running');
     setPhase('tool-calling');
-    emitRobotEvent('USER_SUBMITTED');
+    emitRobotLifecycleEvent({
+      type: taskStatus === 'error' ? 'RETRY_REQUESTED' : 'USER_SUBMITTED',
+      requestId: streamReqId,
+      userText: content,
+    });
     setResult(null);
     const hasImageAttachment = content.includes('[IMAGE_DATA_URL:') || content.includes('[Attached Image');
     setSteps(createInitialWorkflowSteps(hasImageAttachment));
@@ -1813,12 +1957,13 @@ export function useAgentTask() {
 
     const isVideoSearch = parseVoiceVideoSearchTrigger(content).triggered;
     const cmd = isVideoSearch ? null : matchVoiceCommand(content);
-    if (cmd && cmd.matched) {
-      if (cmd.action === 'open_url' || cmd.action === 'search') {
-        if (cmd.url) executeOpenUrl(cmd.url);
-      } else {
-        executeDeviceCommand(cmd);
-      }
+    const isRecursiveTaskInitiation =
+      cmd?.action === 'workspace_task' && cmd.parameters?.taskAction === 'initiate_task';
+    if (cmd && cmd.matched && !isRecursiveTaskInitiation) {
+      void executeAndLogVoiceCommand(cmd, {
+        transcript: content,
+        source: 'prompt',
+      }).catch(() => {});
       toast.success(`${cmd.targetName}: ${cmd.feedbackSpeech}`);
     }
 
@@ -1845,8 +1990,10 @@ export function useAgentTask() {
               issueType: toolIntent.status === 'expired' ? 'expired' : toolIntent.status === 'permission_required' ? 'permission_required' : 'disconnected',
               customMessage: `The ${toolIntent.connectorName} connector is required for "${toolIntent.toolName}" but is not currently authorized.`
             });
-            const noticePrompt = `${textWithoutImagePayload}\n\n[CONNECTOR STATUS NOTICE: The ${toolIntent.connectorName} connector is required for this request but is currently NOT connected. Inform the user clearly that ${toolIntent.connectorName} needs to be authorized in Connectors & Plugins, and offer to open Connectors.]`;
-            await executeReliableAgentTurn(noticePrompt, reqId);
+            setActiveStreamInternalContext([
+              `[CONNECTOR STATUS NOTICE: The ${toolIntent.connectorName} connector is required for this request but is currently NOT connected. Inform the user clearly that ${toolIntent.connectorName} needs to be authorized in Connectors & Plugins, and offer to open Connectors.]`,
+            ]);
+            await executeReliableAgentTurn(textWithoutImagePayload, reqId);
             return;
           }
 
@@ -1867,12 +2014,16 @@ export function useAgentTask() {
           setSteps(prev => prev.map(s => s.label === toolIntent.suggestedAction ? { ...s, status: 'completed' } : s));
           if (res.success) {
             connToolHandle?.complete(res.message || `${toolIntent.connectorName} returned data`);
-            const augmentedPrompt = `${textWithoutImagePayload}\n\n[EXECUTED CONNECTED TOOL: ${toolIntent.connectorName} (${toolIntent.toolName})]\n[RESULT DATA]:\n${JSON.stringify(res.data, null, 2)}\n\n[INSTRUCTION: Synthesize a clear, verified answer based on the retrieved data above. Highlight key documents/messages/events and provide links where applicable.]`;
-            await executeReliableAgentTurn(augmentedPrompt, reqId);
+            setActiveStreamInternalContext([
+              `[EXECUTED CONNECTED TOOL: ${toolIntent.connectorName} (${toolIntent.toolName})]\n[RESULT DATA]:\n${JSON.stringify(res.data, null, 2)}\n\n[INSTRUCTION: Synthesize a clear, verified answer based on the retrieved data above. Highlight key documents/messages/events and provide links where applicable.]`,
+            ]);
+            await executeReliableAgentTurn(textWithoutImagePayload, reqId);
           } else {
             connToolHandle?.fail(res.error || res.message || 'Connector execution failed');
-            const errorPrompt = `${textWithoutImagePayload}\n\n[CONNECTOR TOOL ERROR: ${res.error || 'Execution failed'}]\n${res.message}\nProvide a helpful explanation of the failure.`;
-            await executeReliableAgentTurn(errorPrompt, reqId);
+            setActiveStreamInternalContext([
+              `[CONNECTOR TOOL ERROR: ${res.error || 'Execution failed'}]\n${res.message}\nProvide a helpful explanation of the failure.`,
+            ]);
+            await executeReliableAgentTurn(textWithoutImagePayload, reqId);
           }
           return;
         }
@@ -2215,7 +2366,11 @@ export function useAgentTask() {
     setPhase('tool-calling');
     setResult(null);
     setChartData(null);
-    emitRobotEvent('USER_SUBMITTED');
+    emitRobotLifecycleEvent({
+      type: taskStatus === 'error' ? 'RETRY_REQUESTED' : 'USER_SUBMITTED',
+      requestId: streamReqId,
+      userText: prompt,
+    });
     playNotificationSound('send');
 
     const initialChatTitle = deriveChatTitleFromMessages(
@@ -2489,12 +2644,13 @@ export function useAgentTask() {
 
     const isVideoSearch = parseVoiceVideoSearchTrigger(prompt).triggered;
     const cmd = isVideoSearch ? null : matchVoiceCommand(prompt);
-    if (cmd && cmd.matched) {
-      if (cmd.action === 'open_url' || cmd.action === 'search') {
-        if (cmd.url) executeOpenUrl(cmd.url);
-      } else {
-        executeDeviceCommand(cmd);
-      }
+    const isRecursiveTaskInitiation =
+      cmd?.action === 'workspace_task' && cmd.parameters?.taskAction === 'initiate_task';
+    if (cmd && cmd.matched && !isRecursiveTaskInitiation) {
+      void executeAndLogVoiceCommand(cmd, {
+        transcript: prompt,
+        source: 'prompt',
+      }).catch(() => {});
       toast.success(`${cmd.targetName}: ${cmd.feedbackSpeech}`);
     }
 
@@ -2916,6 +3072,8 @@ export function useAgentTask() {
     clearStepTimers();
     markExistingSdkMessagesCompleted();
     isSubmittingRef.current = false;
+    pausedTaskContextRef.current = null;
+    setIsTaskPaused(false);
     liveStreamTextRef.current = '';
     setLiveStreamText('');
     setTaskId(null);
@@ -3238,6 +3396,36 @@ export function useAgentTask() {
     });
   }, [taskId, isLoading, taskStatus, currentTask, displayMessages, steps, result, chartData]);
 
+  const resumeTask = useCallback(() => {
+    const pausedCtx = pausedTaskContextRef.current;
+    if (!pausedCtx) {
+      toast.info('No paused task to resume.');
+      return false;
+    }
+
+    const basePrompt = pausedCtx.prompt.trim();
+    const partial = pausedCtx.partialContent.trim();
+    pausedTaskContextRef.current = null;
+    setIsTaskPaused(false);
+
+    if (!basePrompt) {
+      toast.info('Unable to resume: missing task prompt.');
+      return false;
+    }
+
+    // Bypass duplicate-submission debounce so an immediately resumed prompt runs cleanly
+    lastSubmitRef.current = { prompt: '', timestamp: 0 };
+
+    if (partial) {
+      sendMessage('Continue from where the response paused and complete the answer.');
+    } else {
+      sendMessage(basePrompt);
+    }
+
+    toast.success('Resuming paused task.');
+    return true;
+  }, [sendMessage]);
+
   return {
     taskId,
     loadTask,
@@ -3248,6 +3436,9 @@ export function useAgentTask() {
     messageReactions,
     appendVoiceExchange,
     resetTask,
+    pauseTask,
+    resumeTask,
+    isTaskPaused,
     stopTask,
     exportToPDF,
     deleteTask,

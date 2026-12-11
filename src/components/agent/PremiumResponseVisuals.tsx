@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, Maximize2, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  ImageOff,
+  Maximize2,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   canonicalImageKey,
@@ -337,6 +348,21 @@ export function EditorialImageMosaic({
         ? `${img.subject}${verified ? ` · ${verified.sourceName}` : ''}`
         : verified?.sourceName || null;
     if (!tileLabel) return null;
+    if (verified?.sourceUrl) {
+      return (
+        <a
+          href={verified.sourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="editorial-tile-source"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-2 left-2 z-10 max-w-[82%] truncate inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/65 hover:bg-black/80 text-white/95 font-mono text-[10px] leading-tight transition-colors"
+        >
+          <span className="truncate">{tileLabel}</span>
+          <ExternalLink size={12} className="shrink-0 opacity-85" />
+        </a>
+      );
+    }
     return (
       <span
         data-testid="editorial-tile-source"
@@ -355,74 +381,80 @@ export function EditorialImageMosaic({
       {displayImages.length >= 3 ? (
         /* 3-Tile Magazine Bento Collage (1 tall hero left + 2 stacked right) */
         <div className="grid grid-cols-12 gap-1.5 sm:gap-2 rounded-2xl overflow-hidden border border-[#E5E5E5] dark:border-[#262626] bg-[#F5F5F5] dark:bg-[#111111]">
-          <button
-            type="button"
-            onClick={() => setLightboxIndex(0)}
-            className="group relative col-span-12 sm:col-span-7 h-[200px] sm:h-[256px] overflow-hidden bg-[#ECECEC] dark:bg-[#171717] focus:outline-none cursor-pointer"
-            aria-label={`View image: ${displayImages[0].title || subjectLabel || 'Visual reference'}`}
-          >
-            {!loadedIds[displayImages[0].id] && (
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 animate-pulse bg-[#E8E8E8] dark:bg-[#1C1C1C]"
-              />
-            )}
-            <img
-              src={displayImages[0].thumbnailUrl || displayImages[0].url}
-              alt={displayImages[0].title || subjectLabel || 'Visual reference'}
-              loading="lazy"
-              decoding="async"
-              onLoad={() => handleImageLoad(displayImages[0].id)}
-              onError={() => handleImageError(displayImages[0].id)}
-              className={cn(
-                'w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
-                objectPositionClass,
-                loadedIds[displayImages[0].id] ? 'opacity-100' : 'opacity-0'
+          <div className="group relative col-span-12 sm:col-span-7 h-[200px] sm:h-[256px] overflow-hidden bg-[#ECECEC] dark:bg-[#171717]">
+            <button
+              type="button"
+              onClick={() => setLightboxIndex(0)}
+              className="block w-full h-full focus:outline-none cursor-pointer"
+              aria-label={`View image: ${displayImages[0].title || subjectLabel || 'Visual reference'}`}
+            >
+              {!loadedIds[displayImages[0].id] && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 animate-pulse bg-[#E8E8E8] dark:bg-[#1C1C1C]"
+                />
               )}
-            />
+              <img
+                src={displayImages[0].thumbnailUrl || displayImages[0].url}
+                alt={displayImages[0].title || subjectLabel || 'Visual reference'}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => handleImageLoad(displayImages[0].id)}
+                onError={() => handleImageError(displayImages[0].id)}
+                className={cn(
+                  'w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
+                  objectPositionClass,
+                  loadedIds[displayImages[0].id] ? 'opacity-100' : 'opacity-0'
+                )}
+              />
+              <span className="absolute bottom-2 right-2 p-1.5 rounded-full bg-black/55 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                <Maximize2 size={12} />
+              </span>
+            </button>
             {renderTileSourceBadge(displayImages[0])}
-            <span className="absolute bottom-2 right-2 p-1.5 rounded-full bg-black/55 text-white opacity-0 group-hover:opacity-100 transition-opacity">
-              <Maximize2 size={12} />
-            </span>
-          </button>
+          </div>
 
           <div className="col-span-12 sm:col-span-5 flex flex-col gap-1.5 sm:gap-2 h-[200px] sm:h-[256px]">
             {[displayImages[1], displayImages[2]].map((img, subIdx) => {
               const realIdx = subIdx + 1;
               return (
-                <button
+                <div
                   key={img.id}
-                  type="button"
-                  onClick={() => setLightboxIndex(realIdx)}
-                  className="group relative flex-1 min-h-0 overflow-hidden bg-[#ECECEC] dark:bg-[#171717] focus:outline-none cursor-pointer"
-                  aria-label={`View image: ${img.title || subjectLabel || 'Visual reference'}`}
+                  className="group relative flex-1 min-h-0 overflow-hidden bg-[#ECECEC] dark:bg-[#171717]"
                 >
-                  {!loadedIds[img.id] && (
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-0 animate-pulse bg-[#E8E8E8] dark:bg-[#1C1C1C]"
-                    />
-                  )}
-                  <img
-                    src={img.thumbnailUrl || img.url}
-                    alt={img.title || subjectLabel || 'Visual reference'}
-                    loading="lazy"
-                    decoding="async"
-                    onLoad={() => handleImageLoad(img.id)}
-                    onError={() => handleImageError(img.id)}
-                    className={cn(
-                      'w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
-                      objectPositionClass,
-                      loadedIds[img.id] ? 'opacity-100' : 'opacity-0'
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIndex(realIdx)}
+                    className="block w-full h-full focus:outline-none cursor-pointer"
+                    aria-label={`View image: ${img.title || subjectLabel || 'Visual reference'}`}
+                  >
+                    {!loadedIds[img.id] && (
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0 animate-pulse bg-[#E8E8E8] dark:bg-[#1C1C1C]"
+                      />
                     )}
-                  />
+                    <img
+                      src={img.thumbnailUrl || img.url}
+                      alt={img.title || subjectLabel || 'Visual reference'}
+                      loading="lazy"
+                      decoding="async"
+                      onLoad={() => handleImageLoad(img.id)}
+                      onError={() => handleImageError(img.id)}
+                      className={cn(
+                        'w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
+                        objectPositionClass,
+                        loadedIds[img.id] ? 'opacity-100' : 'opacity-0'
+                      )}
+                    />
+                    {subIdx === 1 && extraCount > 0 && (
+                      <span className="absolute inset-0 bg-black/45 flex items-center justify-center text-white text-sm font-semibold">
+                        +{extraCount}
+                      </span>
+                    )}
+                  </button>
                   {renderTileSourceBadge(img)}
-                  {subIdx === 1 && extraCount > 0 && (
-                    <span className="absolute inset-0 bg-black/45 flex items-center justify-center text-white text-sm font-semibold">
-                      +{extraCount}
-                    </span>
-                  )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -431,34 +463,38 @@ export function EditorialImageMosaic({
         /* 2-Up Editorial Pair with identical consistent aspect ratios */
         <div className="grid grid-cols-2 gap-1.5 sm:gap-2 rounded-2xl overflow-hidden border border-[#E5E5E5] dark:border-[#262626] bg-[#F5F5F5] dark:bg-[#111111]">
           {displayImages.map((img, idx) => (
-            <button
+            <div
               key={img.id}
-              type="button"
-              onClick={() => setLightboxIndex(idx)}
-              className="group relative aspect-[4/3] w-full overflow-hidden bg-[#ECECEC] dark:bg-[#171717] focus:outline-none cursor-pointer"
-              aria-label={`View image: ${img.title || subjectLabel || 'Visual reference'}`}
+              className="group relative aspect-[4/3] w-full overflow-hidden bg-[#ECECEC] dark:bg-[#171717]"
             >
-              {!loadedIds[img.id] && (
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 animate-pulse bg-[#E8E8E8] dark:bg-[#1C1C1C]"
-                />
-              )}
-              <img
-                src={img.thumbnailUrl || img.url}
-                alt={img.title || subjectLabel || 'Visual reference'}
-                loading="lazy"
-                decoding="async"
-                onLoad={() => handleImageLoad(img.id)}
-                onError={() => handleImageError(img.id)}
-                className={cn(
-                  'w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
-                  objectPositionClass,
-                  loadedIds[img.id] ? 'opacity-100' : 'opacity-0'
+              <button
+                type="button"
+                onClick={() => setLightboxIndex(idx)}
+                className="block w-full h-full focus:outline-none cursor-pointer"
+                aria-label={`View image: ${img.title || subjectLabel || 'Visual reference'}`}
+              >
+                {!loadedIds[img.id] && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 animate-pulse bg-[#E8E8E8] dark:bg-[#1C1C1C]"
+                  />
                 )}
-              />
+                <img
+                  src={img.thumbnailUrl || img.url}
+                  alt={img.title || subjectLabel || 'Visual reference'}
+                  loading="lazy"
+                  decoding="async"
+                  onLoad={() => handleImageLoad(img.id)}
+                  onError={() => handleImageError(img.id)}
+                  className={cn(
+                    'w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03]',
+                    objectPositionClass,
+                    loadedIds[img.id] ? 'opacity-100' : 'opacity-0'
+                  )}
+                />
+              </button>
               {renderTileSourceBadge(img)}
-            </button>
+            </div>
           ))}
         </div>
       ) : (
@@ -614,6 +650,9 @@ export const AssistantEditorialVisuals = React.memo(function AssistantEditorialV
 }) {
   const [images, setImages] = useState<VisualAnswerImage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [hasFetched, setHasFetched] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   const hasEmbeddedMarkdownImage = useMemo(
     () => /!\[[^\]]*\]\([^)]+\)/.test(assistantContent || ''),
@@ -623,7 +662,7 @@ export const AssistantEditorialVisuals = React.memo(function AssistantEditorialV
   const detection = useMemo(() => {
     if (hasEmbeddedMarkdownImage) return null;
     if (!userPrompt || userPrompt.trim().length < 3) return null;
-    if (!assistantContent || assistantContent.trim().length < 40) return null;
+    if (!assistantContent || assistantContent.trim().length < 20) return null;
     const detected = detectVisualSubjectQuery(userPrompt, assistantContent);
     if (!detected.shouldDisplayImages || detected.needsClarification) return null;
     return detected;
@@ -633,6 +672,8 @@ export const AssistantEditorialVisuals = React.memo(function AssistantEditorialV
     if (!detection || isStreaming) {
       setImages([]);
       setIsLoading(false);
+      setFetchError(null);
+      setHasFetched(false);
       return;
     }
 
@@ -640,6 +681,8 @@ export const AssistantEditorialVisuals = React.memo(function AssistantEditorialV
     const controller = new AbortController();
     setImages([]);
     setIsLoading(true);
+    setFetchError(null);
+    setHasFetched(false);
 
     fetchVisualAnswerImages(detection, {
       maxImages: 3,
@@ -649,12 +692,15 @@ export const AssistantEditorialVisuals = React.memo(function AssistantEditorialV
         if (!cancelled) {
           setImages(Array.isArray(fetched) ? fetched : []);
           setIsLoading(false);
+          setHasFetched(true);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setImages([]);
           setIsLoading(false);
+          setHasFetched(true);
+          setFetchError(err instanceof Error ? err.message : 'Unable to load images right now.');
         }
       });
 
@@ -662,30 +708,73 @@ export const AssistantEditorialVisuals = React.memo(function AssistantEditorialV
       cancelled = true;
       controller.abort();
     };
-  }, [detection, isStreaming]);
+  }, [detection, isStreaming, retryCount]);
 
   if (!detection) return null;
 
-  // Show a compact loading shimmer ONLY when the user explicitly asked for images
-  // of a verified entity; collapse completely to null when 0 reliable images exist.
-  if (isLoading && detection.explicitPhotoRequest) {
-    return (
-      <div
-        data-testid="editorial-visuals-loading"
-        aria-label="Loading verified visual reference"
-        className="my-3.5 not-prose w-full max-w-md aspect-[16/10] rounded-2xl border border-[#E5E5E5] dark:border-[#262626] bg-[#F2F2F2] dark:bg-[#141414] animate-pulse"
-      />
-    );
-  }
-
-  if (images.length === 0) return null;
-
-  const isPortraitSubject =
-    detection.category === 'person' || detection.category === 'character';
   const subjectLabel =
     detection.entityProfile?.displayName ||
     detection.canonicalEntity ||
     detection.primarySubject;
+
+  // Show a responsive loading skeleton grid when the user explicitly asked for images
+  if (isLoading && detection.explicitPhotoRequest) {
+    return (
+      <div
+        data-testid="editorial-visuals-loading"
+        aria-label={`Loading images for ${subjectLabel || 'query'}`}
+        className="my-3.5 not-prose w-full"
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-2xl overflow-hidden">
+          {[0, 1, 2].map((tile) => (
+            <div
+              key={tile}
+              className="aspect-[4/3] w-full rounded-xl border border-[#E5E5E5] dark:border-[#262626] bg-[#F2F2F2] dark:bg-[#141414] animate-pulse"
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // For explicit image-search requests, show an honest empty/error card with Retry instead of silent failure
+  if (images.length === 0) {
+    if (detection.explicitPhotoRequest && hasFetched) {
+      return (
+        <div
+          data-testid="editorial-visuals-empty"
+          role="status"
+          className="my-3.5 not-prose flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[#E5E5E5] dark:border-[#262626] bg-[#FAFAFA] dark:bg-[#121212] text-xs text-[#555555] dark:text-[#A3A3A3]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {fetchError ? (
+              <AlertCircle size={16} className="shrink-0 text-amber-500" />
+            ) : (
+              <ImageOff size={16} className="shrink-0 opacity-70" />
+            )}
+            <span className="truncate">
+              {fetchError
+                ? `Couldn't load images for ${subjectLabel || 'this search'}.`
+                : `No verified images found for ${subjectLabel || 'this search'}.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="editorial-visuals-retry"
+            onClick={() => setRetryCount((c) => c + 1)}
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E5E5E5] dark:border-[#2D2D2D] bg-white dark:bg-[#1A1A1A] text-[#111111] dark:text-[#F5F5F5] hover:bg-[#F3F4F6] dark:hover:bg-[#242424] transition-colors cursor-pointer"
+          >
+            <RotateCcw size={12} />
+            <span>Retry</span>
+          </button>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  const isPortraitSubject =
+    detection.category === 'person' || detection.category === 'character';
 
   return (
     <EditorialImageMosaic

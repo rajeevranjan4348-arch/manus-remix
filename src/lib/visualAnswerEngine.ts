@@ -27,6 +27,7 @@ export interface VerifiedEntityProfile {
   disallowedTokens: string[];
   verificationConfidence: EntityVerificationConfidence;
   needsClarification: boolean;
+  isRelationalLookup?: boolean;
 }
 
 export interface VisualSubjectDetection {
@@ -43,6 +44,7 @@ export interface VisualSubjectDetection {
   subjects: string[];
   searchQueries: string[];
   isComparison: boolean;
+  isRelationalQuery?: boolean;
   reason: string;
   entityProfile?: VerifiedEntityProfile;
 }
@@ -377,6 +379,18 @@ const VERIFIED_ENTITY_DEFINITIONS: StaticEntityDefinition[] = [
       'illustration',
     ],
   },
+  {
+    canonicalName: 'Iron Man',
+    displayName: 'Iron Man',
+    category: 'character',
+    isFictionalCharacter: true,
+    franchise: 'Marvel',
+    franchiseTokens: ['marvel', 'avengers', 'mcu', 'tony stark', 'iron man'],
+    portrayedBy: 'Robert Downey Jr.',
+    aliases: ['iron man', 'ironman', 'tony stark', 'anthony stark'],
+    searchQueries: ['Iron Man', 'Tony Stark Iron Man', 'Robert Downey Jr.'],
+    requiredTokens: ['iron man', 'tony stark', 'robert downey'],
+  },
 ];
 
 const NON_VISUAL_PATTERNS = [
@@ -649,20 +663,109 @@ export function cleanExtractedSubject(raw: string): string {
     .replace(/^(who|what|where|when|which)\s+(is|are|was|were)\s+/i, '')
     .replace(/^(who'?s|what'?s|where'?s)\s+/i, '')
     .replace(
-      /^(tell me about|show me|find me|get me|give me information on|give me info about|give me|explain|describe|biography of|history of|profile of|overview of|details about|facts about|everything about|do you know about|do you know who|do you know)\s+/i,
+      /^(tell me about|show me|find me|get me|search for|look up|give me information on|give me info about|give me|explain|describe|biography of|history of|profile of|overview of|details about|facts about|everything about|do you know about|do you know who|do you know)\s+/i,
       ''
     )
-    .replace(/^(?:some\s+)?(?:images?|photos?|pictures?|pics?|artwork|fanart|wallpapers?)\s+of\s+/i, '')
+    .replace(
+      /^(?:some\s+|me\s+)?(?:(?:historical|celebrity|actor|actress|profile|real|latest|recent|rare|vintage|official|hd|high[\s-]resolution)\s+)*(?:images?|photos?|photographs?|pictures?|pics?|portraits?|headshots?|artwork|fanart|wallpapers?)\s+(?:of|for|featuring)\s+/i,
+      ''
+    )
     .replace(/\s+(is|are|was|were)\??$/i, '')
     .replace(/^(the|a|an)\s+/i, '')
     .replace(
-      /\b(in hindi|in english|in detail|briefly|short note|wikipedia|wiki|biography|bio|net worth|age|height|photos|photo|images|image|pictures|picture|pics|pic|wallpapers|wallpaper)\b/gi,
+      /\b(in hindi|in english|in detail|briefly|short note|wikipedia|wiki|biography|bio|net worth|age|height|profile\s+pictures?|profile\s+photos?|celebrity\s+photos?|actor\s+images?|historical\s+photographs?|photographs?|portraits?|headshots?|photos|photo|images|image|pictures|picture|pics|pic|wallpapers|wallpaper)\b/gi,
       ''
     )
     .replace(/[?!.,"'“”‘’]+$/g, '')
     .replace(/^["'“”‘’]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+const RELATIONAL_ROLE_WORDS =
+  '(?:wife|husband|spouse|partner|fiancee?|mother|mom|father|dad|son|daughter|brother|sister|parents?|children|kids?|ceo|founder|co-founder|president|owner|director)';
+
+const RELATIONAL_SUBJECT_PATTERN = new RegExp(
+  `(?:^|\\b)(?:.+?['’\`]?s?\\s+${RELATIONAL_ROLE_WORDS}|${RELATIONAL_ROLE_WORDS}\\s+of\\s+.+)(?:\\b|$)`,
+  'i'
+);
+
+/**
+ * Detects whether a subject phrase identifies a person via their relationship to another entity
+ * (e.g., "Amitabh Bachchan wife", "Amitabh Bachchan's wife", "wife of Barack Obama").
+ */
+export function isRelationalEntityQuery(phrase: string): boolean {
+  const cleaned = cleanExtractedSubject(phrase);
+  if (!cleaned) return false;
+  return RELATIONAL_SUBJECT_PATTERN.test(cleaned);
+}
+
+/**
+ * Extracts the resolved concrete entity name from the assistant's grounded response
+ * when the user asked a relational query such as "Amitabh Bachchan wife picture".
+ */
+export function extractResolvedRelationalEntity(
+  rawPrompt: string,
+  assistantContent?: string
+): string | undefined {
+  if (!assistantContent || !isRelationalEntityQuery(rawPrompt)) return undefined;
+  const cleaned = assistantContent
+    .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+
+  // Pattern 1: Opening statement: "**Jaya Bachchan** (née Bhaduri) is the wife of..."
+  const leadSentence = cleaned.split(/\n+/)[0] || cleaned.slice(0, 260);
+  const leadMatch = leadSentence.match(
+    new RegExp(
+      `^(?:the\\s+answer\\s+is\\s+)?(?:\\*\\*|__)?([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})(?:\\*\\*|__)?(?:\\s*\\([^)]{1,45}\\))?\\s+(?:is|was)\\s+(?:the\\s+|an?\\s+)?(?:current\\s+|former\\s+|late\\s+)?${RELATIONAL_ROLE_WORDS}\\b`,
+      'i'
+    )
+  );
+  if (leadMatch?.[1]) {
+    const candidate = leadMatch[1].trim();
+    if (!isNonVisualOrReferentialSubject(candidate)) return candidate;
+  }
+
+  // Pattern 2: "...'s wife is **Jaya Bachchan**" / "The wife of Amitabh Bachchan is **Jaya Bachchan**"
+  const reverseMatch = cleaned.slice(0, 360).match(
+    new RegExp(
+      `\\b${RELATIONAL_ROLE_WORDS}(?:\\s+of\\s+[^.,:]{2,50})?\\s+(?:is|was)\\s+(?:\\*\\*|__)?([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})(?:\\*\\*|__)?`,
+      'i'
+    )
+  );
+  if (reverseMatch?.[1]) {
+    const candidate = reverseMatch[1].trim();
+    if (!isNonVisualOrReferentialSubject(candidate)) return candidate;
+  }
+
+  // Pattern 3: Structured Quick Information bullet: "- **Full Name:** Jaya Bachchan"
+  const bulletNameMatch = cleaned.match(
+    /-\s*\*\*(?:Full\s+Name|Name|Spouse|Wife|Husband):\*\*\s*([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){1,3})/
+  );
+  if (bulletNameMatch?.[1]) {
+    const candidate = bulletNameMatch[1].trim();
+    if (!isNonVisualOrReferentialSubject(candidate)) return candidate;
+  }
+
+  return undefined;
+}
+
+/**
+ * Returns true when the prompt is an explicit AI image-generation request
+ * (e.g. "Generate an image of a futuristic city.") rather than an image search.
+ */
+export function isExplicitImageGenerationPrompt(rawPrompt: string): boolean {
+  const text = String(rawPrompt || '').trim();
+  if (!text) return false;
+  if (/^\/(?:image|imagine|draw|paint|generate-image)\b/i.test(text)) return true;
+  if (/^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:an?\s+|the\s+)?[a-z0-9]/i.test(text)) {
+    return true;
+  }
+  return /\b(?:generate|create|make|draw|paint|sketch|render|illustrate|design|produce)\s+(?:me\s+)?(?:an?\s+|some\s+|the\s+)?(?:(?:realistic|photorealistic|cinematic|4k|2k|hd|high[\s-]resolution|digital|3d|anime|watercolor|oil|minimalist|futuristic|cute|beautiful|stunning|vibrant|dark|neon|custom|new|ai)\s+)*(?:image|picture|photo|photograph|illustration|artwork|drawing|painting|sketch|portrait|wallpaper|poster|logo|icon|avatar|graphic|scene|render|visual)\b/i.test(
+    text
+  );
 }
 
 /**
@@ -1058,6 +1161,8 @@ export function resolveVerifiedEntityProfile(
 
   const displayName = franchise ? `${cleanedSubject} (${franchise})` : cleanedSubject;
 
+  const isRelationalLookup = isRelationalEntityQuery(cleanedSubject);
+
   const profile: VerifiedEntityProfile = {
     canonicalName: cleanedSubject,
     displayName,
@@ -1072,6 +1177,7 @@ export function resolveVerifiedEntityProfile(
     disallowedTokens: [],
     verificationConfidence,
     needsClarification,
+    ...(isRelationalLookup ? { isRelationalLookup: true } : {}),
   };
 
   // Preserve unused fullContextLower lint safety
@@ -1145,13 +1251,36 @@ export function scoreImageRelevanceToEntity(
     return 0;
   }
 
-  // Reject unrelated movie posters, ads, cities/provinces, relatives, stadiums, or non-photo illustrations when searching a person/character
+  // Reject unrelated movie posters, ads, cities/provinces, relatives of the target, stadiums, or non-photo illustrations when searching a person/character
   if (profile.category === 'person' || profile.category === 'character') {
     if (IRRELEVANT_POSTER_OR_AD_PATTERNS.some((pattern) => pattern.test(rawCombined))) {
       return 0;
     }
     if (
-      /\b(wife of|spouse of|husband of|widow of|mother of|father of|son of|daughter of|brother of|sister of|family of|premiership of|presidency of|governorship of|cabinet of|ministry of|assassination of|death of|funeral of|statue of|memorial|stadium|airport|bridge|expressway|museum|caricature|cartoon|pencil drawing|sketch of)\b/i.test(
+      /\b(premiership of|presidency of|governorship of|cabinet of|ministry of|assassination of|death of|funeral of|statue of|memorial|stadium|airport|bridge|expressway|museum|caricature|cartoon|pencil drawing|sketch of)\b/i.test(
+        rawCombined
+      )
+    ) {
+      return 0;
+    }
+    // Reject images of a relative OF the canonical entity (e.g., "Jashodaben, wife of Narendra Modi" when searching "Narendra Modi"),
+    // while ALLOWING biographies of the target person themselves (e.g., "Jaya Bachchan — Indian actress, wife of Amitabh Bachchan").
+    const canonicalEscaped = escapeRegExp(profile.canonicalName);
+    const relativeOfTargetRegex = new RegExp(
+      `\\b(?:wife|spouse|husband|widow|mother|father|son|daughter|brother|sister|family)\\s+of\\s+(?:the\\s+)?${canonicalEscaped}\\b`,
+      'i'
+    );
+    if (relativeOfTargetRegex.test(rawCombined)) {
+      return 0;
+    }
+    const normalizedTitleForRel = normalizeSubjectKey(rawTitle);
+    const normalizedCanonicalForRel = normalizeSubjectKey(profile.canonicalName);
+    const titleIsCanonical =
+      normalizedTitleForRel === normalizedCanonicalForRel ||
+      normalizedTitleForRel.startsWith(`${normalizedCanonicalForRel} `);
+    if (
+      !titleIsCanonical &&
+      /\b(wife of|spouse of|husband of|widow of|mother of|father of|son of|daughter of|brother of|sister of|family of)\b/i.test(
         rawCombined
       )
     ) {
@@ -1430,9 +1559,26 @@ export function detectVisualSubjectQuery(
     };
   }
 
-  const explicitPhotoRequest = /\b(photo|photos|image|images|picture|pictures|pic|pics|look like|looks like|show me)\b/i.test(
-    rawPrompt
-  );
+  // Explicit AI image-generation requests must invoke image generation, never web image search.
+  if (isExplicitImageGenerationPrompt(rawPrompt)) {
+    return {
+      shouldDisplayImages: false,
+      category: 'none',
+      primarySubject: '',
+      explicitPhotoRequest: false,
+      needsClarification: false,
+      verificationConfidence: 'unverified',
+      subjects: [],
+      searchQueries: [],
+      isComparison: false,
+      reason: 'Image generation request routed to generation pipeline instead of image search',
+    };
+  }
+
+  const explicitPhotoRequest =
+    /\b(photo|photos|photograph|photographs|image|images|picture|pictures|pic|pics|portrait|portraits|headshot|headshots|profile\s+picture|profile\s+photo|celebrity\s+photos?|actor\s+images?|historical\s+photographs?|look like|looks like|show me)\b/i.test(
+      rawPrompt
+    );
 
   // 1. Check for Comparison Queries ("X vs Y", "Compare X and Y", "Difference between X and Y")
   const vsMatch = rawPrompt.match(
@@ -1539,8 +1685,33 @@ export function detectVisualSubjectQuery(
     };
   }
 
+  // Relational entity queries (e.g., "Who is Amitabh Bachchan's wife?" vs "Amitabh Bachchan wife picture"):
+  // - Without an explicit image-search intent, return a normal textual answer (no unsolicited gallery).
+  // - With an explicit image-search intent, resolve the target entity from assistantContent (e.g. "Jaya Bachchan")
+  //   or search using the relational query so Wikipedia resolves the target person accurately.
+  const isRelationalQuery = isRelationalEntityQuery(candidateSubject);
+  if (isRelationalQuery && !explicitPhotoRequest) {
+    return {
+      shouldDisplayImages: false,
+      category: 'none',
+      primarySubject: '',
+      explicitPhotoRequest: false,
+      needsClarification: false,
+      verificationConfidence: 'high',
+      subjects: [],
+      searchQueries: [],
+      isComparison: false,
+      isRelationalQuery: true,
+      reason: 'Relational factual question without explicit image request',
+    };
+  }
+
+  const resolvedRelationalEntity = isRelationalQuery
+    ? extractResolvedRelationalEntity(rawPrompt, assistantContent)
+    : undefined;
+
   const entityProfile = resolveVerifiedEntityProfile(
-    rawCandidatePhrase,
+    resolvedRelationalEntity || rawCandidatePhrase,
     inferredCategory,
     assistantContent
   );
@@ -1642,6 +1813,7 @@ export function detectVisualSubjectQuery(
     subjects: [entityProfile.canonicalName],
     searchQueries: entityProfile.searchQueries.slice(0, 4),
     isComparison: false,
+    isRelationalQuery,
     reason: `Detected verified visual entity (${entityProfile.category}): ${entityProfile.displayName}`,
     entityProfile,
   };
@@ -1798,6 +1970,30 @@ async function fetchVerifiedWikipediaAndCommonsImages(
           .filter(Boolean)
       );
 
+      let activeProfile = entityProfile;
+
+      // For unresolved relational queries (e.g., "Amitabh Bachchan wife" when assistantContent wasn't available yet),
+      // adopt the top concrete Wikipedia person page title (e.g., "Jaya Bachchan") so verified portraits pass scoring.
+      if (entityProfile.isRelationalLookup && pages.length > 0) {
+        const firstPage: any = pages.find((p: any) => {
+          const title = String(p?.title || '').trim();
+          const normTitle = normalizeSubjectKey(title);
+          return (
+            title &&
+            !/\b(disambiguation|list of|family|filmography)\b/i.test(title) &&
+            normTitle !== normalizeSubjectKey(entityProfile.canonicalName.replace(/\b(wife|husband|spouse|mother|father|son|daughter)\b/gi, ''))
+          );
+        });
+        if (firstPage?.title) {
+          const cleanTitle = String(firstPage.title).replace(/\s*\([^)]*\)\s*$/g, '').trim();
+          const promoted = resolveVerifiedEntityProfile(cleanTitle, 'person');
+          if (!promoted.needsClarification && promoted.canonicalName) {
+            activeProfile = promoted;
+            allowedPageTitles.add(normalizeSubjectKey(promoted.canonicalName));
+          }
+        }
+      }
+
       for (const page of pages as any[]) {
         const thumbUrl = page?.thumbnail?.source;
         const pageTitle = String(page?.title || '');
@@ -1812,7 +2008,7 @@ async function fetchVerifiedWikipediaAndCommonsImages(
           pageTitle.replace(/\s*\([^)]*\)\s*$/g, '')
         );
         if (
-          entityProfile.category === 'person' &&
+          activeProfile.category === 'person' &&
           strippedPageTitle &&
           !allowedPageTitles.has(strippedPageTitle)
         ) {
@@ -1829,23 +2025,35 @@ async function fetchVerifiedWikipediaAndCommonsImages(
           sourceUrl: pageUrl,
           sourceName: 'Wikipedia',
           sourceVerified: true,
-          subject: subjectLabel,
-          franchise: entityProfile.franchise,
+          subject: activeProfile.displayName || subjectLabel,
+          franchise: activeProfile.franchise,
           width: page?.thumbnail?.width,
           height: page?.thumbnail?.height,
         };
 
-        if (scoreImageRelevanceToEntity(candidatePageImg, entityProfile) < MIN_IMAGE_RELEVANCE_SCORE) {
+        if (scoreImageRelevanceToEntity(candidatePageImg, activeProfile) < MIN_IMAGE_RELEVANCE_SCORE) {
           continue;
         }
 
         verifiedPages.push(page);
         if (thumbUrl && isValidPhotoUrl(thumbUrl)) {
-          addVerifiedCandidate({
-            ...candidatePageImg,
-            url: thumbUrl,
-            thumbnailUrl: thumbUrl,
-          });
+          const score = scoreImageRelevanceToEntity({ ...candidatePageImg, url: thumbUrl, thumbnailUrl: thumbUrl }, activeProfile);
+          if (score >= MIN_IMAGE_RELEVANCE_SCORE) {
+            const key = canonicalImageKey(thumbUrl);
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              const verifiedSource = resolveVerifiedImageSource(candidatePageImg.sourceUrl, candidatePageImg.sourceName);
+              results.push({
+                ...candidatePageImg,
+                url: thumbUrl,
+                thumbnailUrl: thumbUrl,
+                sourceUrl: verifiedSource.sourceUrl,
+                sourceName: verifiedSource.sourceName,
+                sourceVerified: verifiedSource.sourceVerified,
+                relevanceScore: score,
+              });
+            }
+          }
         }
       }
 

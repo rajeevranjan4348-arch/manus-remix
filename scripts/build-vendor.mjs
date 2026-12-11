@@ -73,13 +73,15 @@ async function buildVendorBundles() {
   });
 
   // 3. Pre-bundle D3 into a single minified ESM module.
-  // Resolve through the package entry instead of a hardcoded source path:
-  // d3 7.9.1+ no longer ships src/index.js to npm, while bun.lock may pin an
-  // older version that does. `exports["."]` maps to dist/d3.mjs in every
-  // supported version, so package resolution is stable across lockfiles.
+  // Support both d3 7.9.1+ (`dist/d3.mjs`) and d3 7.9.0 (`src/index.js`).
+  const d3DistEntry = path.join(rootDir, 'node_modules/d3/dist/d3.mjs');
+  const d3Entry = fs.existsSync(d3DistEntry)
+    ? d3DistEntry
+    : path.join(rootDir, 'node_modules/d3/src/index.js');
+
   await esbuild.build({
     entryPoints: {
-      d3: path.join(rootDir, 'node_modules/d3/dist/d3.mjs'),
+      d3: d3Entry,
     },
     outdir: path.join(vendorRoot, 'd3'),
     outExtension: { '.js': '.mjs' },

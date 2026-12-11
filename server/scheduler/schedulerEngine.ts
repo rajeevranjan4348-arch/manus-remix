@@ -38,6 +38,7 @@ import {
 } from '../sandbox/durableStore';
 import { parseReminderIntent } from '../scheduledTasks';
 import { defaultLiveSyncHub, type LiveSyncHub } from '../realtime/liveSyncHub';
+import { validateBrowserNavigationUrlWithDns } from '../sandbox/security';
 
 export type ScheduleKind = 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'cron';
 export type ScheduleStatus = 'active' | 'paused' | 'completed' | 'cancelled';
@@ -793,9 +794,20 @@ export class PersistentSchedulerEngine {
       if (!targetUrl.startsWith('https://')) {
         return { passed: false, reason: 'Conditional url_status check requires an https:// URL.' };
       }
+      const urlCheck = await validateBrowserNavigationUrlWithDns(targetUrl);
+      if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+        return {
+          passed: false,
+          reason: urlCheck.error || 'Conditional url_status target blocked by SSRF policy.',
+        };
+      }
       const expectedStatus = condition.expectedStatus ?? 200;
       try {
-        const res = await fetch(targetUrl, { method: 'HEAD', signal: AbortSignal.timeout(5000) });
+        const res = await fetch(urlCheck.normalizedUrl, {
+          method: 'HEAD',
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000),
+        });
         const passed = res.status === expectedStatus;
         return {
           passed,

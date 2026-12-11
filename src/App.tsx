@@ -9,7 +9,11 @@ import { useWebsiteBuilder } from './hooks/useWebsiteBuilder';
 import { isWorkModeBuildRequest, planProjectRequest } from './lib/projectPlanning';
 import { BlinkProvider, BlinkAuthProvider, useBlinkAuth } from '@blinkdotnew/react';
 import { FirebaseProvider } from './context/FirebaseContext';
-import { ThemeProvider } from './context/ThemeContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
+import {
+  SIDEBAR_SEARCH_OPEN_EVENT,
+  useVoiceCommandInterface,
+} from './hooks/useVoiceCommandInterface';
 import { Toaster } from './components/ui/sonner';
 import { configureHighQualityTTS } from './lib/audioPipeline';
 import {
@@ -19,6 +23,7 @@ import {
 } from './lib/performanceEngine';
 import { startRecoveryMonitoring } from './lib/recoveryController';
 import { getSettings } from './lib/settingsStore';
+import { emitRobotLifecycleEvent } from './lib/robotStateMachine';
 import { applyViewDensityToDocument } from './lib/viewDensity';
 import {
   evaluateEdgeSwipeGesture,
@@ -154,6 +159,10 @@ function TaskView({
 function AppContent() {
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => {
+    emitRobotLifecycleEvent({ type: 'ROUTE_CHANGED', route: location.pathname });
+  }, [location.pathname]);
+  const { setTheme, toggleTheme } = useTheme();
   const [isSidebarOpen, setIsSidebarOpen] = React.useState(false);
   const [activePanel, setActivePanel] = React.useState<ActiveWorkspacePanel>(() =>
     parsePanelFromSearch(location.search)
@@ -448,11 +457,18 @@ function AppContent() {
       if (disposed) return;
       const activeProfile = getActivePerformanceProfile();
       const batteryLow = Boolean(batteryManager && !batteryManager.charging && batteryManager.level <= 0.2);
+      const batteryCritical = Boolean(batteryManager && !batteryManager.charging && batteryManager.level <= 0.1);
       const hidden = document.visibilityState === 'hidden';
-      const effectiveMode = adaptivePerformanceDegraded
+      const effectiveMode = adaptivePerformanceDegraded || batteryCritical
         ? 'ultra-lite'
         : activeProfile === 'ultra-lite' ? 'ultra-lite' : batteryLow ? 'saver' : activeProfile;
       applyPerformanceProfileToDOM(effectiveMode);
+      document.documentElement.dataset.batteryLow = batteryLow ? 'true' : 'false';
+      document.documentElement.dataset.batteryState = batteryCritical
+        ? 'critical'
+        : batteryLow
+          ? 'low'
+          : 'normal';
       document.documentElement.dataset.pageHidden = hidden ? 'true' : 'false';
     };
 
@@ -638,6 +654,39 @@ function AppContent() {
   const handleOpenTagAnalytics = useCallback(() => {
     openWorkspacePanel('analytics');
   }, [openWorkspacePanel]);
+
+  const handleOpenSidebar = useCallback(() => {
+    setIsSidebarOpen(true);
+  }, []);
+
+  const handleOpenSidebarSearch = useCallback((query?: string) => {
+    window.dispatchEvent(
+      new CustomEvent(SIDEBAR_SEARCH_OPEN_EVENT, {
+        detail: { query: query || '' },
+      })
+    );
+  }, []);
+
+  useVoiceCommandInterface({
+    onStartTask: handleStartTask,
+    onNewTask: handleReset,
+    onPauseTask: agentTask.pauseTask,
+    onResumeTask: agentTask.resumeTask,
+    onStopTask: agentTask.stopTask,
+    onExportChat: agentTask.exportToPDF,
+    onNavigate: (path: string) => navigate(path),
+    onGoBack: () => navigate(-1),
+    onOpenPanel: openWorkspacePanel,
+    onClosePanel: closeWorkspacePanel,
+    onSetHistoryTab: setHistoryInitialTab,
+    onSetSettingsTab: setSettingsInitialTab,
+    onOpenSidebar: handleOpenSidebar,
+    onCloseSidebar: handleCloseSidebar,
+    onToggleSidebar: handleToggleSidebar,
+    onSetTheme: setTheme,
+    onToggleTheme: toggleTheme,
+    onOpenSearch: handleOpenSidebarSearch,
+  });
 
   const activeTaskInfo = useMemo(() => ({
     taskId: agentTask.taskId,

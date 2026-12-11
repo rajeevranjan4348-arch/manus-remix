@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { auth } from '@/lib/firebase';
 import { useFirebase } from '@/context/FirebaseContext';
 import { longTermMemory, type MemoryRecord } from '@/lib/longTermMemory';
+import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 
 type MemoryCategory = MemoryRecord['category'];
 type MemoryFilter = 'all' | 'retrieved' | MemoryCategory;
@@ -334,39 +335,19 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
             <span>{isAdding ? 'Close' : 'Add Memory'}</span>
           </button>
 
-          {memories.length > 0 &&
-            (confirmClearAll ? (
-              <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="confirm-clear-memories-btn"
-                  disabled={isClearingAll}
-                  onClick={() => void handleClearAll()}
-                  className="px-2 py-1.5 rounded-lg bg-destructive text-destructive-foreground text-[11px] font-medium hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearAll(false)}
-                  className="px-2 py-1.5 rounded-lg text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                data-testid="clear-all-memories-btn"
-                onClick={() => {
-                  setConfirmClearAll(true);
-                  setIsAdding(false);
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-destructive/30 text-destructive hover:bg-destructive/10 text-[11px] font-medium transition-colors cursor-pointer"
-              >
-                Clear All
-              </button>
-            ))}
+          {memories.length > 0 && (
+            <button
+              type="button"
+              data-testid="clear-all-memories-btn"
+              onClick={() => {
+                setConfirmClearAll(true);
+                setIsAdding(false);
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-destructive/30 text-destructive hover:bg-destructive/10 text-[11px] font-medium transition-colors cursor-pointer"
+            >
+              Clear All
+            </button>
+          )}
         </div>
       </div>
 
@@ -563,7 +544,6 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
         <div className="space-y-2" data-testid="saved-memories-list">
           {filteredMemories.map((record) => {
             const isEditing = editingId === record.id;
-            const isConfirmingDelete = confirmDeleteId === record.id;
             const isBusy = busyId === record.id;
             const wasRetrieved = (record.retrievalCount ?? 0) > 0 || Boolean(record.lastRetrievedAt);
             const retrievedTimeLabel = formatRelativeTime(record.lastRetrievedAt);
@@ -746,40 +726,17 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
                           <Pencil size={12} />
                         </button>
 
-                        {isConfirmingDelete ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              data-testid={`memory-delete-confirm-${record.id}`}
-                              disabled={isBusy}
-                              onClick={() => void handleDeleteMemory(record.id)}
-                              className="px-2 py-1 rounded-md bg-destructive text-destructive-foreground text-[10px] font-medium hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              data-testid={`memory-delete-cancel-${record.id}`}
-                              disabled={isBusy}
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-1.5 py-1 rounded-md text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            data-testid={`memory-delete-btn-${record.id}`}
-                            onClick={() => setConfirmDeleteId(record.id)}
-                            disabled={isBusy}
-                            aria-label={`Delete memory ${record.key}`}
-                            title="Delete memory"
-                            className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          data-testid={`memory-delete-btn-${record.id}`}
+                          onClick={() => setConfirmDeleteId(record.id)}
+                          disabled={isBusy}
+                          aria-label={`Delete memory ${record.key}`}
+                          title="Delete memory"
+                          className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 size={12} />
+                        </button>
                       </div>
                     </div>
 
@@ -794,6 +751,31 @@ export function PersonalizationMemoriesSection({ userIdOverride }: Personalizati
           })}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(confirmDeleteId)}
+        title="Delete memory?"
+        itemName={memories.find((m) => m.id === confirmDeleteId)?.key}
+        isDeleting={Boolean(confirmDeleteId && busyId === confirmDeleteId)}
+        onCancel={() => setConfirmDeleteId(null)}
+        onConfirm={() => {
+          if (confirmDeleteId) {
+            return handleDeleteMemory(confirmDeleteId);
+          }
+        }}
+        testId="memory-delete-modal"
+      />
+
+      <ConfirmDeleteModal
+        isOpen={confirmClearAll}
+        title="Clear all saved memories?"
+        description={`Are you sure you want to permanently delete all ${memories.length} saved memories? This action cannot be undone.`}
+        confirmLabel="Clear all"
+        isDeleting={isClearingAll}
+        onCancel={() => setConfirmClearAll(false)}
+        onConfirm={handleClearAll}
+        testId="clear-all-memories-modal"
+      />
     </section>
   );
 }

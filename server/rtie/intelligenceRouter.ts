@@ -565,9 +565,9 @@ export function routeQueryIntent(
     };
   }
 
-  // 5. Check E. news (Today's news, AI news, breaking headlines, world/tech/science news)
+  // 5. Check E. news (Today's news, AI news, breaking headlines, current events, world/tech/science news)
   if (
-    /\b(news|headlines|breaking|top\s+stories|today'?s\s+.*news|ai\s+news|tech\s+news|world\s+news|india\s+news|space\s+news|what\s+happened\s+today|what's\s+happening|whats\s+happening|press\s+release|journalism)\b/i.test(
+    /\b(news|headlines|breaking|top\s+stories|current\s+events|recent\s+developments|today'?s\s+.*news|ai\s+news|tech\s+news|world\s+news|india\s+news|space\s+news|what\s+happened\s+today|what's\s+happening|whats\s+happening|press\s+release|journalism)\b/i.test(
       clean
     )
   ) {
@@ -584,6 +584,28 @@ export function routeQueryIntent(
         targetUrls,
       },
       freshnessTtlMs: CATEGORY_TTL_MS.news,
+    };
+  }
+
+  // 5b. Fact-checking & claim verification -> live Google Search grounding
+  if (
+    /\b(fact[\s-]?check|is\s+it\s+true\s+that|is\s+this\s+true|verify\s+(?:this|the\s+claim|whether|if)|debunk|rumor|hoax|did\s+.{2,60}\s+really\b|source\s+check|check\s+this\s+claim)\b/i.test(
+      clean
+    )
+  ) {
+    return {
+      category: 'current_information',
+      requiresLiveResearch: true,
+      confidence: 0.95,
+      reason: 'Query requests live fact-checking or claim verification against authoritative web sources.',
+      searchQueries: [
+        clean,
+        `${clean} fact check verified sources`,
+      ],
+      extractedEntities: {
+        targetUrls,
+      },
+      freshnessTtlMs: CATEGORY_TTL_MS.current_information,
     };
   }
 

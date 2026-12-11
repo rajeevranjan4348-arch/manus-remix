@@ -124,3 +124,90 @@ describe('bounded recovery telemetry', () => {
     expect(recoveryTelemetry.getRecent(1)[0].requestId).toBe('req_109');
   });
 });
+
+describe('backend health probe resilience', () => {
+  it('does not emit console.error when static SPA HTML fallback or transient 503 occurs', async () => {
+    vi.useFakeTimers();
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const listeners = new Map<string, Set<EventListener>>();
+    const docListeners = new Map<string, Set<EventListener>>();
+    const dispatchedEvents: string[] = [];
+
+    const fakeWindow = {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      addEventListener: (name: string, fn: EventListener) => {
+        if (!listeners.has(name)) listeners.set(name, new Set());
+        listeners.get(name)!.add(fn);
+      },
+      removeEventListener: (name: string, fn: EventListener) => {
+        listeners.get(name)?.delete(fn);
+      },
+      dispatchEvent: (ev: Event) => {
+        dispatchedEvents.push(ev.type);
+        return true;
+      },
+    };
+    const fakeDocument = {
+      visibilityState: 'visible',
+      addEventListener: (name: string, fn: EventListener) => {
+        if (!docListeners.has(name)) docListeners.set(name, new Set());
+        docListeners.get(name)!.add(fn);
+      },
+      removeEventListener: (name: string, fn: EventListener) => {
+        docListeners.get(name)?.delete(fn);
+      },
+    };
+
+    vi.stubGlobal('window', fakeWindow);
+    vi.stubGlobal('document', fakeDocument);
+    vi.stubGlobal('navigator', { onLine: true });
+
+    try {
+      const { startRecoveryMonitoring } = await import('../src/lib/recoveryController');
+      let htmlCalls = 0;
+      const stopHtml = startRecoveryMonitoring({
+        healthIntervalMs: 10_000,
+        fetchHealth: async () => {
+          htmlCalls++;
+          return new Response('<!doctype html><html></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          });
+        },
+      });
+      await vi.advanceTimersByTimeAsync(25_000);
+      stopHtml();
+      expect(htmlCalls).toBe(1);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+
+      let calls = 0;
+      const stopTransient = startRecoveryMonitoring({
+        healthIntervalMs: 10_000,
+        fetchHealth: async () => {
+          calls++;
+          if (calls <= 3) {
+            return new Response(JSON.stringify({ ok: false }), {
+              status: 503,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      });
+      await vi.advanceTimersByTimeAsync(35_000);
+      stopTransient();
+      expect(calls).toBeGreaterThanOrEqual(4);
+      expect(dispatchedEvents).toContain('cue:recovery-health');
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+});

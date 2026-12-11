@@ -706,7 +706,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         ? formatRelevantMemoryBlock(memoryContext, isExplicitMemoryRecallQuery(query))
         : '';
       const systemInstruction = [
-        'Answer the user directly and naturally from the first sentence. Never prepend unsolicited greetings, self-introductions, or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions. Only greet when the user greets you, and only mention your name (Deku AI) if the user explicitly asks who you are.',
+        'Answer the user directly and naturally from the first sentence. Never prepend unsolicited greetings, self-introductions, filler preambles (such as "Certainly! I would be more than happy to assist you..." or "As an AI language model"), or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions, and never append repetitive closing boilerplate. Only greet when the user greets you, and only mention your name (Deku AI) if the user explicitly asks who you are.',
         MEMORY_BEHAVIOR_POLICY,
         formattedMemory,
       ]

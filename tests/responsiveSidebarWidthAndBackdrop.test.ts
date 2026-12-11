@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import { evaluateSidebarSwipeClose } from '../src/lib/touchOptimization';
 
 function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.resolve(__dirname, '..', relPath), 'utf-8');
@@ -93,5 +94,91 @@ describe('Deku AI — Responsive Sidebar Width, Outside-Tap Backdrop & Theme Con
     expect(sidebarSrc).toContain('gpu-accelerated');
     expect(sidebarSrc).toContain('duration-[260ms]');
     expect(sidebarSrc).toContain('cubic-bezier(0.22,1,0.36,1)');
+  });
+
+  it('7. enhances mobile sidebar swipe-to-close gesture across drawer & backdrop without hijacking vertical scrolls', () => {
+    // Threshold drag closes sidebar
+    expect(
+      evaluateSidebarSwipeClose({
+        isDragging: true,
+        dragOffsetX: -90,
+        drawerWidth: 300,
+        velocityX: -0.2,
+        startX: 220,
+        startY: 200,
+        endX: 130,
+        endY: 205,
+        durationMs: 320,
+      })
+    ).toBe(true);
+
+    // Quick left flick closes sidebar even with shorter travel
+    expect(
+      evaluateSidebarSwipeClose({
+        isDragging: true,
+        dragOffsetX: -32,
+        drawerWidth: 300,
+        velocityX: -0.55,
+        startX: 200,
+        startY: 200,
+        endX: 168,
+        endY: 204,
+        durationMs: 65,
+      })
+    ).toBe(true);
+
+    // Short hesitant drag or vertical scroll does NOT close sidebar
+    expect(
+      evaluateSidebarSwipeClose({
+        isDragging: true,
+        dragOffsetX: -18,
+        drawerWidth: 300,
+        velocityX: -0.1,
+        startX: 200,
+        startY: 200,
+        endX: 182,
+        endY: 215,
+        durationMs: 250,
+      })
+    ).toBe(false);
+
+    expect(
+      evaluateSidebarSwipeClose({
+        isDragging: false,
+        dragOffsetX: 0,
+        drawerWidth: 300,
+        velocityX: 0,
+        startX: 150,
+        startY: 300,
+        endX: 130,
+        endY: 160,
+        durationMs: 200,
+      })
+    ).toBe(false);
+
+    // Wired on both drawer and backdrop, respecting horizontal scrollables
+    expect(sidebarSrc).toContain('data-swipe-close-enabled="true"');
+    expect(sidebarSrc).toContain('evaluateSidebarSwipeClose');
+    expect(sidebarSrc).toContain('isWithinHorizontalScrollable(e.target)');
+    expect(sidebarSrc).toContain('handleSidebarTouchCancel');
+  });
+
+  it('8. improves sidebar transition accessibility (zero-slide reduced motion, dialog semantics, inert, focus restoration)', () => {
+    expect(sidebarSrc).toContain('role="dialog"');
+    expect(sidebarSrc).toContain('aria-modal={isOpen ? true : undefined}');
+    expect(sidebarSrc).toContain('aria-label="Navigation sidebar"');
+    expect(sidebarSrc).toContain('el.inert = !isOpen');
+    expect(sidebarSrc).toContain('previouslyFocusedRef');
+    expect(sidebarSrc).toContain('motion-reduce:transition-none');
+    expect(sidebarSrc).toContain("transitionEnd: { x: '-100%' }");
+  });
+
+  it('9. removes the Galaxy UI feature from Sidebar and App routes', () => {
+    const appSrc = readRepoFile('src/App.tsx');
+    expect(sidebarSrc).not.toContain('sidebar-explore-galaxy');
+    expect(sidebarSrc).not.toContain('Galaxy UI');
+    expect(sidebarSrc).not.toContain('preloadGalaxyCollectionPage');
+    expect(appSrc).not.toContain('path="/galaxy"');
+    expect(appSrc).not.toContain('GalaxyCollectionPage');
   });
 });

@@ -31,10 +31,7 @@ function shouldIgnore(relPosix) {
   if (relPosix.includes('assets/aistudio/')) return true;
   if (relPosix.includes('assets/vendor/shiki-langs/')) return true;
   if (relPosix.includes('assets/vendor/shiki-themes/')) return true;
-  // The Galaxy UI Collection ships ~3,800 component source files. They are
-  // fetched on demand by the collection page, so precaching them would add
-  // ~20 MB to the service worker install. Only the metadata index is precached.
-  if (relPosix.startsWith('galaxy/') && relPosix !== 'galaxy/manifest.json') return true;
+  if (relPosix.startsWith('galaxy/')) return true;
   if (/(?:^|\/)(?:shiki-lang-|vendor-syntax)[^/]*\.js$/.test(relPosix)) return true;
   return false;
 }

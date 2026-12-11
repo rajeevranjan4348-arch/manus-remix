@@ -22,6 +22,7 @@ import {
   FileText,
   FileCode,
   FileType,
+  Braces,
   Image as ImageIcon,
   SlidersHorizontal,
   Compass,
@@ -78,7 +79,7 @@ import {
   isLeakedSystemPrompt,
   resolveConversationDisplayTitle,
 } from '@/lib/chatTitle';
-import { getConversationsFromFirestore } from '@/lib/firestoreService';
+import { getConversationsFromFirestore, getMessagesFromFirestore } from '@/lib/firestoreService';
 import { exportChatSession, ChatExportFormat } from '@/lib/chatExport';
 import {
   getPinnedConversationIds,
@@ -198,6 +199,8 @@ import {
   attachTapScrollDisambiguation,
   createActionTapGuard,
   evaluateEdgeSwipeGesture,
+  evaluateSidebarSwipeClose,
+  isWithinHorizontalScrollable,
   triggerLightHaptic,
 } from '@/lib/touchOptimization';
 
@@ -275,19 +278,22 @@ function getUserInitials(name?: string | null, email?: string | null): string {
 
 const SIDEBAR_REDUCED_MOTION_VARIANTS: Variants = {
   hidden: {
-    x: '-100%',
     opacity: 0,
-    transition: { duration: 0.05 },
+    transition: { duration: 0.12, ease: 'easeOut' },
+    transitionEnd: { x: '-100%' },
   },
   visible: {
     x: 0,
     opacity: 1,
-    transition: { duration: 0.06 },
+    transition: {
+      x: { duration: 0 },
+      opacity: { duration: 0.14, ease: 'easeOut' },
+    },
   },
   exit: {
-    x: '-100%',
     opacity: 0,
-    transition: { duration: 0.05 },
+    transition: { duration: 0.1, ease: 'easeOut' },
+    transitionEnd: { x: '-100%' },
   },
 };
 
@@ -345,7 +351,7 @@ export const Sidebar = React.memo(function Sidebar({
   const longPressTriggeredRef = useRef(false);
 
   const { isAuthenticated, user } = useBlinkAuth();
-  const { user: fbUser, signInWithGoogle } = useFirebase();
+  const { user: fbUser, isAuthenticating, pendingAuthAction, signInWithGoogle } = useFirebase();
   const { resolvedTheme } = useTheme();
   const prefersReducedMotion = useReducedMotion();
   const isUltraLiteMode =
@@ -582,6 +588,21 @@ export const Sidebar = React.memo(function Sidebar({
     }
   }, [isSearchOpen]);
 
+  useEffect(() => {
+    const handleOpenSearchEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ query?: string }>).detail;
+      setIsSearchOpen(true);
+      if (typeof detail?.query === 'string') {
+        setSearchQuery(detail.query);
+      }
+      window.setTimeout(() => searchInputRef.current?.focus(), 80);
+    };
+    window.addEventListener('manus_open_sidebar_search', handleOpenSearchEvent);
+    return () => {
+      window.removeEventListener('manus_open_sidebar_search', handleOpenSearchEvent);
+    };
+  }, []);
+
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
@@ -720,7 +741,17 @@ export const Sidebar = React.memo(function Sidebar({
     };
 
     try {
-      const storedMessages = await getMessages(task.id);
+      let storedMessages = await getMessages(task.id);
+      if (!storedMessages || storedMessages.length === 0) {
+        try {
+          const remoteMessages = await getMessagesFromFirestore(task.id);
+          if (remoteMessages && remoteMessages.length > 0) {
+            storedMessages = remoteMessages;
+          }
+        } catch {
+          // Local fallback via prompt/result inside exportChatSession handles offline cases
+        }
+      }
       const messages = storedMessages.map((message) => ({
         id: message.id,
         role: message.role,
@@ -741,7 +772,14 @@ export const Sidebar = React.memo(function Sidebar({
         },
         format
       );
-      const formatLabel = format === 'pdf' ? 'PDF' : format === 'markdown' ? 'Markdown' : 'DOCX';
+      const formatLabel =
+        format === 'pdf'
+          ? 'PDF'
+          : format === 'markdown'
+            ? 'Markdown'
+            : format === 'json'
+              ? 'JSON'
+              : 'DOCX';
       toast.success(`Exported chat as ${formatLabel} (${exported.filename})`);
     } catch (error) {
       console.error('Session export failed:', error);
@@ -1117,6 +1155,8 @@ export const Sidebar = React.memo(function Sidebar({
     lastTime: number;
     velocityX: number;
     drawerWidth: number;
+    latestOffsetX: number;
+    isDragging: boolean;
   } | null>(null);
 
   // Guard against duplicate navigations from rapid double-taps on chat history entries
@@ -1126,6 +1166,10 @@ export const Sidebar = React.memo(function Sidebar({
   // ends over a nav button or chat history entry must never emit the browser's
   // synthetic click and open a conversation by accident.
   const mobileAsideRef = useRef<HTMLElement | null>(null);
+  const collapseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(isOpen);
+
   useEffect(() => {
     const el = mobileAsideRef.current;
     if (!el || !isOpen) return;
@@ -1134,9 +1178,42 @@ export const Sidebar = React.memo(function Sidebar({
     });
   }, [isOpen]);
 
+  // Accessible inert state + keyboard focus management when sidebar opens/closes
+  useEffect(() => {
+    const el = mobileAsideRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (el) {
+      el.inert = !isOpen;
+    }
+
+    if (isOpen && !wasOpenRef.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && (!el || !el.contains(active))) {
+        previouslyFocusedRef.current = active;
+      }
+      // Move focus into the drawer when opened via keyboard so focus stays accessible
+      if (active instanceof HTMLElement && active.matches(':focus-visible')) {
+        window.requestAnimationFrame(() => {
+          collapseButtonRef.current?.focus({ preventScroll: true });
+        });
+      }
+    } else if (!isOpen && wasOpenRef.current) {
+      const prev = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus({ preventScroll: true });
+      }
+    }
+
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
   const handleSidebarTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
-    if (e.touches.length !== 1) {
+    if (!isOpen || e.touches.length !== 1) {
+      sidebarSwipeStartRef.current = null;
+      return;
+    }
+    if (isWithinHorizontalScrollable(e.target)) {
       sidebarSwipeStartRef.current = null;
       return;
     }
@@ -1153,6 +1230,8 @@ export const Sidebar = React.memo(function Sidebar({
       lastTime: now,
       velocityX: 0,
       drawerWidth,
+      latestOffsetX: 0,
+      isDragging: false,
     };
     setDragOffsetX(0);
     setIsDraggingDrawer(false);
@@ -1176,6 +1255,7 @@ export const Sidebar = React.memo(function Sidebar({
       if (dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
         state.axis = 'horizontal';
         state.anchorX = touch.clientX;
+        state.isDragging = true;
         clearLongPressTimer();
         setIsDraggingDrawer(true);
       } else {
@@ -1195,26 +1275,29 @@ export const Sidebar = React.memo(function Sidebar({
     // Smoothly track horizontal drag from 0px without initial jump, clamped to [-drawerWidth, 0]
     const rawOffset = touch.clientX - state.anchorX;
     const clampedOffset = Math.max(-state.drawerWidth, Math.min(0, rawOffset));
+    state.latestOffsetX = clampedOffset;
     setDragOffsetX(clampedOffset);
   };
 
   const handleSidebarTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
     const state = sidebarSwipeStartRef.current;
     sidebarSwipeStartRef.current = null;
-    const wasDragging = isDraggingDrawer;
-    const finalOffset = dragOffsetX;
     setIsDraggingDrawer(false);
     setDragOffsetX(0);
 
     if (!state || e.changedTouches.length === 0) return;
     const touch = e.changedTouches[0];
-    const dragRatio = state.drawerWidth > 0 ? Math.abs(finalOffset) / state.drawerWidth : 0;
-    const isQuickLeftFlick = wasDragging && state.velocityX <= -0.45 && Math.abs(finalOffset) >= 28;
-    const isPastCloseThreshold = wasDragging && dragRatio >= 0.28;
+    const absOffset = Math.abs(Math.min(0, state.latestOffsetX));
+    const dragRatio = state.drawerWidth > 0 ? absOffset / state.drawerWidth : 0;
+    const isPastCloseThreshold = state.isDragging && (dragRatio >= 0.26 || absOffset >= 72);
+    const isQuickLeftFlick = state.isDragging && state.velocityX <= -0.38 && absOffset >= 24;
 
     const shouldCloseBySwipe =
-      evaluateEdgeSwipeGesture({
-        mode: 'close',
+      evaluateSidebarSwipeClose({
+        isDragging: state.isDragging,
+        dragOffsetX: state.latestOffsetX,
+        drawerWidth: state.drawerWidth,
+        velocityX: state.velocityX,
         startX: state.x,
         startY: state.y,
         endX: touch.clientX,
@@ -1222,12 +1305,26 @@ export const Sidebar = React.memo(function Sidebar({
         durationMs: Date.now() - state.time,
       }) ||
       isPastCloseThreshold ||
-      isQuickLeftFlick;
+      isQuickLeftFlick ||
+      evaluateEdgeSwipeGesture({
+        mode: 'close',
+        startX: state.x,
+        startY: state.y,
+        endX: touch.clientX,
+        endY: touch.clientY,
+        durationMs: Date.now() - state.time,
+      });
 
     if (shouldCloseBySwipe) {
       triggerLightHaptic(8);
       dismissSidebarOnMobile();
     }
+  };
+
+  const handleSidebarTouchCancel = () => {
+    sidebarSwipeStartRef.current = null;
+    setIsDraggingDrawer(false);
+    setDragOffsetX(0);
   };
 
   const handleHistoryScroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -1459,6 +1556,14 @@ export const Sidebar = React.memo(function Sidebar({
               <FileType size={14} strokeWidth={2} />
               <span>Export as DOCX</span>
             </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => void handleExportSession(task, 'json')}
+              data-testid={`sidebar-export-json-${task.id}`}
+              className="flex items-center gap-2.5 cursor-pointer text-xs rounded-lg focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2"
+            >
+              <Braces size={14} strokeWidth={2} />
+              <span>Export as JSON</span>
+            </DropdownMenuItem>
 
             <DropdownMenuSeparator className="bg-black/[0.08] dark:bg-white/[0.08]" />
 
@@ -1673,6 +1778,11 @@ export const Sidebar = React.memo(function Sidebar({
           </div>
         </aside>
 
+      {/* Screen-reader live region announcing sidebar drawer state */}
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {isOpen ? 'Navigation sidebar opened' : ''}
+      </span>
+
       {/* Outside Backdrop Dimming (Coupled to Live Horizontal Swipe Drag & Outside-Tap Dismissal) */}
       <motion.div
         data-testid="sidebar-mobile-backdrop"
@@ -1697,7 +1807,7 @@ export const Sidebar = React.memo(function Sidebar({
           isDraggingDrawer
             ? { duration: 0 }
             : shouldReduceSidebarMotion
-              ? { duration: 0.05 }
+              ? { duration: 0.12, ease: 'easeOut' }
               : isOpen
                 ? WORKSPACE_BACKDROP_TRANSITION
                 : { duration: 0.09, ease: [0.4, 0, 1, 1] }
@@ -1708,7 +1818,19 @@ export const Sidebar = React.memo(function Sidebar({
           closeSidebar();
         }}
         onPointerDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          e.stopPropagation();
+          handleSidebarTouchStart(e);
+        }}
+        onTouchMove={(e) => {
+          e.stopPropagation();
+          handleSidebarTouchMove(e);
+        }}
+        onTouchEnd={(e) => {
+          e.stopPropagation();
+          handleSidebarTouchEnd(e);
+        }}
+        onTouchCancel={handleSidebarTouchCancel}
         className={cn(
           'fixed inset-0 bg-black/45 dark:bg-black/60 z-40 backdrop-blur-[2px] will-change-[opacity] touch-none overscroll-contain select-none',
           isOpen ? 'pointer-events-auto' : 'pointer-events-none'
@@ -1718,10 +1840,15 @@ export const Sidebar = React.memo(function Sidebar({
       {/* Expanded Premium ChatGPT-Style Sidebar Drawer (80% Mobile / ~20% Desktop) */}
       <motion.aside
         ref={mobileAsideRef}
+        role="dialog"
+        aria-modal={isOpen ? true : undefined}
+        aria-label="Navigation sidebar"
         data-testid="chatgpt-style-sidebar"
         data-theme={resolvedTheme}
         data-spring-transition="true"
         data-framer-spring="true"
+        data-swipe-close-enabled="true"
+        data-reduced-motion={shouldReduceSidebarMotion ? 'true' : 'false'}
         data-mobile-expanded={isOpen && !isDraggingDrawer ? 'true' : 'false'}
         aria-hidden={!isOpen}
         initial={false}
@@ -1732,7 +1859,20 @@ export const Sidebar = React.memo(function Sidebar({
         }
         animate={
           isDraggingDrawer
-            ? { x: dragOffsetX, opacity: 1, transition: { duration: 0 } }
+            ? shouldReduceSidebarMotion
+              ? {
+                  x: 0,
+                  opacity: Math.max(
+                    0.35,
+                    1 -
+                      (Math.abs(dragOffsetX) /
+                        (sidebarSwipeStartRef.current?.drawerWidth ||
+                          (typeof window !== 'undefined' ? window.innerWidth * 0.8 : 300))) *
+                        0.65
+                  ),
+                  transition: { duration: 0 },
+                }
+              : { x: dragOffsetX, opacity: 1, transition: { duration: 0 } }
             : isOpen
               ? 'visible'
               : 'hidden'
@@ -1742,13 +1882,9 @@ export const Sidebar = React.memo(function Sidebar({
         onTouchStart={handleSidebarTouchStart}
         onTouchMove={handleSidebarTouchMove}
         onTouchEnd={handleSidebarTouchEnd}
-        onTouchCancel={() => {
-          sidebarSwipeStartRef.current = null;
-          setIsDraggingDrawer(false);
-          setDragOffsetX(0);
-        }}
+        onTouchCancel={handleSidebarTouchCancel}
         className={cn(
-          'w-[80vw] max-w-[80vw] lg:w-[20vw] lg:min-w-[248px] lg:max-w-[320px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 overflow-x-hidden gpu-accelerated will-change-transform overscroll-contain touch-pan-y',
+          'w-[80vw] max-w-[80vw] lg:w-[20vw] lg:min-w-[248px] lg:max-w-[320px] h-[100dvh] h-[var(--app-viewport-height,100dvh)] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-[#F5F5F5] border-r rounded-r-[22px] flex flex-col fixed inset-y-0 left-0 z-50 shrink-0 overflow-x-hidden gpu-accelerated will-change-transform overscroll-contain touch-pan-y motion-reduce:transition-none',
           isDraggingDrawer
             ? 'transition-none border-black/[0.12] dark:border-white/[0.14] shadow-[10px_0_28px_rgba(0,0,0,0.42)]'
             : 'transition-[box-shadow,border-color,background-color,color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]',
@@ -1766,7 +1902,7 @@ export const Sidebar = React.memo(function Sidebar({
           data-testid="sidebar-mobile-expanded-indicator"
           aria-hidden="true"
           className={cn(
-            'pointer-events-none lg:hidden absolute inset-y-4 right-0 w-3 flex items-center justify-end transition-opacity duration-[260ms] ease-out z-20',
+            'pointer-events-none lg:hidden absolute inset-y-4 right-0 w-3 flex items-center justify-end transition-opacity duration-[260ms] ease-out motion-reduce:transition-none z-20',
             isOpen && !isDraggingDrawer ? 'opacity-100' : 'opacity-0'
           )}
         >
@@ -1787,6 +1923,7 @@ export const Sidebar = React.memo(function Sidebar({
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
+              ref={collapseButtonRef}
               type="button"
               data-testid="sidebar-collapse-button"
               onClick={(e) => {
@@ -2325,11 +2462,21 @@ export const Sidebar = React.memo(function Sidebar({
                 <>
                   <DropdownMenuSeparator className="bg-black/[0.08] dark:bg-white/[0.08]" />
                   <DropdownMenuItem
-                    onClick={() => signInWithGoogle()}
-                    className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 font-medium"
+                    disabled={isAuthenticating}
+                    aria-busy={pendingAuthAction === 'google'}
+                    onClick={() => {
+                      if (!isAuthenticating) {
+                        void signInWithGoogle();
+                      }
+                    }}
+                    className="flex items-center gap-2.5 cursor-pointer text-[13px] rounded-xl focus:bg-black/[0.06] focus:text-[#141414] dark:focus:bg-white/[0.09] dark:focus:text-white py-2.5 px-3 font-medium disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <Cloud size={16} strokeWidth={2} className="shrink-0" />
-                    <span>Sign in with Google</span>
+                    {pendingAuthAction === 'google' ? (
+                      <Loader2 size={16} strokeWidth={2} className="shrink-0 animate-spin" />
+                    ) : (
+                      <Cloud size={16} strokeWidth={2} className="shrink-0" />
+                    )}
+                    <span>{pendingAuthAction === 'google' ? 'Signing in...' : 'Sign in with Google'}</span>
                   </DropdownMenuItem>
                 </>
               )}

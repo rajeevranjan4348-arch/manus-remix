@@ -8,6 +8,7 @@ export interface WritingBlockProps {
   label?: string;
   title?: string;
   animateTypewriter?: boolean;
+  isStreaming?: boolean;
   onTypewriterComplete?: () => void;
   onTypewriterTick?: () => void;
   className?: string;
@@ -22,6 +23,7 @@ export const WritingBlock = React.memo(function WritingBlock({
   label = 'Writing',
   title,
   animateTypewriter = false,
+  isStreaming = false,
   onTypewriterComplete,
   onTypewriterTick,
   className,
@@ -55,6 +57,7 @@ export const WritingBlock = React.memo(function WritingBlock({
         <MarkdownRenderer
           content={content}
           animateTypewriter={animateTypewriter}
+          isStreaming={isStreaming}
           onTypewriterComplete={onTypewriterComplete}
           onTypewriterTick={onTypewriterTick}
         />

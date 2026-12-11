@@ -27,12 +27,14 @@ import {
   Flame,
   Database as DatabaseIcon,
   Smartphone,
-  Activity
+  Activity,
+  Loader2
 } from 'lucide-react';
 // Removed import AndroidMainSettings
 // import { DiagnosticPanel } from './DiagnosticPanel';
 // Removed import AndroidGeneralSettings
 import { useFirebase } from '@/context/FirebaseContext';
+import { getAuthSubmitButtonState } from '@/lib/authUi';
 import { GitHubRepositoryBrowser } from './GitHubRepositoryBrowser';
 import { PersonalizationMemoriesSection } from './PersonalizationMemoriesSection';
 import {
@@ -60,7 +62,19 @@ import {
   clearAllWorkspaceHistory 
 } from '@/lib/settingsStore';
 import { MODEL_CATALOG, useSelectedModel } from '@/lib/modelCatalog';
-import { requestMicrophonePermission, requestCameraAccess, getPermissionsStatus, PermissionState } from '@/lib/permissionsManager';
+import {
+  requestMicrophonePermission,
+  requestCameraAccess,
+  requestGeolocationPermission,
+  requestNotificationPermission,
+  requestClipboardPermission,
+  requestPersistentStoragePermission,
+  requestScreenSharePermission,
+  requestAllDekuPermissions,
+  getPermissionsStatus,
+  PermissionState,
+  PermissionsStatus,
+} from '@/lib/permissionsManager';
 import { MicrophonePermissionModal } from '@/components/voice/MicrophonePermissionModal';
 import { useTheme } from '@/context/ThemeContext';
 import { AnimatePresence, motion, useDragControls, useReducedMotion, type PanInfo } from 'framer-motion';
@@ -121,7 +135,16 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
   const { theme, setTheme } = useTheme();
   const dragControls = useDragControls();
   const prefersReducedMotion = useReducedMotion();
-  const { user: fbUser, signInWithGoogle, signInAsGuest, signOut: fbSignOut } = useFirebase();
+  const {
+    user: fbUser,
+    pendingAuthAction,
+    signInWithGoogle,
+    signInAsGuest,
+    signOut: fbSignOut,
+  } = useFirebase();
+  const googleAuthButton = getAuthSubmitButtonState(pendingAuthAction, 'google', 'Sign in with Google');
+  const guestAuthButton = getAuthSubmitButtonState(pendingAuthAction, 'guest', 'Guest Login');
+  const signOutButton = getAuthSubmitButtonState(pendingAuthAction, 'sign-out', 'Sign Out', 'Signing out...');
   const [settings, setSettings] = useState<UserSettings>(getSettings());
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'general');
   const [isExporting, setIsExporting] = useState(false);
@@ -129,6 +152,16 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
   const [showAndroidView, setShowAndroidView] = useState(false);
   const [micStatus, setMicStatus] = useState<PermissionState>('prompt');
   const [cameraStatus, setCameraStatus] = useState<PermissionState>('prompt');
+  const [permissionsStatus, setPermissionsStatus] = useState<PermissionsStatus>({
+    microphone: 'prompt',
+    camera: 'prompt',
+    geolocation: 'prompt',
+    notifications: 'prompt',
+    clipboard: 'prompt',
+    persistentStorage: 'prompt',
+    screenShare: 'prompt',
+  });
+  const [isRequestingAllPermissions, setIsRequestingAllPermissions] = useState(false);
   const [showMicHelpModal, setShowMicHelpModal] = useState(false);
   const { modelId: activeCatalogModelId, selectModel: selectCatalogModel } = useSelectedModel();
   const [accentCombo, setAccentCombo] = useState(() => {
@@ -168,6 +201,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
 
   const checkMediaPermissions = async () => {
     const status = await getPermissionsStatus();
+    setPermissionsStatus(status);
     setMicStatus(status.microphone);
     setCameraStatus(status.camera);
   };
@@ -1556,9 +1590,40 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
 
                 {/* Microphone & Camera Permission Check */}
                 <div className="pt-4 border-t border-border/50 space-y-3">
-                  <p className="text-xs font-semibold text-foreground uppercase tracking-wider text-muted-foreground/80">
-                    Device Access & Media Permissions
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-foreground uppercase tracking-wider text-muted-foreground/80">
+                      Device Access & Media Permissions
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="settings-allow-all-permissions-btn"
+                      disabled={isRequestingAllPermissions}
+                      onClick={async () => {
+                        if (isRequestingAllPermissions) return;
+                        setIsRequestingAllPermissions(true);
+                        toast.info('Requesting all Deku permissions...');
+                        try {
+                          const outcome = await requestAllDekuPermissions();
+                          setPermissionsStatus(outcome.status);
+                          setMicStatus(outcome.status.microphone);
+                          setCameraStatus(outcome.status.camera);
+                          const totalRequested = outcome.granted.length + outcome.denied.length;
+                          if (outcome.granted.length > 0 && outcome.denied.length === 0) {
+                            toast.success(`All ${outcome.granted.length} Deku permissions granted!`);
+                          } else if (outcome.granted.length > 0) {
+                            toast.success(`Granted ${outcome.granted.length} of ${totalRequested} permissions. You can unblock remaining ones in browser site settings.`);
+                          } else {
+                            toast.error('Permissions were not granted. Please allow access in your browser site settings.', { duration: 5000 });
+                          }
+                        } finally {
+                          setIsRequestingAllPermissions(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl border border-border hover:border-foreground/40 bg-muted/50 hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0 shadow-xs disabled:opacity-50"
+                    >
+                      {isRequestingAllPermissions ? 'Requesting All...' : 'Allow All Permissions'}
+                    </button>
+                  </div>
 
                   {/* Microphone Permission */}
                   <div className="p-3.5 rounded-xl border border-border/60 bg-card/40 space-y-2">
@@ -1682,6 +1747,245 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       </div>
                     )}
                   </div>
+
+                  {/* Location (Geolocation) Permission */}
+                  <div className="p-3.5 rounded-xl border border-border/60 bg-card/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-foreground flex items-center gap-2">
+                          Location (Geolocation)
+                          {permissionsStatus.geolocation === 'granted' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              Granted 🟢
+                            </span>
+                          )}
+                          {permissionsStatus.geolocation === 'prompt' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              Permission Needed 🟡
+                            </span>
+                          )}
+                          {(permissionsStatus.geolocation === 'denied' || permissionsStatus.geolocation === 'unsupported') && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              Blocked / Denied 🔴
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {permissionsStatus.geolocation === 'granted'
+                            ? 'Location access is active for real-time local context.'
+                            : permissionsStatus.geolocation === 'denied'
+                            ? 'Location access is blocked in your browser site settings.'
+                            : 'Allow location access for local weather, maps, and regionally relevant answers.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          toast.info('Requesting location permission...');
+                          const granted = await requestGeolocationPermission();
+                          await checkMediaPermissions();
+                          if (granted) {
+                            toast.success('Location permission granted!');
+                          } else {
+                            toast.error('Location permission was not granted. Check browser site settings -> Location -> Allow.', { duration: 5000 });
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-border hover:border-foreground/40 bg-muted/50 hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0 ml-3 shadow-xs"
+                      >
+                        {permissionsStatus.geolocation === 'granted' ? 'Re-test Location' : 'Grant Location'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Desktop Notifications Permission */}
+                  <div className="p-3.5 rounded-xl border border-border/60 bg-card/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-foreground flex items-center gap-2">
+                          Desktop Notifications
+                          {permissionsStatus.notifications === 'granted' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              Granted 🟢
+                            </span>
+                          )}
+                          {permissionsStatus.notifications === 'prompt' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              Permission Needed 🟡
+                            </span>
+                          )}
+                          {(permissionsStatus.notifications === 'denied' || permissionsStatus.notifications === 'unsupported') && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              Blocked / Denied 🔴
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {permissionsStatus.notifications === 'granted'
+                            ? 'Desktop notifications are enabled for completed Deku tasks.'
+                            : permissionsStatus.notifications === 'denied'
+                            ? 'Notifications are blocked in your browser site settings.'
+                            : 'Allow alerts when long-running research or agent tasks finish in the background.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          toast.info('Requesting notification permission...');
+                          const granted = await requestNotificationPermission();
+                          await checkMediaPermissions();
+                          if (granted) {
+                            toast.success('Desktop notifications enabled!');
+                          } else {
+                            toast.error('Notification permission was not granted. Check browser site settings -> Notifications -> Allow.', { duration: 5000 });
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-border hover:border-foreground/40 bg-muted/50 hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0 ml-3 shadow-xs"
+                      >
+                        {permissionsStatus.notifications === 'granted' ? 'Re-test Alerts' : 'Grant Alerts'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Clipboard Access Permission */}
+                  <div className="p-3.5 rounded-xl border border-border/60 bg-card/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-foreground flex items-center gap-2">
+                          Clipboard Access
+                          {permissionsStatus.clipboard === 'granted' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              Granted 🟢
+                            </span>
+                          )}
+                          {permissionsStatus.clipboard === 'prompt' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              Permission Needed 🟡
+                            </span>
+                          )}
+                          {(permissionsStatus.clipboard === 'denied' || permissionsStatus.clipboard === 'unsupported') && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              Blocked / Denied 🔴
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {permissionsStatus.clipboard === 'granted'
+                            ? 'Clipboard read and write access is ready for Deku workflows.'
+                            : permissionsStatus.clipboard === 'denied'
+                            ? 'Clipboard access is blocked in your browser site settings.'
+                            : 'Allow one-click copying and pasting of prompts, code snippets, and UI components.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          toast.info('Requesting clipboard permission...');
+                          const granted = await requestClipboardPermission();
+                          await checkMediaPermissions();
+                          if (granted) {
+                            toast.success('Clipboard access granted!');
+                          } else {
+                            toast.error('Clipboard permission was not granted. Check browser site settings -> Clipboard -> Allow.', { duration: 5000 });
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-border hover:border-foreground/40 bg-muted/50 hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0 ml-3 shadow-xs"
+                      >
+                        {permissionsStatus.clipboard === 'granted' ? 'Re-test Clipboard' : 'Grant Clipboard'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Persistent Storage Permission */}
+                  <div className="p-3.5 rounded-xl border border-border/60 bg-card/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-foreground flex items-center gap-2">
+                          Persistent Local Storage
+                          {permissionsStatus.persistentStorage === 'granted' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              Granted 🟢
+                            </span>
+                          )}
+                          {permissionsStatus.persistentStorage === 'prompt' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              Permission Needed 🟡
+                            </span>
+                          )}
+                          {(permissionsStatus.persistentStorage === 'denied' || permissionsStatus.persistentStorage === 'unsupported') && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              Blocked / Denied 🔴
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {permissionsStatus.persistentStorage === 'granted'
+                            ? 'Persistent storage is active for your Deku workspace data.'
+                            : 'Protect saved chats, settings, favorites, and offline caches from browser eviction.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          toast.info('Requesting persistent storage...');
+                          const granted = await requestPersistentStoragePermission();
+                          await checkMediaPermissions();
+                          if (granted) {
+                            toast.success('Persistent storage enabled!');
+                          } else {
+                            toast.info('Browser kept standard storage mode for this origin.');
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-border hover:border-foreground/40 bg-muted/50 hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0 ml-3 shadow-xs"
+                      >
+                        {permissionsStatus.persistentStorage === 'granted' ? 'Storage Active' : 'Enable Storage'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Screen Share Permission */}
+                  <div className="p-3.5 rounded-xl border border-border/60 bg-card/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-medium text-foreground flex items-center gap-2">
+                          Screen Share
+                          {permissionsStatus.screenShare === 'granted' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              Granted 🟢
+                            </span>
+                          )}
+                          {permissionsStatus.screenShare === 'prompt' && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                              On Demand 🟡
+                            </span>
+                          )}
+                          {(permissionsStatus.screenShare === 'denied' || permissionsStatus.screenShare === 'unsupported') && (
+                            <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              Unsupported 🔴
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Share your screen or window during live visual troubleshooting sessions.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          toast.info('Opening screen share picker...');
+                          const granted = await requestScreenSharePermission();
+                          if (granted) {
+                            setPermissionsStatus((prev) => ({ ...prev, screenShare: 'granted' }));
+                            toast.success('Screen share permission verified!');
+                          } else {
+                            toast.error('Screen share was cancelled or blocked by your browser.');
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl border border-border hover:border-foreground/40 bg-muted/50 hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0 ml-3 shadow-xs"
+                      >
+                        Test Screen Share
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="pt-4 border-t border-border/50 flex items-center justify-between">
@@ -1765,30 +2069,45 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                     </div>
                     {fbUser ? (
                       <button
-                        onClick={() => fbSignOut()}
-                        className="px-3 py-1.5 text-xs font-medium border border-border hover:border-destructive hover:text-destructive rounded-lg transition-colors cursor-pointer"
+                        type="button"
+                        onClick={() => void fbSignOut()}
+                        disabled={signOutButton.disabled}
+                        aria-busy={signOutButton.isLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-border hover:border-destructive hover:text-destructive rounded-lg transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        Sign Out
+                        {signOutButton.isLoading && <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}
+                        <span>{signOutButton.label}</span>
                       </button>
                     ) : (
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => signInWithGoogle()}
-                          className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold bg-foreground text-background rounded-lg hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
+                          type="button"
+                          onClick={() => void signInWithGoogle()}
+                          disabled={googleAuthButton.disabled}
+                          aria-busy={googleAuthButton.isLoading}
+                          className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold bg-foreground text-background rounded-lg hover:opacity-90 transition-opacity cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
                         >
-                          <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
-                            <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                            <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                            <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                            <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                          </svg>
-                          <span>Sign in with Google</span>
+                          {googleAuthButton.isLoading ? (
+                            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                          ) : (
+                            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
+                              <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                              <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                              <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                              <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                            </svg>
+                          )}
+                          <span>{googleAuthButton.label}</span>
                         </button>
                         <button
-                          onClick={() => signInAsGuest()}
-                          className="px-2.5 py-1.5 text-xs font-medium border border-border hover:bg-muted/50 rounded-lg transition-colors cursor-pointer"
+                          type="button"
+                          onClick={() => void signInAsGuest()}
+                          disabled={guestAuthButton.disabled}
+                          aria-busy={guestAuthButton.isLoading}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-border hover:bg-muted/50 rounded-lg transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                         >
-                          Guest Login
+                          {guestAuthButton.isLoading && <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}
+                          <span>{guestAuthButton.label}</span>
                         </button>
                       </div>
                     )}

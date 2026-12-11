@@ -14,6 +14,7 @@ import {
   GripVertical
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { TaskSuccessCheckmark } from './TaskSuccessCheckmark';
 
 export interface Step {
   id: string;
@@ -86,13 +87,20 @@ export function Timeline({ steps, onReorderSteps }: TimelineProps) {
               isOver && "border-t-2 border-primary -mt-0.5"
             )}
           >
-            <div className={cn(
-              "absolute -left-[21px] top-4 w-3 h-3 rounded-full border-2 transition-all bg-manus-cream z-10",
-              step.status === 'completed' ? "border-primary bg-primary" : 
-              step.status === 'running' ? "border-primary animate-pulse" : "border-muted-foreground/30"
-            )}>
-              {step.status === 'completed' && <CheckCircle2 size={12} className="text-white opacity-0" />} 
-            </div>
+            {step.status === 'completed' ? (
+              <div className="absolute -left-[23px] top-3.5 z-10">
+                <TaskSuccessCheckmark
+                  size="xs"
+                  showRing={true}
+                  testId={`timeline-step-success-${step.id}`}
+                />
+              </div>
+            ) : (
+              <div className={cn(
+                "absolute -left-[21px] top-4 w-3 h-3 rounded-full border-2 transition-all bg-manus-cream z-10",
+                step.status === 'running' ? "border-primary animate-pulse" : "border-muted-foreground/30"
+              )} />
+            )}
             
             <div className="flex flex-col gap-3">
               <div className="flex items-start justify-between group">

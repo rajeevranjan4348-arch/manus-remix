@@ -47,18 +47,18 @@ describe('AI Image Generation & Editing Feature Suite', () => {
     expect(coding2.isImageRequest).toBe(false);
   });
 
-  it('2. Model Selection: defaults to gemini-3.1-flash-lite-image and upgrades to gemini-nano-banana-2.1 for 2K/4K, extended ratios, or search grounding', () => {
+  it('2. Model Selection: defaults to gemini-3.1-flash-lite-image and upgrades to gemini-nano-banana-3 for 2K/4K, extended ratios, or search grounding', () => {
     const defaultModels = selectImageGenerationModels({});
     expect(defaultModels[0]).toBe('gemini-3.1-flash-lite-image');
 
     const hqResolutionModels = selectImageGenerationModels({ imageSize: '4K' });
-    expect(hqResolutionModels[0]).toBe('gemini-nano-banana-2.1');
+    expect(hqResolutionModels[0]).toBe('gemini-nano-banana-3');
 
     const extendedRatioModels = selectImageGenerationModels({ aspectRatio: '4:1' });
-    expect(extendedRatioModels[0]).toBe('gemini-nano-banana-2.1');
+    expect(extendedRatioModels[0]).toBe('gemini-nano-banana-3');
 
     const groundedModels = selectImageGenerationModels({ useGoogleSearch: true });
-    expect(groundedModels[0]).toBe('gemini-nano-banana-2.1');
+    expect(groundedModels[0]).toBe('gemini-nano-banana-3');
 
     expect(parseAspectRatioFromPrompt('Create a vertical phone wallpaper')).toBe('9:16');
     expect(parseAspectRatioFromPrompt('Create a widescreen landscape banner')).toBe('16:9');

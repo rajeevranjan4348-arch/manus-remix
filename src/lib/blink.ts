@@ -13,6 +13,14 @@ import {
 import { consumePendingVoiceVideoContext } from './voiceVideoSearch';
 import { getSelectedModelId, resolveAgentModelForSelection } from './modelCatalog';
 import { resolveMultiPartDirectAnswers } from '../../server/multiPartFallback';
+import {
+  buildCleanUnavailableMessage,
+  createStreamingResponseSanitizer,
+  extractInternalContextFromPrompt,
+  sanitizeAssistantResponse,
+  stripAllInternalContext,
+  synthesizeGroundedFallbackFromContext,
+} from './responseSanitizer';
 
 const PROJECT_ID = (import.meta as any).env?.VITE_BLINK_PROJECT_ID || 'manus-agent-clone-tkzhogvs';
 const PUBLISHABLE_KEY = (import.meta as any).env?.VITE_BLINK_PUBLISHABLE_KEY || '';
@@ -65,6 +73,7 @@ export interface ActiveStreamContext {
   requestId: string;
   taskId?: string | null;
   messages?: Array<{ role: string; content: string }>;
+  internalContext?: string[];
   mode?: 'chat' | 'work';
   outputFormat?: string;
   model?: string;
@@ -74,6 +83,17 @@ let activeStreamContext: ActiveStreamContext | null = null;
 
 export function setActiveStreamContext(ctx: ActiveStreamContext | null): void {
   activeStreamContext = ctx;
+}
+
+export function setActiveStreamInternalContext(blocks: string[]): void {
+  if (!activeStreamContext) return;
+  const cleanBlocks = Array.from(
+    new Set((blocks || []).map((b) => String(b || '').trim()).filter(Boolean))
+  );
+  activeStreamContext = {
+    ...activeStreamContext,
+    internalContext: cleanBlocks,
+  };
 }
 
 export function getActiveStreamContext(): ActiveStreamContext | null {
@@ -312,6 +332,26 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
         };
       };
 
+      const collectedInternalContext: string[] = [];
+      if (Array.isArray(normalizedOptions.internalContext)) {
+        for (const item of normalizedOptions.internalContext) {
+          if (typeof item === 'string' && item.trim()) {
+            collectedInternalContext.push(item.trim());
+          }
+        }
+      }
+      if (
+        ctx &&
+        Array.isArray(ctx.internalContext) &&
+        (!normalizedOptions.requestId || normalizedOptions.requestId === ctx.requestId)
+      ) {
+        for (const item of ctx.internalContext) {
+          if (typeof item === 'string' && item.trim()) {
+            collectedInternalContext.push(item.trim());
+          }
+        }
+      }
+
       const sourceMsgs =
         ctx && Array.isArray(ctx.messages) && ctx.messages.length > 0 && (!normalizedOptions.requestId || normalizedOptions.requestId === ctx.requestId)
           ? ctx.messages.map((m, idx, arr) =>
@@ -322,15 +362,45 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
           : Array.isArray(normalizedOptions.messages)
             ? normalizedOptions.messages
             : [];
+
+      // Separate any inline internal context blocks out of user messages into dedicated internalContext channel
       const sanitizedMsgs = sourceMsgs
         .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim().length > 0)
-        .map((m: any) => ({ role: m.role, content: m.content.trim() }));
+        .map((m: any) => {
+          if (m.role !== 'user') {
+            return { role: m.role, content: m.content.trim() };
+          }
+          const extracted = extractInternalContextFromPrompt(m.content);
+          if (extracted.internalContextBlocks.length > 0) {
+            collectedInternalContext.push(...extracted.internalContextBlocks);
+          }
+          const rebuilt = [...extracted.imageMarkers, extracted.cleanUserPrompt]
+            .filter(Boolean)
+            .join('\n')
+            .trim();
+          return {
+            role: 'user',
+            content: rebuilt || extracted.cleanUserPrompt || m.content.trim(),
+          };
+        });
       while (sanitizedMsgs.length > 0 && sanitizedMsgs[sanitizedMsgs.length - 1].role === 'assistant') {
         sanitizedMsgs.pop();
       }
-      if (sanitizedMsgs.length === 0) {
-        sanitizedMsgs.push({ role: 'user', content: lastUserMsg || 'Hello' });
+
+      const extractedLastUser = extractInternalContextFromPrompt(lastUserMsg);
+      if (extractedLastUser.internalContextBlocks.length > 0) {
+        collectedInternalContext.push(...extractedLastUser.internalContextBlocks);
       }
+      const cleanLastUserPrompt = [...extractedLastUser.imageMarkers, extractedLastUser.cleanUserPrompt]
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+
+      if (sanitizedMsgs.length === 0) {
+        sanitizedMsgs.push({ role: 'user', content: cleanLastUserPrompt || 'Hello' });
+      }
+
+      const uniqueInternalContext = Array.from(new Set(collectedInternalContext));
 
       let serviceFailureMessage = 'The AI response service is temporarily unavailable. Please check your connection and try again.';
       let finishReason: 'stop' | 'error' = 'stop';
@@ -341,7 +411,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             ? globalThis.fetch
             : nativeFetch;
 
-        const videoSearchContext = consumePendingVoiceVideoContext(lastUserMsg);
+        const videoSearchContext = consumePendingVoiceVideoContext(cleanLastUserPrompt);
         const resolvedModelSelection = (() => {
           const explicit =
             (typeof normalizedOptions.model === 'string' && normalizedOptions.model.trim()
@@ -369,7 +439,8 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
           requestId,
           taskId: activeTaskId,
           messages: sanitizedMsgs,
-          prompt: lastUserMsg,
+          prompt: cleanLastUserPrompt,
+          ...(uniqueInternalContext.length > 0 ? { internalContext: uniqueInternalContext } : {}),
           systemInstruction: agentConfig?.system,
           model: resolvedModelSelection,
           mode: resolvedMode,
@@ -529,12 +600,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             window.dispatchEvent(new CustomEvent('manus_stream_started', { detail: { requestId } }));
           }
           let fallbackText = '';
-          const cleanPrompt = String(lastUserMsg || 'Hello')
-            .replace(/\[IMAGE_DATA_URL:[^\]]+\]\s*/gi, '')
-            .replace(/\[Attached[^\]]*\]\s*/gi, '')
-            .replace(/^\[MODE:[^\]]*\]\s*/i, '')
-            .replace(/^\[Think Harder[^\]]*\]\s*/i, '')
-            .trim();
+          const cleanPrompt = stripAllInternalContext(lastUserMsg || 'Hello');
           const normalizedPrompt = cleanPrompt
             .toLowerCase()
             .replace(/[\u2018\u2019\u02BC`]/g, "'")
@@ -653,11 +719,16 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
           }
           if (!fallbackText) {
             if (/^(hi|hello|hey|greetings|namaste)\b/i.test(cleanPrompt)) {
-              fallbackText = 'Hello! How can I help you today? Feel free to ask me any question, topic, or task.';
+              fallbackText = 'How can I help?';
             } else {
-              fallbackText = `Here is a concise overview for **"${cleanPrompt.slice(0, 120)}"**:\n\nI have processed your request and prepared the key details. Let me know if you would like to explore a specific aspect, comparison, or deeper breakdown.`;
+              const groundedFromKb = synthesizeGroundedFallbackFromContext(
+                cleanPrompt,
+                uniqueInternalContext
+              );
+              fallbackText = groundedFromKb || buildCleanUnavailableMessage(cleanPrompt);
             }
           }
+          fallbackText = sanitizeAssistantResponse(fallbackText) || buildCleanUnavailableMessage(cleanPrompt);
           streamFinalized = true;
           emitTextDelta(fallbackText);
           finishEmitted = true;
@@ -716,6 +787,13 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
           let lineBuffer = '';
           let currentSseEventType = '';
           let currentSseEventId = '';
+          const clientStreamSanitizer = createStreamingResponseSanitizer();
+          const flushClientSanitizer = () => {
+            const trailing = clientStreamSanitizer.flush();
+            if (trailing) {
+              emitTextDelta(trailing);
+            }
+          };
 
           const processSseLine = (rawLine: string) => {
             resetInactivityWatchdog();
@@ -744,6 +822,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
               return;
             }
             if (trimmed === 'data: [DONE]' || trimmed === 'data:[DONE]' || currentSseEventType === 'done') {
+              flushClientSanitizer();
               sseStreamDiagnostics.recordEventChunk({
                 requestId,
                 taskId: activeTaskId,
@@ -840,7 +919,10 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
                   parsed.choices?.[0]?.message?.content ??
                   '';
                 if (deltaText) {
-                  emitTextDelta(String(deltaText));
+                  const sanitizedChunk = clientStreamSanitizer.push(String(deltaText));
+                  if (sanitizedChunk) {
+                    emitTextDelta(sanitizedChunk);
+                  }
                 }
                 return;
               }
@@ -855,6 +937,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
                 return;
               }
               if (eventType === 'error') {
+                flushClientSanitizer();
                 const errMsg = parsed.error || parsed.message || serviceFailureMessage;
                 serviceFailureMessage = String(errMsg);
                 if (accumulatedText.trim().length > 0) {
@@ -875,6 +958,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
                 return;
               }
               if (eventType === 'finish' || eventType === 'done') {
+                flushClientSanitizer();
                 finishEmitted = true;
                 if (parsed.executionMetadata) {
                   recordVerifiedMetadata(parsed.executionMetadata);
@@ -918,6 +1002,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
                 processSseLine(line);
               }
             }
+            flushClientSanitizer();
           } finally {
             try { reader.releaseLock(); } catch {}
           }

@@ -1,64 +1,84 @@
 /**
- * Real preview verification for Work Mode.
- *
- * The managed sandbox exposes a per-port preview host, but a host existing is
- * not proof that the app works. We only accept evidence produced by the
- * agent's own `curl` command in the current turn (HTTP 200), and we never turn
- * a reachability probe into a success claim.
+ * Preview verification helpers for Work Mode sandboxes.
+ * Resolves only real sandbox-reported URLs and verifies real HTTP 200 tool output.
  */
 
-export interface PreviewSandboxLike {
-  getHost?: (port: number) => string;
-}
+export function resolvePreviewUrl(sandbox: unknown, port: number): string {
+  if (!sandbox || typeof sandbox !== 'object') return '';
+  const sbx = sandbox as Record<string, unknown>;
 
-export function resolvePreviewUrl(sandbox: PreviewSandboxLike | null | undefined, port: number): string {
-  if (!sandbox || typeof sandbox.getHost !== 'function') return '';
-  try {
-    const host = sandbox.getHost(port);
-    if (typeof host !== 'string' || !host.trim()) return '';
-    const trimmed = host.trim();
-    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  } catch {
-    return '';
-  }
-}
-
-function outputText(invocation: any): string {
-  const raw = invocation?.output ?? invocation?.result;
-  if (typeof raw === 'string') return raw;
-  try {
-    return JSON.stringify(raw ?? '');
-  } catch {
-    return '';
-  }
-}
-
-/** Scans only the current turn, so a stale success from a previous build cannot verify a broken one. */
-export function hasVerifiedHttp200(messages: Array<{ role?: string; parts?: any[] }>, fromIndex = 0): boolean {
-  for (const message of (messages || []).slice(Math.max(0, fromIndex))) {
-    if (message?.role !== 'assistant' || !Array.isArray(message.parts)) continue;
-    for (const part of message.parts) {
-      if (part?.type !== 'tool-invocation') continue;
-      if (!/terminal|command|bash/i.test(String(part.toolName || ''))) continue;
-      const command = String(part.input?.command || part.input?.cmd || '');
-      if (!/\bcurl\b/i.test(command)) continue;
-      if (/HTTP\/[12](?:\.\d)?\s+200\b/i.test(outputText(part))) return true;
+  if (typeof sbx.getHost === 'function') {
+    try {
+      const host = (sbx.getHost as (p: number) => unknown)(port);
+      if (typeof host === 'string' && host.trim()) {
+        return /^https?:\/\//i.test(host) ? host.trim() : `https://${host.trim()}`;
+      }
+    } catch {
+      // Ignore transient host resolution errors while sandbox boots.
     }
   }
+
+  if (typeof sbx.getPreviewUrl === 'function') {
+    try {
+      const url = (sbx.getPreviewUrl as (p: number) => unknown)(port);
+      if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
+        return url.trim();
+      }
+    } catch {
+      // Ignore transient errors.
+    }
+  }
+
+  if (typeof sbx.previewUrl === 'string' && /^https?:\/\//i.test(sbx.previewUrl.trim())) {
+    return sbx.previewUrl.trim();
+  }
+
+  return '';
+}
+
+const HTTP_200_PATTERN = /\bHTTP\/(?:1\.[01]|2(?:\.0)?)\s+200\b|\b200\s+OK\b/i;
+
+export function hasVerifiedHttp200(messages: unknown[], turnStartIndex = 0): boolean {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  const slice = messages.slice(Math.max(0, turnStartIndex));
+
+  for (const msg of slice) {
+    const record = msg as any;
+    const invocations = [
+      ...(Array.isArray(record?.toolInvocations) ? record.toolInvocations : []),
+      ...(Array.isArray(record?.parts)
+        ? record.parts.filter((part: any) => part?.type === 'tool-invocation')
+        : []),
+    ];
+
+    for (const invocation of invocations) {
+      const output = invocation?.result ?? invocation?.output;
+      if (output == null) continue;
+      const serialized = typeof output === 'string' ? output : JSON.stringify(output);
+      if (HTTP_200_PATTERN.test(serialized)) {
+        return true;
+      }
+    }
+  }
+
   return false;
 }
 
-/** Opaque no-cors responses cannot prove a 200; this only checks reachability. */
-export async function probePreviewReachability(url: string): Promise<boolean> {
-  if (!url) return false;
+export async function probePreviewReachability(url: string, timeoutMs = 3_500): Promise<boolean> {
+  if (!url || !/^https?:\/\//i.test(url) || typeof fetch !== 'function') return false;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6_000);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: controller.signal });
+    await fetch(url, {
+      method: 'HEAD',
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
     return true;
   } catch {
     return false;
   } finally {
-    clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }

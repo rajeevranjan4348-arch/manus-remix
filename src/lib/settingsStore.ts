@@ -1,4 +1,4 @@
-import { UserSettings } from '@/types/settings';
+import { UserSettings, VoiceCommandHistoryEntry } from '@/types/settings';
 import { setPerformanceProfileConfiguration, getActivePerformanceProfile } from '@/lib/performanceEngine';
 import { applyViewDensityToDocument, DEFAULT_VIEW_DENSITY, normalizeViewDensity } from '@/lib/viewDensity';
 import {
@@ -7,6 +7,58 @@ import {
 } from '@/lib/voiceVideoSearch';
 
 const SETTINGS_KEY = 'manus_user_settings';
+export const MAX_VOICE_COMMAND_HISTORY = 5;
+
+const VALID_VOICE_COMMAND_SOURCES = new Set<NonNullable<VoiceCommandHistoryEntry['source']>>([
+  'voice_input',
+  'voice_call',
+  'approval',
+  'prompt',
+]);
+
+export function normalizeVoiceCommandHistory(raw: unknown): VoiceCommandHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const normalized: VoiceCommandHistoryEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const transcript = typeof record.transcript === 'string' ? record.transcript.trim().slice(0, 240) : '';
+    const action = typeof record.action === 'string' ? record.action.trim().slice(0, 64) : '';
+    const targetName = typeof record.targetName === 'string' ? record.targetName.trim().slice(0, 128) : '';
+    if (!transcript || !action || !targetName) continue;
+
+    const id =
+      typeof record.id === 'string' && record.id.trim()
+        ? record.id.trim().slice(0, 80)
+        : `vcmd_${normalized.length}_${Date.now()}`;
+    const executedAt =
+      typeof record.executedAt === 'string' && !Number.isNaN(Date.parse(record.executedAt))
+        ? record.executedAt
+        : new Date().toISOString();
+    const url =
+      typeof record.url === 'string' && record.url.trim()
+        ? record.url.trim().slice(0, 512)
+        : undefined;
+    const source =
+      typeof record.source === 'string' &&
+      VALID_VOICE_COMMAND_SOURCES.has(record.source as NonNullable<VoiceCommandHistoryEntry['source']>)
+        ? (record.source as VoiceCommandHistoryEntry['source'])
+        : undefined;
+
+    normalized.push({
+      id,
+      transcript,
+      action,
+      targetName,
+      ...(url ? { url } : {}),
+      executedAt,
+      ...(source ? { source } : {}),
+    });
+
+    if (normalized.length >= MAX_VOICE_COMMAND_HISTORY) break;
+  }
+  return normalized;
+}
 
 export const DEFAULT_SETTINGS: UserSettings = {
   // General
@@ -58,6 +110,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   autoSubmitVoiceAfterSilence: true,
   autoSubmitSilenceDelay: 7,
   videoSearchSilenceTimeout: DEFAULT_VIDEO_SEARCH_SILENCE_TIMEOUT,
+  voiceCommandHistory: [],
 
   // Security, Authorization & Permissions
   toolApprovalPolicy: 'ask_sensitive',
@@ -91,6 +144,7 @@ export function getSettings(): UserSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       videoSearchSilenceTimeout: normalizeVideoSearchSilenceTimeout(parsed?.videoSearchSilenceTimeout),
+      voiceCommandHistory: normalizeVoiceCommandHistory(parsed?.voiceCommandHistory),
     };
     return cachedSettings;
   } catch (err) {
@@ -107,6 +161,11 @@ export function saveSettings(updates: Partial<UserSettings>): UserSettings {
       ...updates,
       videoSearchSilenceTimeout: normalizeVideoSearchSilenceTimeout(
         updates.videoSearchSilenceTimeout ?? current.videoSearchSilenceTimeout
+      ),
+      voiceCommandHistory: normalizeVoiceCommandHistory(
+        updates.voiceCommandHistory !== undefined
+          ? updates.voiceCommandHistory
+          : current.voiceCommandHistory
       ),
       lastUpdated: new Date().toISOString(),
     };
@@ -184,10 +243,65 @@ export function resetSettings(): UserSettings {
   }
 }
 
+export function getVoiceCommandHistory(): VoiceCommandHistoryEntry[] {
+  return [...normalizeVoiceCommandHistory(getSettings().voiceCommandHistory)];
+}
+
+export function recordVoiceCommandHistory(entry: {
+  transcript: string;
+  action: string;
+  targetName: string;
+  url?: string;
+  executedAt?: string;
+  source?: VoiceCommandHistoryEntry['source'];
+}): VoiceCommandHistoryEntry[] {
+  const transcript = String(entry.transcript || '').trim().slice(0, 240);
+  const action = String(entry.action || '').trim().slice(0, 64);
+  const targetName = String(entry.targetName || '').trim().slice(0, 128);
+  if (!transcript || !action || !targetName) {
+    return getVoiceCommandHistory();
+  }
+
+  const nextEntry: VoiceCommandHistoryEntry = {
+    id: `vcmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    transcript,
+    action,
+    targetName,
+    ...(entry.url ? { url: String(entry.url).trim().slice(0, 512) } : {}),
+    executedAt:
+      entry.executedAt && !Number.isNaN(Date.parse(entry.executedAt))
+        ? entry.executedAt
+        : new Date().toISOString(),
+    ...(entry.source && VALID_VOICE_COMMAND_SOURCES.has(entry.source) ? { source: entry.source } : {}),
+  };
+
+  const existing = getVoiceCommandHistory();
+  const nextHistory = [nextEntry, ...existing].slice(0, MAX_VOICE_COMMAND_HISTORY);
+  const saved = saveSettings({ voiceCommandHistory: nextHistory });
+  const persisted = normalizeVoiceCommandHistory(saved.voiceCommandHistory);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('manus_voice_command_logged', {
+        detail: { entry: nextEntry, history: persisted },
+      })
+    );
+  }
+  return persisted;
+}
+
+export function clearVoiceCommandHistory(): VoiceCommandHistoryEntry[] {
+  saveSettings({ voiceCommandHistory: [] });
+  return [];
+}
+
 export const settingsStore = {
   get: getSettings,
   save: saveSettings,
   reset: resetSettings,
+  getVoiceCommandHistory,
+  recordVoiceCommandHistory,
+  clearVoiceCommandHistory,
 };
 
 let sharedAudioContext: AudioContext | null = null;
@@ -309,8 +423,15 @@ export function importWorkspaceBackup(rawJson: string): boolean {
   try {
     const data = JSON.parse(rawJson);
     if (data.settings) {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(data.settings));
-      window.dispatchEvent(new CustomEvent('manus_settings_updated', { detail: data.settings }));
+      const normalizedImported: UserSettings = {
+        ...DEFAULT_SETTINGS,
+        ...data.settings,
+        videoSearchSilenceTimeout: normalizeVideoSearchSilenceTimeout(data.settings?.videoSearchSilenceTimeout),
+        voiceCommandHistory: normalizeVoiceCommandHistory(data.settings?.voiceCommandHistory),
+      };
+      cachedSettings = normalizedImported;
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizedImported));
+      window.dispatchEvent(new CustomEvent('manus_settings_updated', { detail: normalizedImported }));
     }
     if (Array.isArray(data.tasks)) {
       localStorage.setItem('manus_agent_tasks', JSON.stringify(data.tasks));

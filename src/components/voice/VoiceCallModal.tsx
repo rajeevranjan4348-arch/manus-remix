@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { emitRobotLifecycleEvent } from '@/lib/robotStateMachine';
+import { robotVoiceSync } from '@/lib/robotVoiceSync';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -26,7 +28,8 @@ import {
   detectSpeechBargeIn,
   SentenceStreamQueue,
 } from '@/lib/voiceCallEngine';
-import { matchVoiceCommand, executeOpenUrl, executeDeviceCommand } from '@/lib/voiceCommands';
+import { matchVoiceCommand, executeAndLogVoiceCommand } from '@/lib/voiceCommands';
+import { recordVoiceCommandHistory } from '@/lib/settingsStore';
 import {
   parseVoiceVideoSearchTrigger,
   toVideoSearchQueryContextPayload,
@@ -229,7 +232,41 @@ export function VoiceCallModal({
 
   useEffect(() => {
     callStateRef.current = callState;
-  }, [callState]);
+    if (!isOpen) return;
+    if (callState === 'listening') {
+      robotVoiceSync.stopSpeaking();
+      robotVoiceSync.startListening();
+    } else if (callState === 'speaking') {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.startSpeaking();
+    } else if (callState === 'searching') {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.stopSpeaking();
+      emitRobotLifecycleEvent({ type: 'SEARCH_STARTED', detail: 'Voice search' });
+    } else if (callState === 'thinking') {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.stopSpeaking();
+      emitRobotLifecycleEvent({ type: 'USER_SUBMITTED', detail: 'Voice query' });
+    } else if (callState === 'error') {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.stopSpeaking();
+      emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Voice call error' });
+    } else {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.stopSpeaking();
+    }
+  }, [callState, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.stopSpeaking();
+    }
+    return () => {
+      robotVoiceSync.stopListening();
+      robotVoiceSync.stopSpeaking();
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
@@ -538,15 +575,22 @@ export function VoiceCallModal({
       // 1. Check voice-activated video search triggers before built-in navigation commands
       const voiceVideoTrigger = parseVoiceVideoSearchTrigger(query);
       const voiceVideoPayload = toVideoSearchQueryContextPayload(voiceVideoTrigger);
+      if (voiceVideoTrigger.triggered && voiceVideoTrigger.queryContext) {
+        recordVoiceCommandHistory({
+          transcript: query,
+          action: 'video_search',
+          targetName: voiceVideoTrigger.rawTopic || voiceVideoTrigger.queryContext,
+          source: 'voice_call',
+        });
+      }
 
       // 1b. Check built-in voice commands (open website / device controls)
       const voiceCmd = voiceVideoTrigger.triggered ? null : matchVoiceCommand(query);
       if (voiceCmd?.matched) {
-        if ((voiceCmd.action === 'open_url' || voiceCmd.action === 'search') && voiceCmd.url) {
-          executeOpenUrl(voiceCmd.url);
-        } else {
-          void executeDeviceCommand(voiceCmd).catch(() => {});
-        }
+        void executeAndLogVoiceCommand(voiceCmd, {
+          transcript: query,
+          source: 'voice_call',
+        }).catch(() => {});
         const reply = voiceCmd.feedbackSpeech || `Opening ${voiceCmd.targetName || 'that'} now.`;
         finalizeTurn(reply);
         isProcessingRef.current = false;
@@ -966,6 +1010,7 @@ export function VoiceCallModal({
             const target = Math.min(1, rms * 4.4);
             smoothedLevel = smoothedLevel * 0.65 + target * 0.35;
             setOrbLevel(smoothedLevel);
+            robotVoiceSync.updateListeningLevel(smoothedLevel);
           } else if (
             callStateRef.current !== 'speaking' &&
             smoothedLevel > 0.005

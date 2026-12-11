@@ -17,9 +17,12 @@ const PRIVATE_IP_PATTERNS = [
   /^0\./,
   /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./,
   /^::1$/,
-  /^fc00:/i,
-  /^fe80:/i,
-  /^fd[0-9a-f]{2}:/i,
+  /^::$/,
+  /^0:0:0:0:0:0:0:[01]$/,
+  /^::ffff:/i,
+  /^0:0:0:0:0:ffff:/i,
+  /^f[cd][0-9a-f]{2}:/i,
+  /^fe[89ab][0-9a-f]:/i,
 ];
 
 const BLOCKED_HOSTNAMES = new Set([
@@ -27,9 +30,11 @@ const BLOCKED_HOSTNAMES = new Set([
   'localhost.localdomain',
   '0.0.0.0',
   '127.0.0.1',
+  '::',
   '::1',
   '[::1]',
   'metadata.google.internal',
+  'metadata',
   '169.254.169.254',
   'instance-data',
 ]);
@@ -174,7 +179,7 @@ export async function fetchAndExtractWebPage(
     };
   }
 
-  const targetUrl = check.normalizedUrl;
+  let targetUrl = check.normalizedUrl;
   try {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combinedSignal = signal
@@ -183,17 +188,65 @@ export async function fetchAndExtractWebPage(
         : timeoutSignal
       : timeoutSignal;
 
-    const res = await fetch(targetUrl, {
-      method: 'GET',
-      headers: {
-        'User-Agent': 'Deku-RTIE-ResearchBot/1.0 (+https://deku.ai)',
-        Accept: 'text/html,application/xhtml+xml,application/json,text/plain;q=0.9',
-      },
-      redirect: 'follow',
-      signal: combinedSignal,
-    });
+    // Follow at most 3 redirects manually, re-validating every hop against SSRF policy
+    let res: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+      res = await fetch(targetUrl, {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'Deku-RTIE-ResearchBot/1.0 (+https://deku.ai)',
+          Accept: 'text/html,application/xhtml+xml,application/json,text/plain;q=0.9',
+        },
+        redirect: 'manual',
+        signal: combinedSignal,
+      });
 
-    if (!res.ok) {
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location || hop === 3) {
+          return {
+            url: targetUrl,
+            title: targetUrl,
+            description: '',
+            textContent: '',
+            fetchedAt,
+            ok: false,
+            error: location ? 'Too many redirects' : `HTTP ${res.status}`,
+          };
+        }
+        let nextResolved: string;
+        try {
+          nextResolved = new URL(location, targetUrl).toString();
+        } catch {
+          return {
+            url: targetUrl,
+            title: targetUrl,
+            description: '',
+            textContent: '',
+            fetchedAt,
+            ok: false,
+            error: 'Invalid redirect URL',
+          };
+        }
+        const hopCheck = validateSafeExternalUrl(nextResolved);
+        if (!hopCheck.valid || !hopCheck.normalizedUrl) {
+          return {
+            url: targetUrl,
+            title: targetUrl,
+            description: '',
+            textContent: '',
+            fetchedAt,
+            ok: false,
+            error: hopCheck.reason || 'Blocked redirect target',
+          };
+        }
+        targetUrl = hopCheck.normalizedUrl;
+        continue;
+      }
+      break;
+    }
+
+    if (!res || !res.ok) {
       return {
         url: targetUrl,
         title: targetUrl,
@@ -201,7 +254,7 @@ export async function fetchAndExtractWebPage(
         textContent: '',
         fetchedAt,
         ok: false,
-        error: `HTTP ${res.status}`,
+        error: `HTTP ${res?.status ?? 0}`,
       };
     }
 

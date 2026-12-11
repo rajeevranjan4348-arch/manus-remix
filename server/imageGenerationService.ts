@@ -3,10 +3,15 @@ import { agentActivityHub, AgentActivityEvent } from './agentActivityService';
 
 export type SupportedAspectRatio =
   | '1:1'
+  | '2:3'
+  | '3:2'
   | '3:4'
   | '4:3'
+  | '4:5'
+  | '5:4'
   | '9:16'
   | '16:9'
+  | '21:9'
   | '1:4'
   | '1:8'
   | '4:1'
@@ -80,7 +85,7 @@ export function getImageGenerationBackendStatus(): ImageGenerationBackendStatus 
     available: configured,
     configured,
     provider: 'Google Gemini',
-    models: ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1'],
+    models: ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image'],
     message: configured
       ? 'Connected to Gemini image generation backend.'
       : 'Image generation backend is not configured (GEMINI_API_KEY missing on server).',
@@ -136,10 +141,15 @@ export interface DetectedImageIntent {
 
 const STANDARD_ASPECT_RATIOS = new Set<SupportedAspectRatio>([
   '1:1',
+  '2:3',
+  '3:2',
   '3:4',
   '4:3',
+  '4:5',
+  '5:4',
   '9:16',
   '16:9',
+  '21:9',
 ]);
 
 const EXTENDED_ASPECT_RATIOS = new Set<SupportedAspectRatio>([
@@ -150,8 +160,8 @@ const EXTENDED_ASPECT_RATIOS = new Set<SupportedAspectRatio>([
 ]);
 
 const PAID_RASTER_MODELS = new Set([
+  'gemini-nano-banana-3',
   'gemini-3.1-flash-lite-image',
-  'gemini-nano-banana-2.1',
   'gemini-3-pro-image',
 ]);
 
@@ -235,7 +245,7 @@ export function extractReferenceImagesFromContent(content: string): {
  */
 export function parseAspectRatioFromPrompt(text: string): SupportedAspectRatio {
   const raw = String(text || '');
-  const ratioMatch = raw.match(/\b(16:9|9:16|4:3|3:4|1:1|1:4|1:8|4:1|8:1)\b/);
+  const ratioMatch = raw.match(/\b(21:9|16:9|9:16|5:4|4:5|4:3|3:4|3:2|2:3|1:1|1:4|1:8|4:1|8:1)\b/);
   if (ratioMatch) {
     return ratioMatch[1] as SupportedAspectRatio;
   }
@@ -316,9 +326,9 @@ export function detectImageGenerationIntent(
   // 1. Explicit slash commands: /image, /imagine, /draw
   const slashMatch = text.match(/^\/(?:image|imagine|draw|paint|generate-image)\s+([\s\S]+)$/i);
 
-  // 2. Explicit generation phrases: "generate an image of...", "create a picture of...", "draw...", "paint...", "illustrate..."
+  // 2. Explicit creation/generation phrases ONLY (never hijack image-search phrases like "show me photos of X" or "X picture")
   const generationVerbPattern =
-    /\b(?:generate|create|make|draw|paint|sketch|render|illustrate|design|produce|show\s+me|give\s+me)\s+(?:me\s+)?(?:an?\s+|some\s+|the\s+)?(?:(?:realistic|photorealistic|cinematic|4k|2k|hd|high[\s-]resolution|digital|3d|anime|watercolor|oil|minimalist|futuristic|cute|beautiful|stunning|vibrant|dark|neon|custom|new|ai)\s+)*(?:image|picture|photo|photograph|illustration|artwork|drawing|painting|sketch|portrait|wallpaper|poster|logo|icon|avatar|graphic|scene|render|visual)\b/i;
+    /\b(?:generate|create|make|draw|paint|sketch|render|illustrate|design|produce)\s+(?:me\s+)?(?:an?\s+|some\s+|the\s+)?(?:(?:realistic|photorealistic|cinematic|4k|2k|hd|high[\s-]resolution|digital|3d|anime|watercolor|oil|minimalist|futuristic|cute|beautiful|stunning|vibrant|dark|neon|custom|new|ai|transparent|png|cutout|layered|sticker|vector|studio|product|isometric)\s+)*(?:image|picture|photo|photograph|illustration|artwork|drawing|painting|sketch|portrait|wallpaper|poster|logo|icon|avatar|graphic|scene|render|visual|sticker|cutout|png)\b/i;
 
   // 3. Direct drawing/painting start: "Draw a...", "Paint a...", "Sketch a...", "Illustrate a..."
   const directArtStartPattern =
@@ -356,11 +366,17 @@ export function detectImageGenerationIntent(
     refersToImagePattern.test(lower);
 
   const isEditRequest = isEditWithAttachedImage || isFollowUpEdit;
-  const isImageRequest =
+
+  // Guard: natural-language web image search queries (e.g., "Show me photos of Iron Man",
+  // "Show me pictures of Jaya Bachchan", "Amitabh Bachchan wife picture", "Historical photographs")
+  // must route to image search, never AI image generation.
+  const hasExplicitCreationCue =
     Boolean(slashMatch) ||
     generationVerbPattern.test(text) ||
     directArtStartPattern.test(text) ||
     isEditRequest;
+
+  const isImageRequest = hasExplicitCreationCue;
 
   if (!isImageRequest) {
     return defaultResult;
@@ -379,13 +395,13 @@ export function detectImageGenerationIntent(
     isExtendedRatio ||
     useGoogleSearch ||
     useImageSearch ||
-    /\b(high[\s-]?quality|nano[\s-]?banana[\s-]?2\.1|pro\s+image|masterpiece|ultra[\s-]?detailed)\b/i.test(text);
+    /\b(high[\s-]?quality|nano[\s-]?banana[\s-]?3|nano[\s-]?banana[\s-]?2\.1|pro\s+image|masterpiece|ultra[\s-]?detailed|transparent\s+png|transparent\s+background|cutout|layered)\b/i.test(text);
 
   let cleanPrompt = slashMatch ? slashMatch[1].trim() : text;
   if (!isEditRequest) {
     cleanPrompt = cleanPrompt
       .replace(
-        /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:generate|create|make|produce|show\s+me|give\s+me)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:image|picture|photo|photograph|illustration|artwork|drawing|painting|sketch|render|visual)\s+(?:of|for|showing|depicting|with|featuring)\s+/i,
+        /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:generate|create|make|produce)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:image|picture|photo|photograph|illustration|artwork|drawing|painting|sketch|render|visual)\s+(?:of|for|showing|depicting|with|featuring)\s+/i,
         ''
       )
       .trim();
@@ -410,7 +426,8 @@ export function detectImageGenerationIntent(
 /**
  * Resolves the prioritized Gemini image model list according to the `@google/genai` skill rules:
  * - Default general image generation & editing: `gemini-3.1-flash-lite-image`
- * - High-quality (1K/2K/4K), non-standard aspect ratios (1:4, 1:8, 4:1, 8:1), or Google Search / Image Search: `gemini-nano-banana-2.1`
+ * - High-quality (1K/2K/4K), transparent PNG/cutout, non-standard aspect ratios (1:4, 1:8, 4:1, 8:1),
+ *   or Google Search / Image Search: `gemini-nano-banana-3`
  */
 export function selectImageGenerationModels(options: {
   requestedModel?: string;
@@ -429,7 +446,7 @@ export function selectImageGenerationModels(options: {
     useImageSearch,
   } = options;
 
-  const needsNanoBanana21 =
+  const needsNanoBanana3 =
     Boolean(highQuality) ||
     Boolean(useGoogleSearch) ||
     Boolean(useImageSearch) ||
@@ -441,8 +458,8 @@ export function selectImageGenerationModels(options: {
 
   if (requestedModel) {
     const clean = requestedModel.trim().toLowerCase();
-    if (clean.includes('nano-banana-2.1')) {
-      models.push('gemini-nano-banana-2.1');
+    if (clean.includes('nano-banana-3') || clean.includes('nano-banana-2.1')) {
+      models.push('gemini-nano-banana-3');
     } else if (clean.includes('pro-image')) {
       models.push('gemini-3-pro-image');
     } else if (clean.includes('flash-lite-image') || clean.includes('nano-banana')) {
@@ -452,13 +469,13 @@ export function selectImageGenerationModels(options: {
     }
   }
 
-  if (needsNanoBanana21) {
-    if (!models.includes('gemini-nano-banana-2.1')) models.push('gemini-nano-banana-2.1');
+  if (needsNanoBanana3) {
+    if (!models.includes('gemini-nano-banana-3')) models.push('gemini-nano-banana-3');
     if (!models.includes('gemini-3-pro-image')) models.push('gemini-3-pro-image');
     if (!models.includes('gemini-3.1-flash-lite-image')) models.push('gemini-3.1-flash-lite-image');
   } else {
     if (!models.includes('gemini-3.1-flash-lite-image')) models.push('gemini-3.1-flash-lite-image');
-    if (!models.includes('gemini-nano-banana-2.1')) models.push('gemini-nano-banana-2.1');
+    if (!models.includes('gemini-nano-banana-3')) models.push('gemini-nano-banana-3');
   }
 
   return models;
@@ -472,14 +489,24 @@ export function getDimensionsForAspectRatio(aspectRatio: SupportedAspectRatio): 
   height: number;
 } {
   switch (aspectRatio) {
+    case '21:9':
+      return { width: 1260, height: 540 };
     case '16:9':
       return { width: 1024, height: 576 };
     case '9:16':
       return { width: 576, height: 1024 };
+    case '5:4':
+      return { width: 1000, height: 800 };
+    case '4:5':
+      return { width: 800, height: 1000 };
     case '4:3':
       return { width: 960, height: 720 };
     case '3:4':
       return { width: 720, height: 960 };
+    case '3:2':
+      return { width: 960, height: 640 };
+    case '2:3':
+      return { width: 640, height: 960 };
     case '4:1':
       return { width: 1200, height: 300 };
     case '1:4':
@@ -709,16 +736,15 @@ export async function generateImageWithGemini(
       );
 
       try {
-        const supportsExtendedRatio =
-          model === 'gemini-nano-banana-2.1' || model === 'gemini-3-pro-image';
+        const supportsExtendedRatio = model === 'gemini-nano-banana-3';
         const effectiveAspectRatio: SupportedAspectRatio =
           supportsExtendedRatio || STANDARD_ASPECT_RATIOS.has(aspectRatio)
             ? aspectRatio
             : '1:1';
         const supportsImageSize =
-          model === 'gemini-nano-banana-2.1' || model === 'gemini-3-pro-image';
+          model === 'gemini-nano-banana-3' || model === 'gemini-3-pro-image';
         const supportsGoogleSearch =
-          (model === 'gemini-nano-banana-2.1' || model === 'gemini-3-pro-image') &&
+          (model === 'gemini-nano-banana-3' || model === 'gemini-3-pro-image') &&
           Boolean(request.useGoogleSearch || request.useImageSearch);
 
         const parts: any[] = [];
@@ -747,7 +773,7 @@ export async function generateImageWithGemini(
               googleSearch: {
                 searchTypes: {
                   webSearch: {},
-                  ...(model === 'gemini-nano-banana-2.1' && request.useImageSearch
+                  ...(model === 'gemini-nano-banana-3' && request.useImageSearch
                     ? { imageSearch: {} }
                     : {}),
                 },
@@ -767,6 +793,8 @@ export async function generateImageWithGemini(
         const textParts: string[] = [];
 
         for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+          // Skip interim thought parts per gemini-nano-banana-3 response contract
+          if ((part as any).thought) continue;
           if (part.inlineData?.data && !foundImageData) {
             foundImageData = part.inlineData.data;
             foundMimeType = part.inlineData.mimeType ?? 'image/png';

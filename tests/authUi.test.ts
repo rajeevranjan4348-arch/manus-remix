@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { authErrorMessage, validateEmailAddress, validateNewPassword } from '../src/lib/authUi';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  authErrorMessage,
+  createAuthSubmitGuard,
+  getAuthSubmitButtonState,
+  validateEmailAddress,
+  validateNewPassword,
+  type PendingAuthAction,
+} from '../src/lib/authUi';
 
 describe('authentication input validation', () => {
   it('rejects missing, malformed, and overlong email addresses', () => {
@@ -36,5 +43,70 @@ describe('authentication error messaging', () => {
 
   it('treats a cancelled Google flow as recoverable', () => {
     expect(authErrorMessage({ code: 'auth/popup-closed-by-user' }, 'google')).toContain('cancelled');
+  });
+});
+
+describe('authentication submit loading state & duplicate-submission guard', () => {
+  it('activates loading and disables auth buttons while an authentication request is pending', () => {
+    expect(getAuthSubmitButtonState(null, 'google', 'Sign in with Google')).toEqual({
+      isLoading: false,
+      disabled: false,
+      label: 'Sign in with Google',
+    });
+
+    expect(getAuthSubmitButtonState('google', 'google', 'Sign in with Google')).toEqual({
+      isLoading: true,
+      disabled: true,
+      label: 'Signing in...',
+    });
+
+    // Competing auth buttons are also disabled while any auth request is in flight
+    expect(getAuthSubmitButtonState('google', 'guest', 'Guest Login')).toEqual({
+      isLoading: false,
+      disabled: true,
+      label: 'Guest Login',
+    });
+  });
+
+  it('prevents duplicate concurrent auth submissions and resets cleanly on completion or error', async () => {
+    const transitions: PendingAuthAction[] = [];
+    const guard = createAuthSubmitGuard((action) => transitions.push(action));
+
+    let resolveFirst!: (val: string) => void;
+    const firstTask = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    const duplicateTask = vi.fn(async () => 'duplicate');
+
+    const firstPromise = guard.run('google', firstTask);
+    expect(guard.isSubmitting()).toBe(true);
+    expect(guard.getPendingAction()).toBe('google');
+
+    const duplicateResult = await guard.run('google', duplicateTask);
+    expect(duplicateResult).toEqual({ executed: false });
+    expect(duplicateTask).not.toHaveBeenCalled();
+
+    const competingResult = await guard.run('guest', duplicateTask);
+    expect(competingResult).toEqual({ executed: false });
+    expect(duplicateTask).not.toHaveBeenCalled();
+
+    resolveFirst('ok');
+    const firstResult = await firstPromise;
+    expect(firstResult).toEqual({ executed: true, value: 'ok' });
+    expect(guard.isSubmitting()).toBe(false);
+    expect(guard.getPendingAction()).toBeNull();
+    expect(transitions).toEqual(['google', null]);
+
+    await expect(
+      guard.run('sign-in', async () => {
+        throw new Error('network failed');
+      }),
+    ).rejects.toThrow('network failed');
+    expect(guard.isSubmitting()).toBe(false);
+    expect(guard.getPendingAction()).toBeNull();
+    expect(transitions).toEqual(['google', null, 'sign-in', null]);
   });
 });

@@ -232,6 +232,7 @@ describe('Deku AI — Global Branding Verification', () => {
     expect(readRepoFile('src/components/layout/Logo.tsx')).toContain('>deku<');
     expect(readRepoFile('src/components/layout/Topbar.tsx')).toContain('MODEL_CATALOG');
     expect(readRepoFile('src/lib/modelCatalog.ts')).toContain('Full Cowling');
-    expect(readRepoFile('src/lib/modelCatalog.ts')).toContain('Faux 100%');
+    expect(readRepoFile('src/lib/modelCatalog.ts')).toContain('Overdrive');
+    expect(readRepoFile('src/lib/modelCatalog.ts')).not.toContain('Faux 100%');
   });
 });

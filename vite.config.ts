@@ -99,7 +99,7 @@ import webhooksFunctionHandler from './netlify/functions/webhooks';
 import mcpFunctionHandler from './netlify/functions/mcp';
 import syncFunctionHandler from './netlify/functions/sync';
 import capabilitiesFunctionHandler from './netlify/functions/capabilities';
-import workProjectsFunctionHandler from './netlify/functions/work-projects';
+import supportChatFunctionHandler from './netlify/functions/support-chat';
 
 class StreamCircuitBreaker {
   private failureCount = 0;
@@ -149,7 +149,7 @@ function geminiApiPlugin(): Plugin {
   const apiMiddleware = async (req: any, res: any, next: any) => {
         const url = req.url?.split('?')[0];
 
-        if (url === '/api/health') {
+        if (url === '/api/health' || url === '/.netlify/functions/health') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -242,8 +242,8 @@ function geminiApiPlugin(): Plugin {
             url.startsWith('/.netlify/functions/sync') ||
             url.startsWith('/api/capabilities') ||
             url.startsWith('/.netlify/functions/capabilities') ||
-            url.startsWith('/api/work') ||
-            url.startsWith('/.netlify/functions/work-projects'))
+            url.startsWith('/api/support-chat') ||
+            url.startsWith('/.netlify/functions/support-chat'))
         ) {
           const chunks: Buffer[] = [];
           const abortController = new AbortController();
@@ -272,11 +272,11 @@ function geminiApiPlugin(): Plugin {
               });
 
               const handler =
-                url.startsWith('/api/work') || url.startsWith('/.netlify/functions/work-projects')
-                  ? workProjectsFunctionHandler
+                url.startsWith('/api/support-chat') || url.startsWith('/.netlify/functions/support-chat')
+                  ? supportChatFunctionHandler
                   : url.startsWith('/api/capabilities') || url.startsWith('/.netlify/functions/capabilities')
-                    ? capabilitiesFunctionHandler
-                    : url.startsWith('/api/sandbox') || url.startsWith('/.netlify/functions/sandbox')
+                  ? capabilitiesFunctionHandler
+                  : url.startsWith('/api/sandbox') || url.startsWith('/.netlify/functions/sandbox')
                     ? sandboxFunctionHandler
                     : url.startsWith('/api/browser') || url.startsWith('/.netlify/functions/browser')
                       ? browserFunctionHandler
@@ -1407,8 +1407,10 @@ function geminiApiPlugin(): Plugin {
               const bridgeToken = process.env.AGENT_REACH_BRIDGE_TOKEN;
 
               const results: Array<{ title: string; url: string; snippet: string; source: string }> = [];
+              let groundedSummary = '';
+              let searchQueries: string[] = [];
 
-              // 1. Primary Engine: Google Search Grounding via Gemini API
+              // 1. Primary Engine: Real-Time Google Search Grounding via Gemini API (gemini-4-hydrogen)
               if (process.env.GEMINI_API_KEY) {
                 try {
                   const ai = new GoogleGenAI({
@@ -1417,23 +1419,29 @@ function geminiApiPlugin(): Plugin {
                   });
 
                   const searchRes = await ai.models.generateContent({
-                    model: 'gemini-3-flash-preview',
-                    contents: `Search Google for real-time information, current events, recent news, or fact-checking about: "${query}". Provide a concise factual summary citing the verified sources.`,
+                    model: 'gemini-4-hydrogen',
+                    contents: `Search Google for real-time information, current events, recent news, or fact-checking about: "${query}". Provide a concise factual summary citing the verified sources and publication dates where available.`,
                     config: {
                       tools: [{ googleSearch: {} }],
                     },
                   });
 
-                  const chunks = searchRes.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-                  const textSummary = searchRes.text?.trim() || '';
+                  const groundingMeta = searchRes.candidates?.[0]?.groundingMetadata;
+                  const chunks = groundingMeta?.groundingChunks || [];
+                  groundedSummary = searchRes.text?.trim() || '';
+                  searchQueries = Array.isArray(groundingMeta?.webSearchQueries)
+                    ? groundingMeta.webSearchQueries.filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+                    : [];
 
+                  const seenUrls = new Set<string>();
                   for (const chunk of chunks) {
                     const web = chunk?.web;
-                    if (web?.uri && /^https?:\/\//i.test(web.uri)) {
+                    if (web?.uri && /^https?:\/\//i.test(web.uri) && !seenUrls.has(web.uri)) {
+                      seenUrls.add(web.uri);
                       results.push({
                         title: String(web.title || web.uri).slice(0, 300),
                         url: web.uri,
-                        snippet: textSummary.slice(0, 600),
+                        snippet: groundedSummary.slice(0, 600),
                         source: 'google-search',
                       });
                     }
@@ -1567,6 +1575,8 @@ function geminiApiPlugin(): Plugin {
               res.end(JSON.stringify({
                 query,
                 results: results.slice(0, limit),
+                groundedSummary: groundedSummary || undefined,
+                searchQueries: searchQueries.length > 0 ? searchQueries : undefined,
                 providers: Array.from(new Set(results.map(r => r.source))),
                 configured: true,
               }));
@@ -2153,6 +2163,9 @@ function geminiApiPlugin(): Plugin {
                 const stream = streamGeminiResponse({
                   messages: inputMessages,
                   systemInstruction: body.systemInstruction,
+                  internalContext: Array.isArray(body.internalContext) || typeof body.internalContext === 'string'
+                    ? body.internalContext
+                    : undefined,
                   model: body.model || 'gemini-3-flash-preview',
                   mode: body.mode === 'work' ? 'work' : 'chat',
                   outputFormat: typeof body.outputFormat === 'string' ? body.outputFormat.trim().slice(0, 32) : undefined,

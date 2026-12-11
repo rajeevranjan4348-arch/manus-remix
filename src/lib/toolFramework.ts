@@ -10,6 +10,7 @@ import { securityCenter } from './securityCenter';
 import { getFirebaseAuthorizationHeader } from './firebaseAuthorization';
 import { codingAgent } from './codingAgent';
 import { browserAutomation } from './browserAutomation';
+import { evaluateSafeMathExpression } from './safeMathEvaluator';
 import {
   buildProcedural3DSceneSpecFromPrompt,
   formatProcedural3DSceneMarkdown,
@@ -320,21 +321,8 @@ class ToolRegistryService {
       },
       handler: async (args) => {
         const expr = String(args.expression || '').trim();
-        // Safe math evaluation without eval
-        const sanitized = expr.replace(/[^0-9+\-*/().^% eEsqrtcospia]/g, '');
         try {
-          // Replace simple math tokens
-          const parsed = sanitized
-            .replace(/sqrt\(([^)]+)\)/g, 'Math.sqrt($1)')
-            .replace(/pi/gi, 'Math.PI')
-            .replace(/\^/g, '**');
-
-          // Evaluate safely in restricted scope
-          const fn = new Function(`return (${parsed})`);
-          const result = fn();
-          if (typeof result !== 'number' || !isFinite(result)) {
-            throw new Error('Calculation resulted in undefined or non-finite number');
-          }
+          const result = evaluateSafeMathExpression(expr);
           return {
             success: true,
             data: { result, expression: expr },
@@ -634,7 +622,7 @@ class ToolRegistryService {
     this.register({
       name: 'generate_image',
       displayName: 'AI Image Generator',
-      description: 'Generate or edit images from a text prompt using Gemini image generation models (gemini-3.1-flash-lite-image / gemini-nano-banana-2.1).',
+      description: 'Generate or edit high-quality images from a text prompt using Gemini Nano Banana 3 (gemini-nano-banana-3 / gemini-3.1-flash-lite-image).',
       category: 'web',
       riskLevel: 'safe',
       parameters: {

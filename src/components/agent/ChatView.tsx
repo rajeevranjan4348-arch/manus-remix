@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
+import { emitRobotLifecycleEvent } from '@/lib/robotStateMachine';
 import { 
   Mic, 
   Globe, 
@@ -38,6 +39,7 @@ import {
   useComposerAttachments,
 } from '@/hooks/useComposerAttachments';
 import { StudyModeHeader } from '../study/StudyModeHeader';
+import { sanitizeAssistantResponse } from '@/lib/responseSanitizer';
 import { StudySourcePickerModal } from '../study/StudySourcePickerModal';
 import {
   toggleConnectorEnabledOnBackend,
@@ -45,7 +47,6 @@ import {
   useEnabledConnectors,
   type ActiveConnector,
 } from '@/lib/activeConnectors';
-import { resolveResponseModelBadge } from '@/lib/modelCatalog';
 import {
   buildIsolatedStudyMessagePayload,
   createInitialToolStates,
@@ -100,7 +101,7 @@ import { SourceCitations, parseSourcesFromMarkdown, resolveMessageSourcesAndQuer
 import { WeatherWidgetCard } from './WeatherWidgetCard';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { extractWeatherQuery, fetchWeatherByCity, WeatherData } from '@/lib/weatherService';
-import { executeOpenUrl, executeDeviceCommand, VoiceCommandResult } from '@/lib/voiceCommands';
+import { executeAndLogVoiceCommand, VoiceCommandResult } from '@/lib/voiceCommands';
 import { WorkspaceToolCard } from '../workspace/WorkspaceToolCard';
 import { GoogleSheetsDataGridCard } from '../workspace/GoogleSheetsDataGridCard';
 import { GmailRecentEmailsCard } from '../workspace/GmailRecentEmailsCard';
@@ -111,6 +112,7 @@ import { fetchWorkspaceContextSummary } from '@/lib/workspaceContextService';
 import { Step } from '@/hooks/useAgentTask';
 import { AgentActivityEvent } from '@/lib/agentActivityTracker';
 import { MemoryUpdatedIndicator } from './MemoryUpdatedIndicator';
+import { TaskSuccessCheckmark } from './TaskSuccessCheckmark';
 import { gsap } from 'gsap';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -880,6 +882,101 @@ export function shouldShowAiTypingIndicator({
   return false;
 }
 
+export const TYPING_INDICATOR_MIN_VISIBLE_MS = 500;
+
+export function computeRemainingTypingDebounceMs(
+  shownAtMs: number | null,
+  nowMs: number,
+  minVisibleMs: number = TYPING_INDICATOR_MIN_VISIBLE_MS
+): number {
+  if (shownAtMs === null || minVisibleMs <= 0) return 0;
+  const elapsed = Math.max(0, nowMs - shownAtMs);
+  return Math.max(0, minVisibleMs - elapsed);
+}
+
+/**
+ * Keeps the AI typing indicator visible for at least `minVisibleMs` (default 500ms)
+ * once activated so ultra-fast or abruptly ended streams never cause jarring UI flickers.
+ */
+export function useDebouncedTypingIndicator(
+  isActive: boolean,
+  minVisibleMs: number = TYPING_INDICATOR_MIN_VISIBLE_MS,
+  resetKey?: string | null
+): boolean {
+  const [debouncedVisible, setDebouncedVisible] = React.useState<boolean>(isActive);
+  const shownAtRef = React.useRef<number | null>(isActive ? Date.now() : null);
+  const hideTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevResetKeyRef = React.useRef<string | null | undefined>(resetKey);
+
+  React.useEffect(() => {
+    const clearPendingTimer = () => {
+      if (hideTimerRef.current !== null) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+
+    const prevResetKey = prevResetKeyRef.current;
+    const switchedToDifferentSession = Boolean(prevResetKey) && prevResetKey !== resetKey;
+    prevResetKeyRef.current = resetKey;
+
+    if (switchedToDifferentSession && !isActive) {
+      clearPendingTimer();
+      shownAtRef.current = null;
+      setDebouncedVisible(false);
+      return;
+    }
+
+    if (isActive) {
+      const wasPendingHide = hideTimerRef.current !== null;
+      clearPendingTimer();
+      if (shownAtRef.current === null || wasPendingHide) {
+        shownAtRef.current = Date.now();
+      }
+      setDebouncedVisible(true);
+      return;
+    }
+
+    if (shownAtRef.current === null) {
+      setDebouncedVisible(false);
+      return;
+    }
+
+    const remainingMs = computeRemainingTypingDebounceMs(
+      shownAtRef.current,
+      Date.now(),
+      minVisibleMs
+    );
+
+    if (remainingMs <= 0) {
+      clearPendingTimer();
+      shownAtRef.current = null;
+      setDebouncedVisible(false);
+      return;
+    }
+
+    clearPendingTimer();
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      shownAtRef.current = null;
+      setDebouncedVisible(false);
+    }, remainingMs);
+
+    return clearPendingTimer;
+  }, [isActive, minVisibleMs, resetKey]);
+
+  React.useEffect(() => {
+    return () => {
+      if (hideTimerRef.current !== null) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  return isActive || debouncedVisible;
+}
+
 const COMPLEX_REASONING_PROMPT_RE =
   /\[think\s+harder|\b(multi[\s-]?step|step[\s-]by[\s-]step|analyze|analysis|compare|architecture|debug|explain\s+why|algorithm|implement|design\s+system|prove|strategy|trade[\s-]?offs?|evaluate|investigate|refactor|optimize|derive|research)\b/i;
 
@@ -1457,10 +1554,49 @@ export function ChatView({
     setInput(restored);
   }, []);
 
-  // Robot reactions are owned by the centralized lifecycle bridge
-  // (src/lib/robot/robotEventBridge.ts). This view deliberately does not
-  // dispatch visual states from render state, which previously caused the
-  // celebration to replay on every step update and while loading history.
+  const [showTaskSuccessBadge, setShowTaskSuccessBadge] = useState(false);
+  const prevTaskStatusRef = useRef<string>(status);
+
+  // Granular robot reaction sync with task status and active execution step (unified state machine)
+  useEffect(() => {
+    const prevStatus = prevTaskStatusRef.current;
+    prevTaskStatusRef.current = status;
+
+    if (status === 'error') {
+      setShowTaskSuccessBadge(false);
+      emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Task error' });
+      return;
+    }
+
+    if (status === 'completed') {
+      const shouldCelebrate = prevStatus === 'running' || isLoading;
+      if (shouldCelebrate) {
+        setShowTaskSuccessBadge(true);
+      }
+      const badgeTimer = shouldCelebrate
+        ? setTimeout(() => {
+            setShowTaskSuccessBadge(false);
+          }, 3400)
+        : null;
+      return () => {
+        if (badgeTimer) clearTimeout(badgeTimer);
+      };
+    }
+
+    if (status === 'running' || isLoading) {
+      setShowTaskSuccessBadge(false);
+      const runningStep = steps.find(s => s.status === 'running');
+      if (runningStep) {
+        const label = runningStep.label.toLowerCase();
+        if (label.includes('search') || label.includes('fetch') || label.includes('research') || label.includes('url')) {
+          emitRobotLifecycleEvent({ type: 'SEARCH_STARTED', detail: runningStep.label });
+        } else if (label.includes('code') || label.includes('data') || label.includes('chart') || label.includes('building') || label.includes('execut') || label.includes('script')) {
+          emitRobotLifecycleEvent({ type: 'TOOL_STARTED', detail: runningStep.label });
+        }
+      }
+      return;
+    }
+  }, [status, isLoading, steps]);
   const [isDrivePickerOpen, setIsDrivePickerOpen] = useState(false);
   const [composerMenuNav, setComposerMenuNav] = useState(INITIAL_COMPOSER_MENU_NAV_STATE);
   const isPlusMenuOpen = composerMenuNav.current === 'plus_menu';
@@ -1627,12 +1763,14 @@ export function ChatView({
   const handleApproveTool = async () => {
     if (!pendingApproval) return;
     try {
-      if (pendingApproval.action === 'open_url' || pendingApproval.action === 'search') {
-        if (pendingApproval.url) executeOpenUrl(pendingApproval.url);
+      const execResult = await executeAndLogVoiceCommand(pendingApproval, {
+        source: 'approval',
+      });
+      if (execResult.success) {
+        toast.success(`Executed: ${pendingApproval.targetName}`);
       } else {
-        await executeDeviceCommand(pendingApproval);
+        toast.error(execResult.message || 'Failed to execute command');
       }
-      toast.success(`Executed: ${pendingApproval.targetName}`);
     } catch {
       toast.error('Failed to execute command');
     } finally {
@@ -2352,7 +2490,7 @@ export function ChatView({
         '\n'
       );
     }
-    return text.trim();
+    return sanitizeAssistantResponse(text).trim();
   };
 
   // Per-message parsed payload cache so completed messages never re-run regex/source extraction on input keystrokes or scroll events
@@ -2611,7 +2749,8 @@ export function ChatView({
       const msgKey = msg.id || `msg-${index}`;
       const isCompleted = Boolean(completedTypewriters[msgKey]);
       const isLatestAssistant = index === displayMessages.length - 1 || (index === displayMessages.length - 2 && displayMessages[displayMessages.length - 1]?.role !== 'assistant');
-      const shouldAnimate = !isCompleted && isLatestAssistant;
+      const isStreamingAssistant = isStreamingResponse && isLatestAssistant;
+      const shouldAnimate = (!isCompleted && isLatestAssistant) || isStreamingAssistant;
 
       if (cleanedContent && !thoughtDurationsRef.current[msgKey]) {
         const elapsedSec = Math.max(0.8, Math.min(24, (Date.now() - thinkingStartRef.current) / 1000));
@@ -2625,7 +2764,6 @@ export function ChatView({
 
       const assistantBubbleKey = `assistant:${msgKey}`;
       const assistantSpringState = resolveBubbleSpringState(settledBubbleIdsRef.current, assistantBubbleKey);
-      const isStreamingAssistant = isStreamingResponse && isLatestAssistant;
       const enableAiPartStagger = isStreamingAssistant || assistantSpringState === 'enter';
 
       let nextAiPartIndex = 0;
@@ -2647,6 +2785,7 @@ export function ChatView({
           data-message="assistant"
           data-bubble-spring={assistantSpringState}
           data-ai-streaming-stagger={enableAiPartStagger ? 'active' : 'settled'}
+          data-streaming-state={isStreamingAssistant || shouldAnimate ? 'streaming' : 'settled'}
           data-grouped-with-prev={isGroupedWithPrev ? 'true' : 'false'}
           data-grouped-with-next={isGroupedWithNext ? 'true' : 'false'}
           data-group-position={groupMeta?.groupPosition ?? 0}
@@ -2670,36 +2809,27 @@ export function ChatView({
         >
           <div
             className={cn(
-              "chat-bubble-hover-assistant flex-1 min-w-0 -mx-2.5 px-2.5 -my-1 rounded-2xl",
+              "chat-bubble-hover-assistant flex-1 min-w-0 -mx-2.5 px-2.5 -my-1 rounded-2xl caret-transparent",
               isTightContinuation ? "space-y-1.5 pt-0.5 pb-1" : "space-y-2 py-1"
             )}
           >
-            {showAvatar && (() => {
-              const badgeInfo = resolveResponseModelBadge(
-                msg.executionMetadata || msg.metadata?.responseModel
-              );
-              return (
-                <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ManusLogo
-                      showBadge={true}
-                      badgeLabel={badgeInfo.label}
-                      badgeTitle={badgeInfo.title}
-                    />
-                    {relativeTimeLabel && (
-                      <time
-                        data-testid="message-relative-timestamp"
-                        dateTime={isoTimestamp}
-                        title={exactTimeTitle}
-                        className="text-[10.5px] leading-none text-muted-foreground/65 select-none whitespace-nowrap"
-                      >
-                        {relativeTimeLabel}
-                      </time>
-                    )}
-                  </div>
+            {showAvatar && (
+              <div {...partStagger('header', 'flex items-center justify-between gap-3')}>
+                <div className="flex items-center gap-2 min-w-0">
+                  <ManusLogo showBadge={false} />
+                  {relativeTimeLabel && (
+                    <time
+                      data-testid="message-relative-timestamp"
+                      dateTime={isoTimestamp}
+                      title={exactTimeTitle}
+                      className="text-[10.5px] leading-none text-muted-foreground/65 select-none whitespace-nowrap"
+                    >
+                      {relativeTimeLabel}
+                    </time>
+                  )}
                 </div>
-              );
-            })()}
+              </div>
+            )}
 
             {cleanedContent ? (
               <>
@@ -2715,6 +2845,7 @@ export function ChatView({
                         content={writingDetection.writingContent}
                         title={writingDetection.title}
                         animateTypewriter={shouldAnimate}
+                        isStreaming={isStreamingAssistant}
                         onTypewriterComplete={() => handleTypewriterComplete(msgKey)}
                         onTypewriterTick={isLatestAssistant ? handleTypewriterTick : () => {}}
                       />
@@ -2951,7 +3082,7 @@ export function ChatView({
             )}
 
             {cleanedContent ? (
-              <div {...partStagger('action-bar')}>
+              <div {...partStagger('action-bar', isCompleted && isLatestAssistant ? 'chat-stream-settle-reveal' : undefined)}>
                 <ConversationActionBar 
                   content={cleanedContent}
                   messageId={msgKey}
@@ -3056,13 +3187,18 @@ export function ChatView({
           className="w-full flex items-center justify-between p-3 hover:bg-manus-soft/60 dark:hover:bg-white/[0.04] transition-colors text-left cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className={cn(
-              "flex items-center justify-center w-5 h-5 rounded-full border shrink-0 transition-colors",
-              isCompleted ? "bg-[#000000] border-[#000000] text-[#FFFFFF] dark:bg-[#FFFFFF] dark:border-[#FFFFFF] dark:text-[#000000]" : 
-              isRunning ? "border-[#000000] dark:border-[#FFFFFF] border-t-transparent animate-spin" : "border-[#E0E0E0] dark:border-[#333333] text-[#777777]"
-            )}>
-              {isCompleted && <Check size={12} />}
-            </div>
+            {isCompleted ? (
+              <TaskSuccessCheckmark
+                size="sm"
+                showRing={true}
+                testId={`step-success-${step.id}`}
+              />
+            ) : (
+              <div className={cn(
+                "flex items-center justify-center w-5 h-5 rounded-full border shrink-0 transition-colors",
+                isRunning ? "border-[#000000] dark:border-[#FFFFFF] border-t-transparent animate-spin" : "border-[#E0E0E0] dark:border-[#333333] text-[#777777]"
+              )} />
+            )}
             <span className={cn(
               "text-sm font-medium truncate",
               isCompleted || isRunning ? "text-foreground" : "text-muted-foreground"
@@ -3147,6 +3283,13 @@ export function ChatView({
     });
   }, [displayMessages, isAssistantWorking, prompt]);
 
+  const isTypingIndicatorActive = isAssistantWorking || isStreamingResponse;
+  const showDebouncedTypingIndicator = useDebouncedTypingIndicator(
+    isTypingIndicatorActive,
+    TYPING_INDICATOR_MIN_VISIBLE_MS,
+    taskId
+  );
+
   /* The rendered message list is memoised so that typing in the composer — or
      any other unrelated state change — does not rebuild and re-render every
      message bubble in the conversation. */
@@ -3197,6 +3340,30 @@ export function ChatView({
 
     return (
       <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 space-y-2 pb-48 sm:pb-52 pt-1">
+        <AnimatePresence>
+          {showTaskSuccessBadge && status === 'completed' && !shouldShowThinkingIndicator && (
+            <motion.div
+              key="task-completion-celebration"
+              data-testid="task-completion-celebration"
+              role="status"
+              aria-live="polite"
+              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 26, mass: 0.8 }}
+              className="flex justify-start py-1"
+            >
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#E5E5E5] dark:border-white/[0.12] bg-[#FFFFFF]/90 dark:bg-[#141414]/90 backdrop-blur-xs shadow-xs">
+                <TaskSuccessCheckmark
+                  size="sm"
+                  label="Task completed"
+                  showRing={true}
+                  testId="task-completion-checkmark"
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {shouldShowThinkingIndicator ? (
           <div
             data-testid="chat-thinking-indicator"
@@ -3227,7 +3394,7 @@ export function ChatView({
               </div>
             </div>
           </div>
-        ) : (isAssistantWorking || isStreamingResponse) ? (
+        ) : showDebouncedTypingIndicator ? (
           <div
             data-testid="chat-ai-typing-indicator"
             role="status"
@@ -3354,6 +3521,7 @@ export function ChatView({
   const virtuosoContext = React.useMemo(() => ({
     isAssistantWorking,
     isStreamingResponse,
+    showDebouncedTypingIndicator,
     status,
     result,
     chartData,
@@ -3362,6 +3530,7 @@ export function ChatView({
   }), [
     isAssistantWorking,
     isStreamingResponse,
+    showDebouncedTypingIndicator,
     status,
     result,
     chartData,

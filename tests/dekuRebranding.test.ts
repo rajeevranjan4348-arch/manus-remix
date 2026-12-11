@@ -64,7 +64,8 @@ describe('Global Rebranding Verification — Manus AI → Deku AI', () => {
     const settingsSrc = readText('src/components/settings/SettingsModal.tsx');
     expect(settingsSrc).toContain('Deku AI Workspace');
     expect(settingsSrc).toContain('MODEL_CATALOG');
-    expect(catalogSrc).toContain('Faux 100%');
+    expect(catalogSrc).toContain('Overdrive');
+    expect(catalogSrc).not.toContain('Faux 100%');
   });
 
   it('exports chat sessions with Deku AI branding', () => {

@@ -15,6 +15,16 @@ import {
   isDiagramCodeLanguage,
   parseStatusBadgesFromLine,
 } from './PremiumResponseVisuals';
+import { normalizeMarkdownForRender } from '@/lib/markdownNormalizer';
+import { sanitizeAssistantResponse } from '@/lib/responseSanitizer';
+import {
+  advanceTypewriterIndex,
+  computeTypewriterFrameStep,
+  getInitialTypewriterLength,
+  getPunctuationPauseMs,
+  shouldCompleteTypewriter,
+} from '@/lib/typewriterStream';
+import { resolveStreamCadenceState, type StreamCadenceState } from '@/lib/springPhysics';
 
 interface MarkdownStreamingContextValue {
   isStreaming: boolean;
@@ -555,6 +565,7 @@ export function computeTypingSequenceState(options: {
   displayedLength: number;
   animateTypewriter: boolean;
   inLeadIn?: boolean;
+  isStreaming?: boolean;
   prefersReducedMotion?: boolean;
 }): TypingSequenceState {
   const {
@@ -562,11 +573,12 @@ export function computeTypingSequenceState(options: {
     displayedLength,
     animateTypewriter,
     inLeadIn = false,
+    isStreaming = false,
     prefersReducedMotion = false,
   } = options;
 
   const safeTotal = Math.max(0, totalLength);
-  if (!animateTypewriter || prefersReducedMotion || safeTotal === 0) {
+  if (prefersReducedMotion || (!animateTypewriter && !isStreaming) || (safeTotal === 0 && !isStreaming)) {
     return {
       phase: 'settled',
       visibleLength: safeTotal,
@@ -585,7 +597,7 @@ export function computeTypingSequenceState(options: {
     };
   }
 
-  if (clampedDisplayed < safeTotal) {
+  if (clampedDisplayed < safeTotal || isStreaming) {
     return {
       phase: 'typing',
       visibleLength: clampedDisplayed,
@@ -638,23 +650,38 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         return match;
       });
     }
-    return normalizeFenceFilenames(working);
+    return normalizeFenceFilenames(sanitizeAssistantResponse(working) || working);
   }, [content]);
 
   // Statically memoize plugins so remark unified pipeline is never rebuilt across frames
   const remarkPlugins = useMemo(() => [remarkGfm], []);
 
-  const [displayedLength, setDisplayedLength] = useState(() => 
-    animateTypewriter ? Math.min(8, processedContent.length) : processedContent.length
+  const [displayedLength, setDisplayedLength] = useState(() =>
+    getInitialTypewriterLength(processedContent, animateTypewriter)
   );
   const displayedLengthRef = useRef(displayedLength);
   displayedLengthRef.current = displayedLength;
 
-  const [isTyping, setIsTyping] = useState(animateTypewriter && processedContent.length > 0);
+  const [isTyping, setIsTyping] = useState(
+    (animateTypewriter || isStreaming) && processedContent.length > 0
+  );
   const [inLeadIn, setInLeadIn] = useState(animateTypewriter && processedContent.length > 0);
+  const [inPunctuationPause, setInPunctuationPause] = useState(false);
+  const [justSettled, setJustSettled] = useState(false);
   const animationRef = useRef<number | null>(null);
   const leadInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTickRef = useRef<number>(0);
+  const carryRef = useRef<number>(0);
+  const pauseRemainingRef = useRef<number>(0);
+  const hasCompletedRef = useRef<boolean>(false);
+  const wasActivelyStreamingRef = useRef<boolean>(Boolean(animateTypewriter || isStreaming));
+  const processedContentRef = useRef<string>(processedContent);
+  processedContentRef.current = processedContent;
+  const isStreamingRef = useRef<boolean>(Boolean(isStreaming));
+  isStreamingRef.current = Boolean(isStreaming);
+  const animateTypewriterRef = useRef<boolean>(Boolean(animateTypewriter));
+  animateTypewriterRef.current = Boolean(animateTypewriter);
   const onCompleteRef = useRef(onTypewriterComplete);
   const onTickRef = useRef(onTypewriterTick);
 
@@ -665,6 +692,33 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   useEffect(() => {
     onTickRef.current = onTypewriterTick;
   }, [onTypewriterTick]);
+
+  // Reset completion latch when a new stream or animation starts
+  useEffect(() => {
+    if (isStreaming || animateTypewriter) {
+      hasCompletedRef.current = false;
+      wasActivelyStreamingRef.current = true;
+      setJustSettled(false);
+    }
+  }, [isStreaming, animateTypewriter]);
+
+  // Cancel any active RAF or timers only on unmount so incoming SSE chunks never drop animation frames
+  useEffect(() => {
+    return () => {
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+      }
+      if (leadInTimerRef.current) {
+        clearTimeout(leadInTimerRef.current);
+        leadInTimerRef.current = null;
+      }
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Brief subtle lead-in pulse (~150ms) when typewriter starts so responses morph from typing dots into text
   useEffect(() => {
@@ -698,11 +752,17 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         clearTimeout(leadInTimerRef.current);
         leadInTimerRef.current = null;
       }
+      carryRef.current = 0;
+      pauseRemainingRef.current = 0;
+      setInPunctuationPause(false);
       setInLeadIn(false);
       displayedLengthRef.current = processedContent.length;
       setDisplayedLength(processedContent.length);
       setIsTyping(false);
-      onCompleteRef.current?.();
+      if (!isStreaming && !hasCompletedRef.current) {
+        hasCompletedRef.current = true;
+        onCompleteRef.current?.();
+      }
     }
   };
 
@@ -716,12 +776,22 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         perfMode === 'ultra-lite');
 
     if (!animateTypewriter || prefersReducedMotion) {
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+      }
+      carryRef.current = 0;
+      pauseRemainingRef.current = 0;
+      setInPunctuationPause(false);
       setInLeadIn(false);
       displayedLengthRef.current = processedContent.length;
       setDisplayedLength(processedContent.length);
-      if (isTyping || animateTypewriter) {
+      if (isTyping || (animateTypewriter && !isStreaming)) {
         setIsTyping(false);
-        onCompleteRef.current?.();
+        if (!isStreaming && !hasCompletedRef.current) {
+          hasCompletedRef.current = true;
+          onCompleteRef.current?.();
+        }
       }
       return;
     }
@@ -732,49 +802,128 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     }
 
     if (displayedLengthRef.current >= processedContent.length) {
-      setIsTyping(false);
       setInLeadIn(false);
-      if (animateTypewriter && !isStreaming && processedContent.length > 0) {
-        onCompleteRef.current?.();
+      setInPunctuationPause(false);
+      if (
+        shouldCompleteTypewriter({
+          animateTypewriter,
+          isStreaming,
+          displayedLength: displayedLengthRef.current,
+          totalLength: processedContent.length,
+          prefersReducedMotion,
+        })
+      ) {
+        setIsTyping(false);
+        if (!hasCompletedRef.current) {
+          hasCompletedRef.current = true;
+          onCompleteRef.current?.();
+        }
+      } else {
+        // Still waiting for incoming SSE chunks — pause RAF loop until new text arrives
+        setIsTyping(false);
       }
       return;
     }
 
     setIsTyping(true);
 
-    const animate = (timestamp: number) => {
-      if (!lastTickRef.current) lastTickRef.current = timestamp;
-      const elapsed = timestamp - lastTickRef.current;
+    // Frame-continuous RAF: if a frame loop is already running, let it smoothly consume
+    // the updated `processedContentRef.current` on the very next vsync without dropping a frame.
+    if (animationRef.current !== null) {
+      return;
+    }
 
-      // Velocity-adaptive 60/120fps cadence: advances every ~16ms with proportional catch-up
-      // so streamed text glides smoothly without choppy jumps or parser thrashing.
-      if (elapsed >= 16) {
+    lastTickRef.current = 0;
+
+    const animate = (timestamp: number) => {
+      if (!lastTickRef.current) {
         lastTickRef.current = timestamp;
-        const prev = displayedLengthRef.current;
-        const remaining = processedContent.length - prev;
-        if (remaining <= 0) {
-          animationRef.current = null;
-          setIsTyping(false);
-          setInLeadIn(false);
+        animationRef.current = requestAnimationFrame(animate);
+        return;
+      }
+
+      const elapsed = timestamp - lastTickRef.current;
+      lastTickRef.current = timestamp;
+
+      const latestContent = processedContentRef.current;
+      const latestIsStreaming = isStreamingRef.current;
+      const latestAnimate = animateTypewriterRef.current;
+      const prev = displayedLengthRef.current;
+      const remaining = latestContent.length - prev;
+
+      if (remaining <= 0) {
+        animationRef.current = null;
+        setIsTyping(false);
+        setInLeadIn(false);
+        setInPunctuationPause(false);
+        if (
+          shouldCompleteTypewriter({
+            animateTypewriter: latestAnimate,
+            isStreaming: latestIsStreaming,
+            displayedLength: prev,
+            totalLength: latestContent.length,
+          }) &&
+          !hasCompletedRef.current
+        ) {
+          hasCompletedRef.current = true;
           onCompleteRef.current?.();
-          return;
         }
-        const adaptiveStep = Math.max(3, Math.min(36, Math.ceil(remaining * 0.14) + Math.floor(elapsed / 5)));
-        const next = Math.min(prev + adaptiveStep, processedContent.length);
+        return;
+      }
+
+      const step = computeTypewriterFrameStep({
+        remaining,
+        elapsedMs: elapsed,
+        isStreaming: latestIsStreaming,
+        lastChar: prev > 0 ? latestContent[prev - 1] : undefined,
+        nextChar: latestContent[prev],
+        carry: carryRef.current,
+        pauseRemainingMs: pauseRemainingRef.current,
+      });
+
+      carryRef.current = step.nextCarry;
+      pauseRemainingRef.current = step.nextPauseRemainingMs;
+      setInPunctuationPause(step.charsToAdvance === 0 && step.nextPauseRemainingMs > 0);
+
+      if (step.charsToAdvance > 0) {
+        const next = advanceTypewriterIndex(latestContent, prev, step.charsToAdvance);
         displayedLengthRef.current = next;
         setDisplayedLength(next);
         onTickRef.current?.();
 
-        if (next >= processedContent.length) {
+        const remainingAfter = latestContent.length - next;
+        if (remainingAfter > 0) {
+          const nextPauseMs = getPunctuationPauseMs(
+            latestContent[next - 1],
+            latestContent[next],
+            remainingAfter
+          );
+          pauseRemainingRef.current = nextPauseMs;
+          setInPunctuationPause(nextPauseMs > 0);
+        } else {
+          pauseRemainingRef.current = 0;
+          carryRef.current = 0;
           animationRef.current = null;
           setIsTyping(false);
           setInLeadIn(false);
-          onCompleteRef.current?.();
+          setInPunctuationPause(false);
+          if (
+            shouldCompleteTypewriter({
+              animateTypewriter: latestAnimate,
+              isStreaming: latestIsStreaming,
+              displayedLength: next,
+              totalLength: latestContent.length,
+            }) &&
+            !hasCompletedRef.current
+          ) {
+            hasCompletedRef.current = true;
+            onCompleteRef.current?.();
+          }
           return;
         }
       }
 
-      if (displayedLengthRef.current < processedContent.length) {
+      if (displayedLengthRef.current < processedContentRef.current.length) {
         animationRef.current = requestAnimationFrame(animate);
       } else {
         animationRef.current = null;
@@ -782,29 +931,32 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     };
 
     animationRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = null;
-      }
-    };
   }, [processedContent, animateTypewriter, isStreaming]);
 
-  // Trigger completion effect when typewriter animation completes
+  // Trigger completion effect ONLY once streaming has finished and all buffered characters are revealed
   useEffect(() => {
-    if (animateTypewriter && displayedLength >= processedContent.length && isTyping) {
+    if (
+      shouldCompleteTypewriter({
+        animateTypewriter,
+        isStreaming,
+        displayedLength,
+        totalLength: processedContent.length,
+      }) &&
+      !hasCompletedRef.current
+    ) {
       setIsTyping(false);
       setInLeadIn(false);
+      hasCompletedRef.current = true;
       onCompleteRef.current?.();
     }
-  }, [animateTypewriter, displayedLength, processedContent.length, isTyping]);
+  }, [animateTypewriter, isStreaming, displayedLength, processedContent.length]);
 
   const sequenceState = computeTypingSequenceState({
     totalLength: processedContent.length,
     displayedLength,
     animateTypewriter,
     inLeadIn,
+    isStreaming,
   });
 
   const snappedVisibleLength = animateTypewriter
@@ -815,9 +967,51 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     ? processedContent.slice(0, snappedVisibleLength)
     : processedContent;
 
-  const isActivelyStreaming = isTyping || Boolean(isStreaming);
+  const isActivelyStreaming =
+    (isTyping && snappedVisibleLength < processedContent.length) || Boolean(isStreaming);
+  const remainingChars = Math.max(0, processedContent.length - snappedVisibleLength);
+  const streamCadence: StreamCadenceState = resolveStreamCadenceState({
+    isActivelyStreaming,
+    remainingChars,
+    isInPunctuationPause: inPunctuationPause,
+  });
+
+  // Trigger a brief, calm spring-settle micro-interaction right as streaming transitions to complete
+  useEffect(() => {
+    if (isActivelyStreaming) {
+      wasActivelyStreamingRef.current = true;
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      setJustSettled(false);
+      return;
+    }
+    if (wasActivelyStreamingRef.current && processedContent.length > 0) {
+      wasActivelyStreamingRef.current = false;
+      setJustSettled(true);
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = setTimeout(() => {
+        setJustSettled(false);
+        settleTimerRef.current = null;
+      }, 380);
+    }
+  }, [isActivelyStreaming, processedContent.length]);
+
   const codeStreamState = useMemo(
     () => detectStreamingCodeBlockState(visibleContent, isActivelyStreaming),
+    [visibleContent, isActivelyStreaming]
+  );
+  const showStreamingCaret =
+    isActivelyStreaming &&
+    !codeStreamState.isGeneratingCodeBlock &&
+    snappedVisibleLength > 0 &&
+    (Boolean(isStreaming) || snappedVisibleLength < processedContent.length);
+
+  const renderedMarkdown = useMemo(
+    () => normalizeMarkdownForRender(visibleContent, { isStreaming: isActivelyStreaming }),
     [visibleContent, isActivelyStreaming]
   );
 
@@ -832,12 +1026,19 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
   return (
     <MarkdownStreamingContext.Provider value={streamingContextValue}>
-      <div 
+      <div
         data-typing-phase={isActivelyStreaming && sequenceState.phase === 'settled' ? 'typing' : sequenceState.phase}
+        data-typewriter-active={isActivelyStreaming ? 'true' : 'false'}
+        data-stream-cadence={streamCadence}
+        data-stream-just-settled={justSettled ? 'true' : 'false'}
         data-code-streaming={codeStreamState.isGeneratingCodeBlock ? 'true' : 'false'}
         className={cn(
-          "manus-markdown relative select-text w-full min-w-0",
-          isActivelyStreaming ? "manus-markdown-typing" : "manus-markdown-settled",
+          "manus-markdown relative select-text caret-transparent w-full min-w-0",
+          isActivelyStreaming
+            ? "manus-markdown-typing"
+            : justSettled
+              ? "manus-markdown-settled manus-markdown-stream-complete"
+              : "manus-markdown-settled",
           isTyping && "cursor-pointer",
           className
         )}
@@ -863,11 +1064,19 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           components={MARKDOWN_COMPONENTS}
           urlTransform={safeMarkdownUrlTransform}
         >
-          {visibleContent}
+          {renderedMarkdown}
         </ReactMarkdown>
-        {isActivelyStreaming && !codeStreamState.isGeneratingCodeBlock && (
-          <span className="inline-flex items-center gap-1.5 align-baseline ml-1" aria-hidden="true">
-            <span className="ultra-smooth-caret" />
+        {showStreamingCaret && (
+          <span
+            data-stream-cadence={streamCadence}
+            className="manus-stream-caret-group inline-flex items-center gap-1.5 align-baseline ml-1"
+            aria-hidden="true"
+          >
+            <span
+              data-testid="typewriter-cursor"
+              data-stream-cadence={streamCadence}
+              className="ultra-smooth-caret"
+            />
             <span className="manus-typing-dots-wave opacity-75">
               <span />
               <span />

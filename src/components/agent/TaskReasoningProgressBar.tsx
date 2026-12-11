@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, AlertCircle, Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, AlertCircle, Loader2 } from 'lucide-react';
 import type { Step } from '@/hooks/useAgentTask';
 import { cn } from '@/lib/utils';
+import { TaskSuccessCheckmark } from './TaskSuccessCheckmark';
 
 export interface ReasoningProgressMetrics {
   isVisible: boolean;
@@ -192,10 +193,10 @@ export function TaskReasoningProgressBar({
               aria-hidden="true"
             />
           ) : metrics.isCompleted ? (
-            <Check
-              size={14}
-              className="shrink-0 text-[#000000] dark:text-[#FFFFFF]"
-              aria-hidden="true"
+            <TaskSuccessCheckmark
+              size="xs"
+              showRing={true}
+              testId="task-reasoning-success-checkmark"
             />
           ) : (
             <Loader2

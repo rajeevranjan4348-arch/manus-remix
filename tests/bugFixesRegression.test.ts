@@ -90,7 +90,8 @@ describe('Deku AI Confirmed Bug Fixes Regression Suite', () => {
         actualModel: 'gemini-3.1-pro-preview',
         fallbackUsed: false,
       });
-      expect(badge.label).toBe('Faux 100%');
+      expect(badge.label).toBe('Overdrive');
+      expect(badge.label).not.toMatch(/faux|%/i);
     });
 
     it('falls back to active selected model badge when executionMetadata is absent', () => {

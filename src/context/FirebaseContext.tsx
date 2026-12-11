@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   auth,
@@ -24,6 +24,11 @@ import {
   setCachedAccessToken,
 } from '@/lib/workspaceAuth';
 import { clearInMemoryGuestSessionToken } from '@/lib/firebaseAuthorization';
+import {
+  authErrorMessage,
+  createAuthSubmitGuard,
+  type PendingAuthAction,
+} from '@/lib/authUi';
 import { syncUserProfile } from '@/lib/firestoreService';
 import { syncUserToCloudSql } from '@/lib/cloudSqlClient';
 import { toast } from 'sonner';
@@ -33,6 +38,8 @@ interface FirebaseContextType {
   loading: boolean;
   authReady: boolean;
   isAuthenticated: boolean;
+  isAuthenticating: boolean;
+  pendingAuthAction: PendingAuthAction;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string, rememberMe: boolean) => Promise<void>;
   createAccount: (email: string, password: string, displayName: string, rememberMe: boolean) => Promise<void>;
@@ -49,6 +56,8 @@ const FirebaseContext = createContext<FirebaseContextType>({
   loading: true,
   authReady: false,
   isAuthenticated: false,
+  isAuthenticating: false,
+  pendingAuthAction: null,
   signInWithGoogle: async () => {},
   signInWithEmail: async () => {},
   createAccount: async () => {},
@@ -81,6 +90,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const initialSnapshot = getSingletonAuthSnapshot();
   const [user, setUser] = useState<FirebaseUser | null>(initialSnapshot.user);
   const [loading, setLoading] = useState<boolean>(!initialSnapshot.initialized);
+  const [pendingAuthAction, setPendingAuthAction] = useState<PendingAuthAction>(null);
+  const authSubmitGuardRef = useRef<ReturnType<typeof createAuthSubmitGuard> | null>(null);
+  if (!authSubmitGuardRef.current) {
+    authSubmitGuardRef.current = createAuthSubmitGuard(setPendingAuthAction);
+  }
 
   useEffect(() => {
     let isSubscribed = true;
@@ -164,78 +178,100 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleSignInWithGoogle = async () => {
-    const loggedUser = await signInWithGoogle();
-    if (loggedUser) {
-      markSingletonAuthResolved(loggedUser);
-      setUser(loggedUser);
-      const oauthToken = getInMemoryGoogleOAuthToken();
-      if (oauthToken) {
-        setCachedAccessToken(oauthToken, { source: 'google_oauth' });
+    await authSubmitGuardRef.current!.run('google', async () => {
+      try {
+        const loggedUser = await signInWithGoogle();
+        if (loggedUser) {
+          markSingletonAuthResolved(loggedUser);
+          setUser(loggedUser);
+          const oauthToken = getInMemoryGoogleOAuthToken();
+          if (oauthToken) {
+            setCachedAccessToken(oauthToken, { source: 'google_oauth' });
+          }
+          syncVerifiedUser(loggedUser);
+          toast.success(`Welcome${loggedUser.displayName ? `, ${loggedUser.displayName}` : ''}!`);
+        }
+      } catch (error) {
+        console.warn('[Firebase Auth] Google sign-in notice:', (error as any)?.code || 'google-sign-in-error');
+        toast.error(authErrorMessage(error, 'google'));
       }
-      syncVerifiedUser(loggedUser);
-      toast.success(`Welcome${loggedUser.displayName ? `, ${loggedUser.displayName}` : ''}!`);
-    }
+    });
   };
 
   const handleSignInWithEmail = async (email: string, password: string, rememberMe: boolean) => {
-    const loggedUser = await signInWithEmail(email, password, rememberMe);
-    markSingletonAuthResolved(loggedUser);
-    setUser(loggedUser);
-    syncVerifiedUser(loggedUser);
+    await authSubmitGuardRef.current!.run('sign-in', async () => {
+      const loggedUser = await signInWithEmail(email, password, rememberMe);
+      markSingletonAuthResolved(loggedUser);
+      setUser(loggedUser);
+      syncVerifiedUser(loggedUser);
+    });
   };
 
   const handleCreateAccount = async (email: string, password: string, displayName: string, rememberMe: boolean) => {
-    const newUser = await createEmailAccount(email, password, displayName, rememberMe);
-    markSingletonAuthResolved(newUser);
-    setUser(newUser);
+    await authSubmitGuardRef.current!.run('sign-up', async () => {
+      const newUser = await createEmailAccount(email, password, displayName, rememberMe);
+      markSingletonAuthResolved(newUser);
+      setUser(newUser);
+    });
   };
 
   const handleSendPasswordReset = async (email: string) => {
-    await requestPasswordReset(email);
+    await authSubmitGuardRef.current!.run('reset', async () => {
+      await requestPasswordReset(email);
+    });
   };
 
   const handleResendVerification = async () => {
-    if (!auth.currentUser) throw new Error('Sign in again to request a verification email.');
-    await resendEmailVerification(auth.currentUser);
+    await authSubmitGuardRef.current!.run('verify', async () => {
+      if (!auth.currentUser) throw new Error('Sign in again to request a verification email.');
+      await resendEmailVerification(auth.currentUser);
+    });
   };
 
   const handleRefreshVerification = async (): Promise<boolean> => {
-    const refreshedUser = await refreshCurrentUser();
-    markSingletonAuthResolved(refreshedUser);
-    setUser(refreshedUser);
-    if (refreshedUser?.emailVerified) {
-      syncVerifiedUser(refreshedUser);
-      return true;
-    }
-    return false;
+    const result = await authSubmitGuardRef.current!.run('verify', async () => {
+      const refreshedUser = await refreshCurrentUser();
+      markSingletonAuthResolved(refreshedUser);
+      setUser(refreshedUser);
+      if (refreshedUser?.emailVerified) {
+        syncVerifiedUser(refreshedUser);
+        return true;
+      }
+      return false;
+    });
+    return Boolean(result.value);
   };
 
   const handleSignInAsGuest = async () => {
-    try {
-      await setRememberMePersistence(true);
-      const guestUser = await signInAnonymouslyUser();
-      if (!guestUser) throw new Error('Firebase anonymous sign-in is unavailable.');
-      markSingletonAuthResolved(guestUser);
-      setUser(guestUser);
-      toast.success('Signed in as Guest');
-    } catch (error) {
-      console.warn('[Firebase Auth] Guest sign-in notice:', (error as any)?.code || 'guest-sign-in-error');
-      toast.error('Guest sign-in is unavailable. Please use an account.');
-    }
+    await authSubmitGuardRef.current!.run('guest', async () => {
+      try {
+        await setRememberMePersistence(true);
+        const guestUser = await signInAnonymouslyUser();
+        if (!guestUser) throw new Error('Firebase anonymous sign-in is unavailable.');
+        markSingletonAuthResolved(guestUser);
+        setUser(guestUser);
+        toast.success('Signed in as Guest');
+      } catch (error) {
+        console.warn('[Firebase Auth] Guest sign-in notice:', (error as any)?.code || 'guest-sign-in-error');
+        toast.error(authErrorMessage(error, 'guest'));
+      }
+    });
   };
 
   const handleSignOut = async () => {
-    try {
-      clearWorkspaceAccessTokenOnly();
-      clearInMemoryGuestSessionToken();
-      await signOutUser();
-      markSingletonAuthResolved(null);
-      setUser(null);
-      toast.success('Signed out successfully');
-    } catch (error) {
-      console.warn('[Firebase Auth] Sign-out notice:', (error as any)?.code || 'sign-out-error');
-      toast.error('Failed to sign out. Please try again.');
-    }
+    await authSubmitGuardRef.current!.run('sign-out', async () => {
+      try {
+        clearWorkspaceAccessTokenOnly();
+        clearInMemoryGuestSessionToken();
+        await signOutUser();
+        markSingletonAuthResolved(null);
+        setUser(null);
+        toast.success('Signed out successfully');
+      } catch (error) {
+        console.warn('[Firebase Auth] Sign-out notice:', (error as any)?.code || 'sign-out-error');
+        toast.error(authErrorMessage(error, 'sign-out'));
+      }
+    });
   };
 
   const getIdToken = async (forceRefresh = false): Promise<string | null> => {
@@ -243,6 +279,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const isAuthenticated = Boolean(user && (user.isAnonymous || user.emailVerified !== false));
+  const isAuthenticating = pendingAuthAction !== null;
 
   return (
     <FirebaseContext.Provider
@@ -251,6 +288,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         loading,
         authReady: !loading,
         isAuthenticated,
+        isAuthenticating,
+        pendingAuthAction,
         signInWithGoogle: handleSignInWithGoogle,
         signInWithEmail: handleSignInWithEmail,
         createAccount: handleCreateAccount,

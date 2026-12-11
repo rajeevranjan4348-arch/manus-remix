@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Check, Sparkles, Zap, Brain, Cpu, Layers, FileText, FileCode, Braces } from 'lucide-react';
 import { ChevronDown, PanelLeft, Settings as Settings2, SquarePen, MoreVertical, History } from 'pulsoicon-react';
-import { RobotHead } from 'robot-heads';
+import { DekuRobotCompanion } from '@/components/robot/DekuRobotCompanion';
+import { useDekuRobot } from '@/hooks/useDekuRobot';
 import { toast } from 'sonner';
 import { getSettings } from '@/lib/settingsStore';
 import { MODEL_CATALOG, useSelectedModel, type ModelIconKey } from '@/lib/modelCatalog';
@@ -21,8 +22,6 @@ import {
   preloadSettingsModal,
 } from '@/lib/instantPreload';
 import { createActionTapGuard } from '@/lib/touchOptimization';
-import { useRobotSnapshot } from '@/hooks/useRobotLifecycle';
-import { getTopbarStatusText } from '@/lib/robot/greeting';
 
 interface TopbarProps {
   onToggleSidebar?: () => void;
@@ -53,8 +52,13 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
   const { modelId: selectedModel, model: currentModel, selectModel } = useSelectedModel();
   const [isOpen, setIsOpen] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
+  const dekuRobot = useDekuRobot();
   const [robotSettings, setRobotSettings] = useState(() => getSettings());
   const [isHappyExpression, setIsHappyExpression] = useState(false);
+  const [liveRobotState, setLiveRobotState] = useState<string | null>(null);
+  const [ambientRobotState, setAmbientRobotState] = useState<RobotHeadState>('idle');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationText, setGenerationText] = useState('Deku is typing...');
   const dropdownRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const robotTapGuardRef = useRef(createActionTapGuard(400));
@@ -69,10 +73,23 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
     };
   }, []);
 
-  const robotSnapshot = useRobotSnapshot();
-  // Idle is left to the renderer's native blinking/eye-tracking. Cycling fake
-  // thinking/searching states while nothing is happening misrepresented the app.
-  const ambientRobotState: RobotHeadState = 'idle';
+  useEffect(() => {
+    if (robotSettings.robotPaused) return;
+    let stepIndex = 0;
+    let timerId: number;
+
+    const scheduleNextExpression = () => {
+      const currentStep = AMBIENT_ROBOT_EXPRESSION_SEQUENCE[stepIndex];
+      setAmbientRobotState(currentStep.state);
+      timerId = window.setTimeout(() => {
+        stepIndex = (stepIndex + 1) % AMBIENT_ROBOT_EXPRESSION_SEQUENCE.length;
+        scheduleNextExpression();
+      }, currentStep.durationMs);
+    };
+
+    scheduleNextExpression();
+    return () => window.clearTimeout(timerId);
+  }, [robotSettings.robotPaused]);
 
   useEffect(() => {
     function handlePointerOutside(event: PointerEvent) {
@@ -100,9 +117,37 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
     const handleSettingsUpdate = (e: any) => {
       setRobotSettings(e.detail || getSettings());
     };
+    const handleRobotStateChange = (e: any) => {
+      if (e.detail) {
+        setLiveRobotState(e.detail);
+        const state = e.detail;
+        if (['thinking', 'working', 'searching', 'speaking', 'generating'].includes(state)) {
+          setIsGenerating(true);
+          if (state === 'searching') setGenerationText('Searching...');
+          else if (state === 'working') setGenerationText('Building...');
+          else setGenerationText('Deku is typing...');
+        } else {
+          // Every non-busy state (idle, happy, error, listening, sleeping) has to
+          // clear the indicator. Listing only a subset left it on screen for the
+          // whole dictation session.
+          setIsGenerating(false);
+        }
+      }
+    };
+    const handleGeneratingEvent = (e: any) => {
+      if (e.detail) {
+        setIsGenerating(Boolean(e.detail.isGenerating));
+        if (e.detail.text) setGenerationText(e.detail.text);
+      }
+    };
+
     window.addEventListener('manus_settings_updated', handleSettingsUpdate);
+    window.addEventListener('manus_robot_state_change', handleRobotStateChange);
+    window.addEventListener('manus_agent_generating', handleGeneratingEvent);
     return () => {
       window.removeEventListener('manus_settings_updated', handleSettingsUpdate);
+      window.removeEventListener('manus_robot_state_change', handleRobotStateChange);
+      window.removeEventListener('manus_agent_generating', handleGeneratingEvent);
     };
   }, []);
 
@@ -193,7 +238,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
           </button>
 
           {/* Subtle Typing Indicator Chip */}
-          {robotSnapshot.phase !== 'IDLE' && robotSnapshot.phase !== 'SUCCESS' && robotSnapshot.phase !== 'ERROR' && robotSnapshot.phase !== 'CANCELLED' && robotSnapshot.phase !== 'WELCOME' && (
+          {isGenerating && (
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] rounded-full text-xs font-medium animate-in fade-in zoom-in-95 duration-200 shadow-xs shrink-0">
               <span className="flex items-center gap-1 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce [animation-delay:-0.3s]" />
@@ -201,7 +246,7 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce" />
               </span>
               <span className="text-[11.5px] font-semibold tracking-tight whitespace-nowrap">
-                {getTopbarStatusText(robotSnapshot.phase)}
+                {generationText}
               </span>
             </div>
           )}
@@ -273,18 +318,33 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
           >
             <div className="transform transition-transform duration-200 group-hover:scale-110 active:scale-95 flex items-center justify-center">
               {(() => {
-                const activeTopbarState: RobotHeadState = isHappyExpression
-                  ? 'happy'
-                  : (robotSnapshot.visual as RobotHeadState) || 'idle';
+                const isMachineActive =
+                  dekuRobot.snapshot.state !== 'IDLE' && dekuRobot.snapshot.state !== 'WELCOME';
+                const activeTopbarState: RobotHeadState = isMachineActive
+                  ? dekuRobot.snapshot.headState
+                  : isHappyExpression
+                    ? 'happy'
+                    : liveRobotState && liveRobotState !== 'idle'
+                      ? (liveRobotState as RobotHeadState)
+                      : robotSettings.robotState && robotSettings.robotState !== 'idle'
+                        ? (robotSettings.robotState as RobotHeadState)
+                        : ambientRobotState || 'idle';
                 return (
-                  <RobotHead
-                    state={activeTopbarState}
-                    shape={(robotSettings.robotShape as any) || 'rectangle'}
-                    size={50}
-                    paused={Boolean(robotSettings.robotPaused)}
-                    data-robot-state={activeTopbarState}
-                    className={robotSettings.robotPaused ? '' : 'manus-hero-robot-breathe'}
-                  />
+                  <div data-robot-state={activeTopbarState} className="inline-flex items-center justify-center">
+                    <DekuRobotCompanion
+                      variant="topbar"
+                      lifecycleState={dekuRobot.snapshot.state}
+                      expression={dekuRobot.snapshot.expression}
+                      headState={activeTopbarState}
+                      shape={(robotSettings.robotShape as any) || 'rectangle'}
+                      size={50}
+                      paused={Boolean(robotSettings.robotPaused)}
+                      dataRobotState={activeTopbarState}
+                      robotClassName={robotSettings.robotPaused ? '' : 'manus-hero-robot-breathe'}
+                      statusText={dekuRobot.statusText}
+                      celebrationKey={dekuRobot.snapshot.lastCompletedRequestId || dekuRobot.snapshot.transitionCount}
+                    />
+                  </div>
                 );
               })()}
             </div>

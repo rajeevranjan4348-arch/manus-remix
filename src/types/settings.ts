@@ -5,6 +5,16 @@ export type AppLanguage = 'en' | 'hi' | 'es' | 'fr' | 'de' | 'ja' | 'zh';
 export type ResponseTone = 'balanced' | 'concise' | 'professional' | 'creative' | 'academic';
 export type VoicePersona = 'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer' | 'marcus' | 'tintin' | 'guy';
 
+export interface VoiceCommandHistoryEntry {
+  id: string;
+  transcript: string;
+  action: string;
+  targetName: string;
+  url?: string;
+  executedAt: string;
+  source?: 'voice_input' | 'voice_call' | 'approval' | 'prompt';
+}
+
 export interface UserSettings {
   // General
   theme: AppTheme;
@@ -55,6 +65,7 @@ export interface UserSettings {
   autoSubmitVoiceAfterSilence?: boolean; // Automatically submit speech to AI if user remains silent for > 7s
   autoSubmitSilenceDelay?: number; // Inactivity delay in seconds (default: 7)
   videoSearchSilenceTimeout?: number; // Automatically stop video search listening mode after N seconds of silence (default: 5)
+  voiceCommandHistory?: VoiceCommandHistoryEntry[]; // Last 5 successful voice commands for user review
 
   // Security, Authorization & Permissions
   toolApprovalPolicy?: 'ask_all' | 'ask_sensitive' | 'auto_approve';

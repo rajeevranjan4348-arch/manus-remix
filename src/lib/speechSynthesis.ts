@@ -7,6 +7,7 @@
 
 import { getSettings } from '@/lib/settingsStore';
 import { emitRobotEvent } from '@/hooks/useRobotStateController';
+import { robotVoiceSync } from '@/lib/robotVoiceSync';
 import { detectTextLanguageCode } from '@/lib/voiceTranslationEngine';
 
 export interface SpeakOptions {
@@ -332,20 +333,27 @@ export function speakCleanHumanVoice(text: string, options: SpeakOptions = {}): 
   }
 
   utterance.onstart = () => {
+    robotVoiceSync.startSpeaking();
     emitRobotEvent('VOICE_PLAYBACK_STARTED');
     options.onStart?.();
   };
 
+  utterance.onboundary = (event: SpeechSynthesisEvent) => {
+    robotVoiceSync.pulseSpeechBoundary(event?.charLength || 4);
+  };
+
   utterance.onend = () => {
+    robotVoiceSync.stopSpeaking();
     emitRobotEvent('VOICE_PLAYBACK_ENDED');
     options.onEnd?.();
   };
 
   utterance.onerror = (e) => {
-    const cancelled = e.error === 'interrupted' || e.error === 'canceled';
-    emitRobotEvent((cancelled ? 'VOICE_PLAYBACK_ENDED' : 'VOICE_PLAYBACK_FAILED') as any);
+    robotVoiceSync.stopSpeaking();
+    emitRobotEvent('VOICE_PLAYBACK_ENDED');
+    if (e.error !== 'interrupted' && e.error !== 'canceled') emitRobotEvent('TASK_FAILED');
     // Only fire if not an intentional cancel
-    if (!cancelled) {
+    if (e.error !== 'interrupted' && e.error !== 'canceled') {
       options.onError?.(e);
     } else {
       options.onEnd?.();
@@ -360,6 +368,7 @@ export function speakCleanHumanVoice(text: string, options: SpeakOptions = {}): 
  * Immediately cancels any running speech synthesis
  */
 export function stopCleanSpeech(): void {
+  robotVoiceSync.stopSpeaking();
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
     emitRobotEvent('VOICE_PLAYBACK_ENDED');

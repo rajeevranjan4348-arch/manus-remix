@@ -19,6 +19,7 @@ import {
 import { toast } from 'sonner';
 import { useBlinkAuth } from '@blinkdotnew/react';
 import { UiverseGeneratingLoader } from '@/components/ui/UiverseGeneratingLoader';
+import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 import { useFirebase } from '@/context/FirebaseContext';
 import { cn } from '@/lib/utils';
 import { saveLibraryItem } from '@/lib/libraryStore';
@@ -557,17 +558,32 @@ export function ImageStudioPage() {
     toast.success('Saved to Library');
   };
 
-  const handleDeleteCreation = async (item: StudioGeneratedImage) => {
-    const removed = await deleteUserGeneratedImage(ownerId, item.id);
-    if (removed) {
-      if (activeResult?.id === item.id) {
-        setActiveResult(null);
+  const [pendingDeleteCreation, setPendingDeleteCreation] = useState<StudioGeneratedImage | null>(null);
+  const [isDeletingCreation, setIsDeletingCreation] = useState(false);
+
+  const handleDeleteCreation = (item: StudioGeneratedImage) => {
+    setPendingDeleteCreation(item);
+  };
+
+  const confirmDeleteCreation = async () => {
+    if (!pendingDeleteCreation) return;
+    const item = pendingDeleteCreation;
+    setIsDeletingCreation(true);
+    try {
+      const removed = await deleteUserGeneratedImage(ownerId, item.id);
+      if (removed) {
+        if (activeResult?.id === item.id) {
+          setActiveResult(null);
+        }
+        if (lightboxImage?.id === item.id) {
+          setLightboxImage(null);
+        }
+        triggerLightHaptic(8);
+        toast.success('Image removed from Image Studio');
       }
-      if (lightboxImage?.id === item.id) {
-        setLightboxImage(null);
-      }
-      triggerLightHaptic(8);
-      toast.success('Image removed from Image Studio');
+      setPendingDeleteCreation(null);
+    } finally {
+      setIsDeletingCreation(false);
     }
   };
 
@@ -1219,6 +1235,16 @@ export function ImageStudioPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteCreation)}
+        title="Delete image?"
+        itemName={pendingDeleteCreation?.displayPrompt?.slice(0, 60)}
+        isDeleting={isDeletingCreation}
+        onCancel={() => setPendingDeleteCreation(null)}
+        onConfirm={confirmDeleteCreation}
+        testId="image-studio-delete-modal"
+      />
     </div>
   );
 }

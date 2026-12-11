@@ -148,6 +148,9 @@ export default async (req: Request) => {
     }));
   }
 
+  let groundedSummary = '';
+  const searchQueries = new Set<string>();
+
   const geminiKey = process.env.GEMINI_API_KEY;
   if (geminiKey) {
     tasks.push((async () => {
@@ -156,14 +159,19 @@ export default async (req: Request) => {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
       const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: `Find the most relevant, accurate, up-to-date facts and sources for: ${query}`,
+        model: 'gemini-4-hydrogen',
+        contents: `Find the most relevant, accurate, up-to-date facts, recent news, and authoritative sources for: ${query}`,
         config: {
           tools: [{ googleSearch: {} }],
         },
       });
-      const text = response.text || '';
-      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const text = (response.text || '').trim();
+      if (text) groundedSummary = text.slice(0, 2000);
+      const groundingMeta = response.candidates?.[0]?.groundingMetadata;
+      for (const q of groundingMeta?.webSearchQueries || []) {
+        if (typeof q === 'string' && q.trim()) searchQueries.add(q.trim());
+      }
+      const chunks = groundingMeta?.groundingChunks || [];
       const grounded: SearchResult[] = [];
       for (const chunk of chunks) {
         const web = chunk?.web;
@@ -214,9 +222,11 @@ export default async (req: Request) => {
     {
       query,
       results,
+      ...(groundedSummary ? { groundedSummary } : {}),
+      ...(searchQueries.size > 0 ? { searchQueries: Array.from(searchQueries) } : {}),
       providers: [...new Set(results.map((item) => item.source))],
       ...(results.length === 0 && errors.length ? { warnings: errors } : {}),
     },
-    results.length ? 200 : 502
+    results.length || groundedSummary ? 200 : 502
   );
 };

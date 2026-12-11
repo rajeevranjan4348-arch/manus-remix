@@ -314,6 +314,43 @@ export function evaluateEdgeSwipeGesture(input: EdgeSwipeInput): boolean {
   return absX >= EDGE_SWIPE_CLOSE_THRESHOLD_PX || (absX >= 36 && velocityX >= EDGE_SWIPE_FLICK_VELOCITY_PX_PER_MS);
 }
 
+export interface SidebarSwipeCloseInput {
+  isDragging: boolean;
+  dragOffsetX: number;
+  drawerWidth: number;
+  velocityX: number;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  durationMs: number;
+}
+
+/**
+ * Evaluates whether an interactive horizontal drag or left-flick gesture should close
+ * the mobile navigation sidebar drawer.
+ */
+export function evaluateSidebarSwipeClose(input: SidebarSwipeCloseInput): boolean {
+  const safeDrawerWidth = Math.max(1, input.drawerWidth);
+  const absOffset = Math.abs(Math.min(0, input.dragOffsetX));
+  const dragRatio = absOffset / safeDrawerWidth;
+  const isPastCloseThreshold = input.isDragging && (dragRatio >= 0.26 || absOffset >= 72);
+  const isQuickLeftFlick = input.isDragging && input.velocityX <= -0.38 && absOffset >= 24;
+
+  return (
+    isPastCloseThreshold ||
+    isQuickLeftFlick ||
+    evaluateEdgeSwipeGesture({
+      mode: 'close',
+      startX: input.startX,
+      startY: input.startY,
+      endX: input.endX,
+      endY: input.endY,
+      durationMs: input.durationMs,
+    })
+  );
+}
+
 export interface PullToRefreshInput {
   scrollTop: number;
   deltaX: number;

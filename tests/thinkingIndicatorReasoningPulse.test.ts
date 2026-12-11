@@ -5,6 +5,8 @@ import {
   isComplexMultiStepReasoningTask,
   shouldShowChatThinkingIndicator,
   shouldShowAiTypingIndicator,
+  TYPING_INDICATOR_MIN_VISIBLE_MS,
+  computeRemainingTypingDebounceMs,
 } from '../src/components/agent/ChatView';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -169,5 +171,47 @@ describe('ChatView Thinking Indicator — Complex Multi-Step Reasoning Pulse', (
         lastMessage: { role: 'assistant', status: 'streaming', isStreaming: true },
       })
     ).toBe(false);
+  });
+
+  it('debounces the typing indicator to stay visible for at least 500ms on fast or abrupt streams', () => {
+    expect(TYPING_INDICATOR_MIN_VISIBLE_MS).toBe(500);
+
+    // Not previously shown -> no delay
+    expect(computeRemainingTypingDebounceMs(null, 1000)).toBe(0);
+
+    // Abrupt stream finishing after 80ms -> holds for remaining 420ms
+    expect(computeRemainingTypingDebounceMs(1000, 1080)).toBe(420);
+
+    // Stream finishing right at 500ms or later -> hides immediately with 0ms extra delay
+    expect(computeRemainingTypingDebounceMs(1000, 1500)).toBe(0);
+    expect(computeRemainingTypingDebounceMs(1000, 2200)).toBe(0);
+
+    // Clock skew safety (now < shownAt) -> clamps elapsed to 0 and keeps full 500ms minimum
+    expect(computeRemainingTypingDebounceMs(1500, 1400)).toBe(500);
+
+    // Verify ChatView wires useDebouncedTypingIndicator into both footer rendering and virtuosoContext
+    const chatViewSource = fs.readFileSync(path.join(ROOT, 'src/components/agent/ChatView.tsx'), 'utf8');
+    expect(chatViewSource).toContain('export function useDebouncedTypingIndicator(');
+    expect(chatViewSource).toContain('useDebouncedTypingIndicator(');
+    expect(chatViewSource).toContain('TYPING_INDICATOR_MIN_VISIBLE_MS');
+    expect(chatViewSource).toContain('showDebouncedTypingIndicator');
+    expect(chatViewSource).toMatch(/virtuosoContext[\s\S]*showDebouncedTypingIndicator/);
+  });
+
+  it('drives typing indicator animation speed and pause state via CSS variables for low-battery and power-saver modes', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
+    expect(css).toContain('--typing-indicator-speed: 1;');
+    expect(css).toContain('--typing-dot-duration: calc(1.3s * var(--typing-indicator-speed, 1));');
+    expect(css).toContain('--typing-grid-duration: calc(675ms * var(--typing-indicator-speed, 1));');
+    expect(css).toContain('--typing-indicator-play-state: running;');
+    expect(css).toContain('animation: typingBounce var(--typing-dot-duration, 1.3s) infinite ease-in-out both;');
+    expect(css).toContain('animation-play-state: var(--typing-indicator-play-state, running);');
+    expect(css).toContain('html[data-battery-low="true"]');
+    expect(css).toContain('html[data-battery-state="critical"]');
+    expect(css).toContain('--typing-indicator-play-state: paused;');
+
+    const appSource = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+    expect(appSource).toContain('document.documentElement.dataset.batteryLow');
+    expect(appSource).toContain('document.documentElement.dataset.batteryState');
   });
 });
