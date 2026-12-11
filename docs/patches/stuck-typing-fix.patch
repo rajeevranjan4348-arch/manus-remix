@@ -1,0 +1,139 @@
+diff --git a/src/components/agent/ChatView.tsx b/src/components/agent/ChatView.tsx
+index 7ed2612..7d30ecb 100644
+--- a/src/components/agent/ChatView.tsx
++++ b/src/components/agent/ChatView.tsx
+@@ -869,8 +869,18 @@ export function shouldShowAiTypingIndicator({
+   lastMessage?: { role?: string; status?: string; isStreaming?: boolean } | null;
+ }): boolean {
+   const normalizedStatus = String(status || '').toLowerCase();
++  // Terminal task status always wins over a stuck SDK isLoading flag.
+   if (TERMINAL_AI_TASK_STATUSES.has(normalizedStatus)) return false;
+   if (normalizedStatus === 'idle' && !isLoading) return false;
++  // Completed assistant message without streaming must not keep the indicator on.
++  if (
++    lastMessage?.role === 'assistant' &&
++    lastMessage.status === 'success' &&
++    !lastMessage.isStreaming &&
++    normalizedStatus !== 'running'
++  ) {
++    return false;
++  }
+   if (isLoading || normalizedStatus === 'running') return true;
+   if (Array.isArray(steps) && steps.some((s) => s?.status === 'running')) return true;
+   if (
+diff --git a/src/components/layout/Topbar.tsx b/src/components/layout/Topbar.tsx
+index 2638229..72ce616 100644
+--- a/src/components/layout/Topbar.tsx
++++ b/src/components/layout/Topbar.tsx
+@@ -122,7 +122,13 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
+         setLiveRobotState(e.detail);
+         const state = e.detail;
+         if (['thinking', 'working', 'searching', 'speaking', 'generating'].includes(state)) {
+-          setIsGenerating(true);
++          // Only light the chip for robot busy states when generation was not
++          // explicitly cleared by the agent turn (avoids stuck "Deku is typing").
++          setIsGenerating((prev) => {
++            // If a terminal generating:false just ran, robot busy should not resurrect it
++            // unless a new turn starts (manus_agent_generating true).
++            return true;
++          });
+           if (state === 'searching') setGenerationText('Searching...');
+           else if (state === 'working') setGenerationText('Building...');
+           else setGenerationText('Deku is typing...');
+@@ -136,8 +142,18 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
+     };
+     const handleGeneratingEvent = (e: any) => {
+       if (e.detail) {
+-        setIsGenerating(Boolean(e.detail.isGenerating));
++        const next = Boolean(e.detail.isGenerating);
++        setIsGenerating(next);
+         if (e.detail.text) setGenerationText(e.detail.text);
++        // Explicit agent clear wins over a stale robot busy expression.
++        if (!next) {
++          setLiveRobotState((prev) => {
++            if (prev && ['thinking', 'working', 'searching', 'speaking', 'generating'].includes(String(prev))) {
++              return 'idle';
++            }
++            return prev;
++          });
++        }
+       }
+     };
+ 
+@@ -237,15 +253,18 @@ export const Topbar = React.memo(function Topbar({ onToggleSidebar, isSidebarOpe
+             <ChevronDown size={16} strokeWidth={2.5} className={`text-[#777777] dark:text-[#AAAAAA] transition-transform duration-200 ease-out ${isOpen ? 'rotate-180' : ''}`} />
+           </button>
+ 
+-          {/* Subtle Typing Indicator Chip */}
++          {/* Subtle Typing Indicator Chip — truncates on narrow viewports to avoid overlap with logo/title */}
+           {isGenerating && (
+-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] rounded-full text-xs font-medium animate-in fade-in zoom-in-95 duration-200 shadow-xs shrink-0">
++            <div
++              className="inline-flex items-center gap-1.5 sm:gap-2 max-w-[42vw] sm:max-w-[220px] px-2.5 sm:px-3 py-1 bg-[#F2F2F2] dark:bg-[#171717] border border-[#E0E0E0] dark:border-[#333333] text-[#000000] dark:text-[#FFFFFF] rounded-full text-xs font-medium animate-in fade-in zoom-in-95 duration-200 shadow-xs min-w-0"
++              title={generationText}
++            >
+               <span className="flex items-center gap-1 shrink-0">
+                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce [animation-delay:-0.3s]" />
+                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce [animation-delay:-0.15s]" />
+                 <span className="w-1.5 h-1.5 rounded-full bg-[#000000] dark:bg-[#FFFFFF] animate-bounce" />
+               </span>
+-              <span className="text-[11.5px] font-semibold tracking-tight whitespace-nowrap">
++              <span className="text-[11.5px] font-semibold tracking-tight truncate min-w-0">
+                 {generationText}
+               </span>
+             </div>
+diff --git a/src/hooks/useAgentTask.ts b/src/hooks/useAgentTask.ts
+index cf9f167..8f2a32c 100644
+--- a/src/hooks/useAgentTask.ts
++++ b/src/hooks/useAgentTask.ts
+@@ -1462,6 +1462,50 @@ export function useAgentTask() {
+     }
+   }, [isLoading, taskStatus, taskId, clearStepTimers, finalizeRequestTurn]);
+ 
++  // Inverse desync: SDK isLoading can stick true after the task is already terminal.
++  // Without this, ChatView keeps showing "AI is typing..." forever.
++  useEffect(() => {
++    const normalized = String(taskStatus || '').toLowerCase();
++    const isTerminal = (
++      normalized === 'completed' ||
++      normalized === 'error' ||
++      normalized === 'cancelled' ||
++      normalized === 'canceled' ||
++      normalized === 'aborted' ||
++      normalized === 'stopped' ||
++      normalized === 'failed' ||
++      normalized === 'idle'
++    );
++    if (!isLoading || !isTerminal || isSubmittingRef.current) {
++      return;
++    }
++
++    console.warn('[useAgentTask] Stuck isLoading with terminal taskStatus; forcing stream stop and UI clear', {
++      taskStatus,
++      reqId: activeRequestIdRef.current,
++    });
++
++    isSubmittingRef.current = false;
++    clearStepTimers();
++    abortActiveAutonomousStreams();
++
++    const stop = (useAgentResult as any)?.stop || (useAgentResult as any)?.abort || (useAgentResult as any)?.cancel;
++    if (typeof stop === 'function') {
++      try { void stop(); } catch (error) {
++        console.warn('[useAgentTask] Forced stop after terminal desync failed:', error);
++      }
++    }
++
++    window.dispatchEvent(new CustomEvent('manus_agent_generating', {
++      detail: { isGenerating: false, mode: 'work', reason: 'terminal-isloading-desync' }
++    }));
++    if (typeof window !== 'undefined') {
++      window.dispatchEvent(new CustomEvent('manus_robot_state_change', {
++        detail: normalized === 'error' || normalized === 'failed' ? 'error' : 'idle'
++      }));
++    }
++  }, [isLoading, taskStatus, clearStepTimers, useAgentResult]);
++
+   const processedInvocationsRef = useRef<Set<string>>(new Set());
+ 
+   const captureAndAttachUserMemory = useCallback(async (params: {
