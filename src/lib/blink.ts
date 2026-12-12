@@ -623,8 +623,33 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             .toLowerCase();
 
           // 1. Direct factual, officeholder, follow-up, math, and greeting answers first
-          if (/^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|day|night))(?:\s+(?:deku|deku\s+ai|there|ai|assistant))?[!?.,\s]*$/i.test(normalizedPrompt)) {
-            fallbackText = 'Hello! How can I help you today?';
+          const pickNaturalGreetingFallback = (raw: string): string => {
+            const t = String(raw || '').toLowerCase().trim();
+            if (/\bgood\s+morning\b/.test(t)) return "Good morning! How's your day starting off?";
+            if (/\bgood\s+afternoon\b/.test(t)) return "Good afternoon! How's your day going?";
+            if (/\bgood\s+evening\b/.test(t)) return "Good evening! How's your day been?";
+            if (/\bgood\s+night\b/.test(t)) return "Good night! Hope you had a good day.";
+            if (/\bhow\s+are\s+you\b/.test(t)) return "I'm doing great, thanks for asking. What's on your mind?";
+            if (/\b(what'?s\s+up|whats\s+up|\bsup\b)\b/.test(t)) return "Not much — just ready to help. What's up with you?";
+            const options = [
+              "Hey! Good to see you. What's on your mind?",
+              "Hi there! How's it going?",
+              "Hello! What are we working on today?",
+              "Hey there! What can I help you with?",
+            ];
+            let hash = 0;
+            for (let i = 0; i < t.length; i++) hash = (hash * 31 + t.charCodeAt(i)) | 0;
+            return options[Math.abs(hash) % options.length];
+          };
+          const greetingPrefixRe = /^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|day|night))(?:\s+(?:deku|deku\s+ai|there|ai|assistant|buddy|friend))?[!.,\s]*/i;
+          const greetingStripped = cleanPrompt.trim().replace(greetingPrefixRe, '').trim();
+          const isPureGreeting =
+            /^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|day|night))(?:\s+(?:deku|deku\s+ai|there|ai|assistant|buddy|friend))?[!?.,\s]*$/i.test(normalizedPrompt)
+            || /^(deku|deku\s+ai)[!?.,\s]*$/i.test(normalizedPrompt)
+            || (greetingPrefixRe.test(cleanPrompt.trim()) && (!greetingStripped || /^(how\s+are\s+you(\s+today)?|how'?s\s+it\s+going|what'?s\s+up|whats\s+up|sup|how\s+do\s+you\s+do|how\s+have\s+you\s+been)[!?.,\s]*$/i.test(greetingStripped)));
+
+          if (isPureGreeting) {
+            fallbackText = pickNaturalGreetingFallback(cleanPrompt);
           } else if (
             /\b(who\s+(?:is|are)\s+(?:the\s+)?(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+india|(?:current\s+|present\s+)?(?:prime\s+minister|pm)\s+of\s+india|narendra\s+modi)\b/i.test(
               normalizedPrompt
@@ -718,8 +743,11 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
             } catch {}
           }
           if (!fallbackText) {
-            if (/^(hi|hello|hey|greetings|namaste)\b/i.test(cleanPrompt)) {
-              fallbackText = 'How can I help?';
+            const isGreetingLikeStart = /^(hi|hello|hey|hiya|howdy|yo|namaste|greetings|good\s+(morning|afternoon|evening|day|night))\b/i.test(cleanPrompt.trim());
+            const strippedForGreeting = cleanPrompt.trim().replace(greetingPrefixRe, '').trim();
+            const isOnlyGreeting = isGreetingLikeStart && (!strippedForGreeting || /^(how\s+are\s+you(\s+today)?|how'?s\s+it\s+going|what'?s\s+up|whats\s+up|sup|how\s+do\s+you\s+do|how\s+have\s+you\s+been)[!?.,\s]*$/i.test(strippedForGreeting));
+            if (isOnlyGreeting) {
+              fallbackText = pickNaturalGreetingFallback(cleanPrompt);
             } else {
               const groundedFromKb = synthesizeGroundedFallbackFromContext(
                 cleanPrompt,

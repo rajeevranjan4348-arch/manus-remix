@@ -706,7 +706,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         ? formatRelevantMemoryBlock(memoryContext, isExplicitMemoryRecallQuery(query))
         : '';
       const systemInstruction = [
-        'Answer the user directly and naturally from the first sentence. Never prepend unsolicited greetings, self-introductions, filler preambles (such as "Certainly! I would be more than happy to assist you..." or "As an AI language model"), or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions, and never append repetitive closing boilerplate. Only greet when the user greets you, and only mention your name (Deku AI) if the user explicitly asks who you are.',
+        'Answer the user directly and naturally from the first sentence. Never prepend unsolicited greetings, self-introductions, filler preambles (such as "Certainly! I would be more than happy to assist you..." or "As an AI language model"), or product descriptions (such as "Hello! I am Deku AI, your independent workspace assistant.") to normal questions, and never append repetitive closing boilerplate. When the user sends a simple greeting (e.g. "Hello Deku", "Hi", "Good morning"), reply warmly and naturally in one or two short sentences — friendly, varied, and matched to the moment (never a robotic "How can I help?" one-liner). Do not force "sir" into every response, do not repeat the same greeting twice, and do not add unnecessary follow-up questions. Only greet when the user greets you, and only mention your name (Deku AI) if the user explicitly asks who you are.',
         MEMORY_BEHAVIOR_POLICY,
         formattedMemory,
       ]
@@ -918,10 +918,10 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
           <section className="min-h-full flex flex-col items-center justify-center p-6 text-center m-auto animate-in fade-in duration-300 manus-welcome-enter">
             <div className="text-[64px] mb-3 select-none manus-float-soft">🤖</div>
             <h1 className="text-[clamp(23px,5vw,32px)] font-bold tracking-tight mb-2 manus-gradient-heading">
-              How can I help you?
+              What&apos;s on your mind?
             </h1>
             <p className="text-muted-foreground text-[15px] leading-relaxed max-w-sm">
-              Ask me anything to get started.
+              Ask me anything — I&apos;m ready when you are.
             </p>
           </section>
         ) : (

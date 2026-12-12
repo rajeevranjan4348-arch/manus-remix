@@ -114,7 +114,7 @@ import { AgentActivityEvent } from '@/lib/agentActivityTracker';
 import { MemoryUpdatedIndicator } from './MemoryUpdatedIndicator';
 import { TaskSuccessCheckmark } from './TaskSuccessCheckmark';
 import { gsap } from 'gsap';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { useReducedMotion } from 'framer-motion';
 import { toast } from 'sonner';
 import {
   WORKSPACE_REDUCED_MOTION_VARIANTS,
@@ -1554,37 +1554,14 @@ export function ChatView({
     setInput(restored);
   }, []);
 
-  const [showTaskSuccessBadge, setShowTaskSuccessBadge] = useState(false);
-  const prevTaskStatusRef = useRef<string>(status);
-
   // Granular robot reaction sync with task status and active execution step (unified state machine)
   useEffect(() => {
-    const prevStatus = prevTaskStatusRef.current;
-    prevTaskStatusRef.current = status;
-
     if (status === 'error') {
-      setShowTaskSuccessBadge(false);
       emitRobotLifecycleEvent({ type: 'TASK_FAILED', detail: 'Task error' });
       return;
     }
 
-    if (status === 'completed') {
-      const shouldCelebrate = prevStatus === 'running' || isLoading;
-      if (shouldCelebrate) {
-        setShowTaskSuccessBadge(true);
-      }
-      const badgeTimer = shouldCelebrate
-        ? setTimeout(() => {
-            setShowTaskSuccessBadge(false);
-          }, 3400)
-        : null;
-      return () => {
-        if (badgeTimer) clearTimeout(badgeTimer);
-      };
-    }
-
     if (status === 'running' || isLoading) {
-      setShowTaskSuccessBadge(false);
       const runningStep = steps.find(s => s.status === 'running');
       if (runningStep) {
         const label = runningStep.label.toLowerCase();
@@ -3340,30 +3317,6 @@ export function ChatView({
 
     return (
       <div className="w-full max-w-3xl mx-auto px-4 sm:px-6 space-y-2 pb-48 sm:pb-52 pt-1">
-        <AnimatePresence>
-          {showTaskSuccessBadge && status === 'completed' && !shouldShowThinkingIndicator && (
-            <motion.div
-              key="task-completion-celebration"
-              data-testid="task-completion-celebration"
-              role="status"
-              aria-live="polite"
-              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 26, mass: 0.8 }}
-              className="flex justify-start py-1"
-            >
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[#E5E5E5] dark:border-white/[0.12] bg-[#FFFFFF]/90 dark:bg-[#141414]/90 backdrop-blur-xs shadow-xs">
-                <TaskSuccessCheckmark
-                  size="sm"
-                  label="Task completed"
-                  showRing={true}
-                  testId="task-completion-checkmark"
-                />
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
         {shouldShowThinkingIndicator ? (
           <div
             data-testid="chat-thinking-indicator"
