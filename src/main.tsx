@@ -9,7 +9,9 @@ import './manus-premium-motion.css'
 import { registerOfflineServiceWorker } from './lib/offlineServiceWorker'
 import { initBackgroundTaskSync } from './lib/backgroundTaskSync'
 import { getFirebaseAuthorizationHeader } from './lib/firebaseAuthorization'
+import { restoreAccentComboFromStorage } from './lib/accentCombos'
 
+restoreAccentComboFromStorage()
 registerOfflineServiceWorker()
 initBackgroundTaskSync()
 
