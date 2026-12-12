@@ -61,7 +61,7 @@ jobs:
           }
           `;
           if (!gradle.includes("androidx.browser:browser:1.9.0")) {
-            fs.appendFileSync(file, '\\n' + rule + '\\n');
+            fs.appendFileSync(file, '\n' + rule + '\n');
           }
           NODE
 
