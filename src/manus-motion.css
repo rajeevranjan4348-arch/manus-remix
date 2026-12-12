@@ -1785,23 +1785,88 @@ html[data-page-hidden="true"] .deku-robot-stage *::after {
   display: none !important;
 }
 
-/* ── Focused Form Container Spring Slide-In & Hover Motion (`form .form`) ── */
+/* ── Focused Form Container Spring Slide-In, Hover Motion & Animated Gradient Border Glow (`form .form`) ── */
 form .form {
+  position: relative;
+  isolation: isolate;
   transition:
     transform 220ms var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1)),
-    box-shadow 220ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1));
+    box-shadow 240ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color 240ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+}
+
+form .form::before,
+form .form::after {
+  content: "";
+  position: absolute;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background-image: linear-gradient(
+    125deg,
+    #6366f1 0%,
+    #38bdf8 26%,
+    #a855f7 52%,
+    #22d3ee 76%,
+    #6366f1 100%
+  );
+  background-size: 260% 260%;
+  background-position: 0% 50%;
+  transition:
+    opacity 260ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    filter 260ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+/* Crisp 1.5px animated gradient border ring */
+form .form::before {
+  inset: -1.5px;
+  padding: 1.5px;
+  z-index: 2;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+/* Soft luminous outer gradient glow halo */
+form .form::after {
+  inset: -3px;
+  z-index: -1;
+  filter: blur(14px);
 }
 
 @media (hover: hover) and (pointer: fine) {
   form .form:hover {
     transform: translate3d(0, -1px, 0) scale(1.012);
+    border-color: transparent;
     box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.14), 0 4px 12px -4px rgba(0, 0, 0, 0.06);
   }
 
   .dark form .form:hover {
+    border-color: transparent;
     box-shadow: 0 18px 38px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+
+  form .form:hover::before {
+    opacity: 0.95;
+  }
+
+  form .form:hover::after {
+    opacity: 0.36;
+  }
+
+  .dark form .form:hover::before {
+    opacity: 1;
+  }
+
+  .dark form .form:hover::after {
+    opacity: 0.54;
   }
 }
 
@@ -1809,6 +1874,26 @@ form .form {
   form .form {
     animation: manus-form-spring-slide-in var(--manus-sheet-enter-duration, 260ms) var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1)) backwards;
     will-change: transform, opacity;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    form .form:hover::before,
+    form .form:hover::after {
+      animation: manus-form-border-glow-flow 3.2s ease-in-out infinite alternate;
+      will-change: background-position, opacity;
+    }
+  }
+
+  @keyframes manus-form-border-glow-flow {
+    0% {
+      background-position: 0% 50%;
+    }
+    50% {
+      background-position: 100% 50%;
+    }
+    100% {
+      background-position: 0% 50%;
+    }
   }
 
   @keyframes manus-form-spring-slide-in {
@@ -1871,7 +1956,7 @@ form .form select:focus-visible {
     0 0 0 3px rgba(255, 255, 255, 0.08);
 }
 
-/* ── Submit Button: Animated Background Gradient Transition on Hover (`form .form`) ── */
+/* ── Submit Button: Animated Gradient, Scale & Shadow Transition on Hover / Focus (`form .form`) ── */
 form .form button[type="submit"],
 form .form button:not([type]),
 form .form input[type="submit"],
@@ -1885,11 +1970,21 @@ form .form .submit {
   );
   background-size: 240% 240%;
   background-position: 0% 50%;
+  transform: translate3d(0, 0, 0) scale(1);
+  box-shadow: 0 2px 8px -3px rgba(0, 0, 0, 0.14);
+  will-change: transform, box-shadow;
   transition:
     background-position 420ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
-    transform 180ms var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1)),
-    box-shadow 220ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 220ms var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1)),
+    box-shadow 240ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
     opacity var(--manus-motion-fast, 85ms) var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.dark form .form button[type="submit"],
+.dark form .form button:not([type]),
+.dark form .form input[type="submit"],
+.dark form .form .submit {
+  box-shadow: 0 2px 10px -3px rgba(0, 0, 0, 0.36);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1898,15 +1993,67 @@ form .form .submit {
   form .form input[type="submit"]:not(:disabled):hover,
   form .form .submit:not(:disabled):hover {
     background-position: 100% 50%;
-    box-shadow: 0 8px 22px -8px rgba(0, 0, 0, 0.28);
+    transform: translate3d(0, -1.5px, 0) scale(1.028);
+    box-shadow:
+      0 12px 28px -8px rgba(0, 0, 0, 0.3),
+      0 4px 10px -4px rgba(0, 0, 0, 0.14);
   }
 
   .dark form .form button[type="submit"]:not(:disabled):hover,
   .dark form .form button:not([type]):not(:disabled):hover,
   .dark form .form input[type="submit"]:not(:disabled):hover,
   .dark form .form .submit:not(:disabled):hover {
-    box-shadow: 0 8px 24px -8px rgba(255, 255, 255, 0.24);
+    box-shadow:
+      0 12px 30px -8px rgba(255, 255, 255, 0.24),
+      0 0 0 1px rgba(255, 255, 255, 0.18);
   }
+}
+
+form .form button[type="submit"]:not(:disabled):focus,
+form .form button:not([type]):not(:disabled):focus,
+form .form input[type="submit"]:not(:disabled):focus,
+form .form .submit:not(:disabled):focus,
+form .form button[type="submit"]:not(:disabled):focus-visible,
+form .form button:not([type]):not(:disabled):focus-visible,
+form .form input[type="submit"]:not(:disabled):focus-visible,
+form .form .submit:not(:disabled):focus-visible {
+  outline: none;
+  background-position: 100% 50%;
+  transform: translate3d(0, -1.5px, 0) scale(1.028);
+  box-shadow:
+    0 12px 28px -8px rgba(0, 0, 0, 0.3),
+    0 4px 10px -4px rgba(0, 0, 0, 0.14),
+    0 0 0 3px hsl(var(--ring) / 0.24);
+}
+
+.dark form .form button[type="submit"]:not(:disabled):focus,
+.dark form .form button:not([type]):not(:disabled):focus,
+.dark form .form input[type="submit"]:not(:disabled):focus,
+.dark form .form .submit:not(:disabled):focus,
+.dark form .form button[type="submit"]:not(:disabled):focus-visible,
+.dark form .form button:not([type]):not(:disabled):focus-visible,
+.dark form .form input[type="submit"]:not(:disabled):focus-visible,
+.dark form .form .submit:not(:disabled):focus-visible {
+  box-shadow:
+    0 12px 30px -8px rgba(255, 255, 255, 0.24),
+    0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 0 0 3px rgba(255, 255, 255, 0.16);
+}
+
+form .form button[type="submit"]:not(:disabled):active,
+form .form button:not([type]):not(:disabled):active,
+form .form input[type="submit"]:not(:disabled):active,
+form .form .submit:not(:disabled):active {
+  transform: translate3d(0, 0, 0) scale(0.98);
+  box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.24);
+  transition-duration: 90ms;
+}
+
+.dark form .form button[type="submit"]:not(:disabled):active,
+.dark form .form button:not([type]):not(:disabled):active,
+.dark form .form input[type="submit"]:not(:disabled):active,
+.dark form .form .submit:not(:disabled):active {
+  box-shadow: 0 3px 12px -4px rgba(255, 255, 255, 0.16);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1917,6 +2064,13 @@ form .form .submit {
     form .form .submit:not(:disabled):hover {
       animation: manus-form-submit-gradient-flow 2.4s ease-in-out infinite alternate;
     }
+  }
+
+  form .form button[type="submit"]:not(:disabled):focus-visible,
+  form .form button:not([type]):not(:disabled):focus-visible,
+  form .form input[type="submit"]:not(:disabled):focus-visible,
+  form .form .submit:not(:disabled):focus-visible {
+    animation: manus-form-submit-gradient-flow 2.4s ease-in-out infinite alternate;
   }
 
   @keyframes manus-form-submit-gradient-flow {
@@ -1936,9 +2090,226 @@ html[data-page-hidden="true"] form .form .submit {
   animation-play-state: paused !important;
 }
 
+/* ── Empty-Field Submission Error Shake Animation (`form .form`) ── */
+form .form[data-form-error="true"] {
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12);
+}
+
+.dark form .form[data-form-error="true"] {
+  border-color: rgba(248, 113, 113, 0.6);
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.16);
+}
+
+form .form [data-form-field-empty="true"] {
+  border-color: rgba(239, 68, 68, 0.68);
+  box-shadow:
+    inset 0 0 0 1px rgba(239, 68, 68, 0.25),
+    0 0 0 3px rgba(239, 68, 68, 0.1);
+}
+
+.dark form .form [data-form-field-empty="true"] {
+  border-color: rgba(248, 113, 113, 0.72);
+  box-shadow:
+    inset 0 0 0 1px rgba(248, 113, 113, 0.3),
+    0 0 0 3px rgba(248, 113, 113, 0.14);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  form .form.manus-form-error-shake {
+    animation: manus-form-error-shake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+    will-change: transform;
+  }
+
+  @keyframes manus-form-error-shake {
+    0%, 100% {
+      transform: translate3d(0, 0, 0);
+    }
+    14% {
+      transform: translate3d(-8px, 0, 0);
+    }
+    30% {
+      transform: translate3d(7px, 0, 0);
+    }
+    46% {
+      transform: translate3d(-5.5px, 0, 0);
+    }
+    62% {
+      transform: translate3d(4px, 0, 0);
+    }
+    78% {
+      transform: translate3d(-2px, 0, 0);
+    }
+    90% {
+      transform: translate3d(1px, 0, 0);
+    }
+  }
+}
+
+/* ── Custom Styled 'Remember me' Checkbox & Smooth Label Transition (`form .form`) ── */
+form .form .manus-remember-me {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0.25rem 0 0.625rem;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+form .form .manus-remember-me__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+form .form .manus-remember-me__box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  border-radius: 0.375rem;
+  border: 1.5px solid hsl(var(--border));
+  background-color: hsl(var(--background));
+  color: hsl(var(--primary-foreground));
+  transition:
+    background-color 180ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color 180ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow 180ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 200ms var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1));
+}
+
+.dark form .form .manus-remember-me__box {
+  border-color: rgba(255, 255, 255, 0.24);
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+form .form .manus-remember-me__check {
+  width: 0.7rem;
+  height: 0.7rem;
+  opacity: 0;
+  transform: scale(0.55);
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition:
+    opacity 140ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 220ms var(--manus-spring-bounce, cubic-bezier(0.34, 1.56, 0.64, 1)),
+    stroke-dashoffset 220ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+form .form .manus-remember-me__label {
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  transform: translate3d(0, 0, 0);
+  transition:
+    color 200ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform 220ms var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1)),
+    letter-spacing 200ms var(--manus-motion-ease, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  form .form .manus-remember-me:hover .manus-remember-me__box {
+    border-color: hsl(var(--foreground) / 0.45);
+    transform: scale(1.04);
+  }
+
+  form .form .manus-remember-me:hover .manus-remember-me__label {
+    color: hsl(var(--foreground));
+    transform: translate3d(1.5px, 0, 0);
+  }
+}
+
+form .form .manus-remember-me__input:focus-visible + .manus-remember-me__box {
+  border-color: hsl(var(--ring) / 0.65);
+  box-shadow: 0 0 0 3px hsl(var(--ring) / 0.14);
+}
+
+form .form .manus-remember-me__input:checked + .manus-remember-me__box {
+  background-color: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+  transform: scale(1.05);
+}
+
+form .form .manus-remember-me__input:checked + .manus-remember-me__box .manus-remember-me__check {
+  opacity: 1;
+  transform: scale(1);
+  stroke-dashoffset: 0;
+}
+
+form .form .manus-remember-me__input:checked ~ .manus-remember-me__label {
+  color: hsl(var(--foreground));
+  transform: translate3d(2px, 0, 0);
+  letter-spacing: 0.006em;
+}
+
+form .form .manus-remember-me:active .manus-remember-me__box {
+  transform: scale(0.92);
+}
+
+/* ── Submit Button: Smooth Translate-X Arrow Hover Animation (`form .form`) ── */
+form .form button[type="submit"]:has(.manus-submit-arrow),
+form .form button:not([type]):has(.manus-submit-arrow),
+form .form .submit:has(.manus-submit-arrow) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+form .form .manus-submit-arrow {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex-shrink: 0;
+}
+
+form .form button[type="submit"] .manus-submit-arrow,
+form .form button:not([type]) .manus-submit-arrow,
+form .form .submit .manus-submit-arrow,
+form .form button[type="submit"] svg,
+form .form button:not([type]) svg,
+form .form .submit svg {
+  transform: translate3d(0, 0, 0);
+  transition: transform 220ms var(--manus-spring-panel, cubic-bezier(0.22, 1.14, 0.36, 1));
+  will-change: transform;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  form .form button[type="submit"]:not(:disabled):hover .manus-submit-arrow,
+  form .form button:not([type]):not(:disabled):hover .manus-submit-arrow,
+  form .form .submit:not(:disabled):hover .manus-submit-arrow,
+  form .form button[type="submit"]:not(:disabled):hover svg,
+  form .form button:not([type]):not(:disabled):hover svg,
+  form .form .submit:not(:disabled):hover svg {
+    transform: translate3d(4px, 0, 0);
+  }
+}
+
+form .form button[type="submit"]:not(:disabled):active .manus-submit-arrow,
+form .form button:not([type]):not(:disabled):active .manus-submit-arrow,
+form .form .submit:not(:disabled):active .manus-submit-arrow,
+form .form button[type="submit"]:not(:disabled):active svg,
+form .form button:not([type]):not(:disabled):active svg,
+form .form .submit:not(:disabled):active svg {
+  transform: translate3d(6px, 0, 0);
+  transition-duration: 90ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   form .form,
-  form .form:hover {
+  form .form:hover,
+  form .form.manus-form-error-shake {
     animation: none !important;
     transition: none !important;
     opacity: 1 !important;
@@ -1952,15 +2323,77 @@ html[data-page-hidden="true"] form .form .submit {
   form .form button[type="submit"],
   form .form button:not([type]),
   form .form input[type="submit"],
-  form .form .submit {
+  form .form .submit,
+  form .form .manus-remember-me__box,
+  form .form .manus-remember-me__check,
+  form .form .manus-remember-me__label,
+  form .form .manus-submit-arrow,
+  form .form button[type="submit"] svg,
+  form .form button:not([type]) svg,
+  form .form .submit svg {
     animation: none !important;
     transition: none !important;
   }
+
+  form .form button[type="submit"],
+  form .form button:not([type]),
+  form .form input[type="submit"],
+  form .form .submit,
+  form .form button[type="submit"]:hover,
+  form .form button:not([type]):hover,
+  form .form input[type="submit"]:hover,
+  form .form .submit:hover,
+  form .form button[type="submit"]:focus,
+  form .form button:not([type]):focus,
+  form .form input[type="submit"]:focus,
+  form .form .submit:focus,
+  form .form button[type="submit"]:focus-visible,
+  form .form button:not([type]):focus-visible,
+  form .form input[type="submit"]:focus-visible,
+  form .form .submit:focus-visible,
+  form .form button[type="submit"]:active,
+  form .form button:not([type]):active,
+  form .form input[type="submit"]:active,
+  form .form .submit:active,
+  form .form .manus-remember-me:hover .manus-remember-me__label,
+  form .form .manus-remember-me__input:checked ~ .manus-remember-me__label,
+  form .form button[type="submit"]:hover .manus-submit-arrow,
+  form .form button:not([type]):hover .manus-submit-arrow,
+  form .form .submit:hover .manus-submit-arrow,
+  form .form button[type="submit"]:hover svg,
+  form .form button:not([type]):hover svg,
+  form .form .submit:hover svg {
+    transform: none !important;
+    will-change: auto !important;
+  }
+  form .form::before,
+  form .form::after,
+  form .form:hover::before,
+  form .form:hover::after {
+    animation: none !important;
+    transition: none !important;
+    will-change: auto !important;
+  }
+}
+
+html[data-page-hidden="true"] form .form::before,
+html[data-page-hidden="true"] form .form::after {
+  animation-play-state: paused !important;
 }
 
 html[data-perf-mode="saver"] form .form {
   animation-duration: 140ms;
   transition-duration: 140ms;
+}
+
+html[data-perf-mode="saver"] form .form::before,
+html[data-perf-mode="saver"] form .form::after {
+  animation: none !important;
+  transition-duration: 160ms;
+}
+
+html[data-perf-mode="saver"] form .form.manus-form-error-shake {
+  animation-duration: 280ms;
 }
 
 html[data-perf-mode="saver"] form .form button[type="submit"],
@@ -1972,7 +2405,8 @@ html[data-perf-mode="saver"] form .form .submit {
 }
 
 html[data-perf-mode="ultra-lite"] form .form,
-html[data-perf-mode="ultra-lite"] form .form:hover {
+html[data-perf-mode="ultra-lite"] form .form:hover,
+html[data-perf-mode="ultra-lite"] form .form.manus-form-error-shake {
   animation: none !important;
   transition: none !important;
   opacity: 1 !important;
@@ -1981,16 +2415,58 @@ html[data-perf-mode="ultra-lite"] form .form:hover {
   will-change: auto !important;
 }
 
+html[data-perf-mode="ultra-lite"] form .form::before,
+html[data-perf-mode="ultra-lite"] form .form::after {
+  display: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+
 html[data-perf-mode="ultra-lite"] form .form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
 html[data-perf-mode="ultra-lite"] form .form textarea,
 html[data-perf-mode="ultra-lite"] form .form select,
 html[data-perf-mode="ultra-lite"] form .form button[type="submit"],
 html[data-perf-mode="ultra-lite"] form .form button:not([type]),
 html[data-perf-mode="ultra-lite"] form .form input[type="submit"],
-html[data-perf-mode="ultra-lite"] form .form .submit {
+html[data-perf-mode="ultra-lite"] form .form .submit,
+html[data-perf-mode="ultra-lite"] form .form button[type="submit"]:hover,
+html[data-perf-mode="ultra-lite"] form .form button:not([type]):hover,
+html[data-perf-mode="ultra-lite"] form .form input[type="submit"]:hover,
+html[data-perf-mode="ultra-lite"] form .form .submit:hover,
+html[data-perf-mode="ultra-lite"] form .form button[type="submit"]:focus,
+html[data-perf-mode="ultra-lite"] form .form button:not([type]):focus,
+html[data-perf-mode="ultra-lite"] form .form input[type="submit"]:focus,
+html[data-perf-mode="ultra-lite"] form .form .submit:focus,
+html[data-perf-mode="ultra-lite"] form .form button[type="submit"]:focus-visible,
+html[data-perf-mode="ultra-lite"] form .form button:not([type]):focus-visible,
+html[data-perf-mode="ultra-lite"] form .form input[type="submit"]:focus-visible,
+html[data-perf-mode="ultra-lite"] form .form .submit:focus-visible,
+html[data-perf-mode="ultra-lite"] form .form button[type="submit"]:active,
+html[data-perf-mode="ultra-lite"] form .form button:not([type]):active,
+html[data-perf-mode="ultra-lite"] form .form input[type="submit"]:active,
+html[data-perf-mode="ultra-lite"] form .form .submit:active,
+html[data-perf-mode="ultra-lite"] form .form .manus-remember-me__box,
+html[data-perf-mode="ultra-lite"] form .form .manus-remember-me__check,
+html[data-perf-mode="ultra-lite"] form .form .manus-remember-me__label,
+html[data-perf-mode="ultra-lite"] form .form .manus-submit-arrow,
+html[data-perf-mode="ultra-lite"] form .form button[type="submit"] svg,
+html[data-perf-mode="ultra-lite"] form .form button:not([type]) svg,
+html[data-perf-mode="ultra-lite"] form .form .submit svg {
   animation: none !important;
   transition: none !important;
+  transform: none !important;
+  box-shadow: none !important;
+  will-change: auto !important;
 }
+
+html[data-perf-mode="ultra-lite"] form .form button[type="submit"]:focus-visible,
+html[data-perf-mode="ultra-lite"] form .form button:not([type]):focus-visible,
+html[data-perf-mode="ultra-lite"] form .form input[type="submit"]:focus-visible,
+html[data-perf-mode="ultra-lite"] form .form .submit:focus-visible {
+  outline: 2px solid hsl(var(--ring)) !important;
+  outline-offset: 2px;
+}
+
 
 
 

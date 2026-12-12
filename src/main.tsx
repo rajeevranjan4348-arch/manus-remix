@@ -8,12 +8,14 @@ import './manus-motion.css'
 import './manus-premium-motion.css'
 import { registerOfflineServiceWorker } from './lib/offlineServiceWorker'
 import { initBackgroundTaskSync } from './lib/backgroundTaskSync'
+import { initFormContainerEnhancer } from './lib/formContainerEnhancer'
 import { getFirebaseAuthorizationHeader } from './lib/firebaseAuthorization'
 import { restoreAccentComboFromStorage } from './lib/accentCombos'
 
 restoreAccentComboFromStorage()
 registerOfflineServiceWorker()
 initBackgroundTaskSync()
+initFormContainerEnhancer()
 
 // Ensure same-origin image-generation POST calls carry a verified Bearer token without modifying UI components
 if (typeof window !== 'undefined' && typeof window.fetch === 'function') {

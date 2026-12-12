@@ -165,6 +165,18 @@ const PAID_RASTER_MODELS = new Set([
   'gemini-3-pro-image',
 ]);
 
+const ALLOWED_REFERENCE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+]);
+
+// ~10.5 MB decoded payload cap per reference image
+const MAX_REFERENCE_IMAGE_BASE64_CHARS = 14_000_000;
+const PAID_RASTER_COOLDOWN_MS = 5 * 60_000;
+
 let paidRasterCooldownUntil = 0;
 
 /**
@@ -172,6 +184,60 @@ let paidRasterCooldownUntil = 0;
  */
 export function resetPaidImageModelCooldown(): void {
   paidRasterCooldownUntil = 0;
+}
+
+/**
+ * Validates an aspect ratio against the allowlisted Gemini aspect ratios,
+ * falling back to prompt parsing or `1:1`.
+ */
+export function sanitizeAspectRatio(
+  raw: unknown,
+  fallbackPrompt?: string
+): SupportedAspectRatio {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim() as SupportedAspectRatio;
+    if (STANDARD_ASPECT_RATIOS.has(trimmed) || EXTENDED_ASPECT_RATIOS.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  return fallbackPrompt ? parseAspectRatioFromPrompt(fallbackPrompt) : '1:1';
+}
+
+/**
+ * Validates a requested resolution (`1K`, `2K`, `4K`), falling back to prompt parsing or `1K`.
+ */
+export function sanitizeImageSize(
+  raw: unknown,
+  fallbackPrompt?: string
+): SupportedImageSize {
+  if (typeof raw === 'string') {
+    const upper = raw.trim().toUpperCase();
+    if (upper === '1K' || upper === '2K' || upper === '4K') {
+      return upper;
+    }
+  }
+  return fallbackPrompt ? parseImageSizeFromPrompt(fallbackPrompt).imageSize : '1K';
+}
+
+/**
+ * Strips active/executable markup and unsafe URL schemes from Gemini-authored SVG illustrations.
+ */
+export function sanitizeGeneratedSvg(rawSvg: string): string {
+  return String(rawSvg || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<(?:iframe|object|embed|applet|meta|base|link)[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|meta|base|link)>/gi, '')
+    .replace(/<(?:iframe|object|embed|applet|meta|base|link)[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
+    .replace(/\ssrc\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
+    .trim();
+}
+
+function normalizeReferenceMime(rawMime: string): string | null {
+  const lower = rawMime.trim().toLowerCase();
+  const normalized = lower === 'image/jpg' ? 'image/jpeg' : lower;
+  return ALLOWED_REFERENCE_IMAGE_MIMES.has(normalized) ? normalized : null;
 }
 
 /**
@@ -183,18 +249,27 @@ export function parseReferenceImageInput(input: unknown): ReferenceImagePart | n
     const trimmed = input.trim();
     const match = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
     if (!match) return null;
-    const mimeType = match[1];
+    const mimeType = normalizeReferenceMime(match[1]);
     const data = match[2].replace(/\s+/g, '');
-    return mimeType && data ? { mimeType, data } : null;
+    if (!mimeType || !data || data.length > MAX_REFERENCE_IMAGE_BASE64_CHARS) return null;
+    return { mimeType, data };
   }
   if (typeof input === 'object') {
     const candidate = input as Record<string, unknown>;
     if (typeof candidate.mimeType === 'string' && typeof candidate.data === 'string') {
-      const mimeType = candidate.mimeType.trim();
+      const mimeType = normalizeReferenceMime(candidate.mimeType);
       const rawData = candidate.data.trim();
-      if (mimeType.startsWith('image/') && rawData) {
-        const cleanedData = rawData.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
-        return cleanedData ? { mimeType, data: cleanedData } : null;
+      if (mimeType && rawData) {
+        const cleanedData = rawData
+          .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '')
+          .replace(/\s+/g, '');
+        if (
+          cleanedData &&
+          cleanedData.length <= MAX_REFERENCE_IMAGE_BASE64_CHARS &&
+          /^[A-Za-z0-9+/=]+$/.test(cleanedData)
+        ) {
+          return { mimeType, data: cleanedData };
+        }
       }
     }
   }
@@ -330,9 +405,13 @@ export function detectImageGenerationIntent(
   const generationVerbPattern =
     /\b(?:generate|create|make|draw|paint|sketch|render|illustrate|design|produce)\s+(?:me\s+)?(?:an?\s+|some\s+|the\s+)?(?:(?:realistic|photorealistic|cinematic|4k|2k|hd|high[\s-]resolution|digital|3d|anime|watercolor|oil|minimalist|futuristic|cute|beautiful|stunning|vibrant|dark|neon|custom|new|ai|transparent|png|cutout|layered|sticker|vector|studio|product|isometric)\s+)*(?:image|picture|photo|photograph|illustration|artwork|drawing|painting|sketch|portrait|wallpaper|poster|logo|icon|avatar|graphic|scene|render|visual|sticker|cutout|png)\b/i;
 
-  // 3. Direct drawing/painting start: "Draw a...", "Paint a...", "Sketch a...", "Illustrate a..."
+  // 3. Direct drawing/painting/imagining start: "Draw a...", "Paint a...", "Sketch a...", "Illustrate a...", "Imagine a..."
   const directArtStartPattern =
-    /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:an?\s+|the\s+)?[a-z0-9]/i;
+    /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:draw|paint|sketch|illustrate|imagine)\s+(?:me\s+)?(?:an?\s+|the\s+)?[a-z0-9]/i;
+
+  // 3b. Natural Hinglish creation cues: "ek sunset ki image banao", "poster banao", "photo create karo"
+  const hinglishCreatePattern =
+    /\b(?:image|picture|photo|tasveer|chitra|drawing|painting|poster|wallpaper|logo|artwork|illustration|avatar)\s+(?:banao|bana\s+do|banado|bna\s*do|create\s+karo|generate\s+karo)\b/i;
 
   // 4. Image editing intent when an image is attached or was generated in the previous turn
   const editVerbPattern =
@@ -374,6 +453,7 @@ export function detectImageGenerationIntent(
     Boolean(slashMatch) ||
     generationVerbPattern.test(text) ||
     directArtStartPattern.test(text) ||
+    hinglishCreatePattern.test(text) ||
     isEditRequest;
 
   const isImageRequest = hasExplicitCreationCue;
@@ -638,9 +718,10 @@ export function buildProceduralArtworkDataUrl(
 
 /**
  * Generates an image using the server-side `@google/genai` SDK following the `gemini-api` skill guidelines:
- * - Default model: `gemini-3.1-flash-lite-image`
- * - Upgraded model: `gemini-nano-banana-2.1` (for 1K/2K/4K high-res, extended aspect ratios, or Google Search grounding)
- * - Fallback: Gemini-authored SVG illustration via `gemini-4-hydrogen` / `gemini-3-flash-preview`, then deterministic procedural SVG.
+ * - Default paid raster model: `gemini-3.1-flash-lite-image`
+ * - Upgraded paid raster model: `gemini-nano-banana-3` (for 1K/2K/4K high-res, extended aspect ratios, or Google Search grounding)
+ * - Standard-tier Gemini vector illustration generation & editing: `gemini-4-hydrogen` / `gemini-3-flash-preview` / `gemini-3.1-flash-lite-preview`
+ * - Offline/no-key non-strict fallback: deterministic procedural SVG artwork.
  */
 export async function generateImageWithGemini(
   request: ImageGenerationRequest
@@ -651,10 +732,9 @@ export async function generateImageWithGemini(
     throw new Error('An image prompt is required.');
   }
 
-  const aspectRatio: SupportedAspectRatio =
-    request.aspectRatio || parseAspectRatioFromPrompt(cleanPrompt);
+  const aspectRatio: SupportedAspectRatio = sanitizeAspectRatio(request.aspectRatio, cleanPrompt);
   const parsedSize = parseImageSizeFromPrompt(cleanPrompt);
-  const imageSize: SupportedImageSize = request.imageSize || parsedSize.imageSize;
+  const imageSize: SupportedImageSize = sanitizeImageSize(request.imageSize, cleanPrompt);
   const parsedSourceImage = parseReferenceImageInput(request.sourceImage);
   const providedReferenceImages = Array.isArray(request.referenceImages)
     ? request.referenceImages
@@ -679,9 +759,10 @@ export async function generateImageWithGemini(
     useImageSearch: request.useImageSearch,
   });
 
-  // In fast/high-volume mode, keep the raster model attempt single-hop to minimize tail latency
+  // Short-circuit paid raster models when explicitly skipped or during active cooldown after a billing/tier rejection
+  const inPaidCooldown = Date.now() < paidRasterCooldownUntil;
   const activeRasterModels =
-    request.skipPaidModels || (speedMode === 'fast' && Date.now() < paidRasterCooldownUntil)
+    request.skipPaidModels || inPaidCooldown
       ? []
       : speedMode === 'fast'
         ? candidateModels.slice(0, 1)
@@ -706,6 +787,7 @@ export async function generateImageWithGemini(
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
+        timeout: speedMode === 'fast' ? 20_000 : 35_000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -765,6 +847,7 @@ export async function generateImageWithGemini(
             aspectRatio: effectiveAspectRatio,
             ...(supportsImageSize ? { imageSize } : {}),
           },
+          ...(request.signal ? { abortSignal: request.signal } : {}),
         };
 
         if (supportsGoogleSearch) {
@@ -836,14 +919,20 @@ export async function generateImageWithGemini(
         const errStatus = Number(err?.status || err?.statusCode || 0) || undefined;
         const errMessage = typeof err?.message === 'string' ? err.message : 'Image model request failed';
         lastModelError = { status: errStatus, message: errMessage };
-        if (
+        const isPaidTierOrBillingFailure =
           PAID_RASTER_MODELS.has(model) &&
-          (errStatus === 403 || errStatus === 429 || /permission_denied|resource_exhausted|quota|billing|paid/i.test(errMessage))
-        ) {
-          // Short-circuit paid raster models briefly so high-volume requests stay fast on free-tier keys
-          paidRasterCooldownUntil = Date.now() + 60_000;
-        }
+          (errStatus === 401 ||
+            errStatus === 403 ||
+            errStatus === 429 ||
+            /permission_denied|resource_exhausted|quota|billing|paid|not\s+found|404/i.test(errMessage));
+
         activityHandle.fail(`Model ${model} unavailable (${err?.status || err?.code || 'fallback'})`);
+
+        if (isPaidTierOrBillingFailure) {
+          // Short-circuit remaining paid raster models so standard-tier keys immediately use valid Gemini visual synthesis
+          paidRasterCooldownUntil = Date.now() + PAID_RASTER_COOLDOWN_MS;
+          break;
+        }
       }
     }
 
@@ -861,16 +950,36 @@ export async function generateImageWithGemini(
       );
     }
 
-    // Fast Free-Tier Gemini Visual Generation & Editing:
-    // Uses low-latency Gemini text/multimodal models (`gemini-3.1-flash-lite`, `gemini-4-hydrogen`)
+    // Standard-Tier Gemini Visual Generation & Editing:
+    // Uses valid low-latency Gemini text/multimodal models (`gemini-3.1-flash-lite-preview`, `gemini-4-hydrogen`, `gemini-3-flash-preview`)
     // to create or edit bespoke vector artwork directly from the prompt (and optional reference image).
     const svgModels =
       speedMode === 'fast'
-        ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
-        : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+        ? ['gemini-3.1-flash-lite-preview', 'gemini-4-hydrogen', 'gemini-3-flash-preview']
+        : ['gemini-4-hydrogen', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview'];
     const { width, height } = getDimensionsForAspectRatio(aspectRatio);
+    let lastSvgError: { status?: number; message?: string } | null = null;
     for (const svgModel of svgModels) {
-      if (request.signal?.aborted) break;
+      if (request.signal?.aborted) {
+        throw new ImageGenerationBackendError(
+          'Image generation cancelled by client',
+          'CANCELLED',
+          499,
+          true
+        );
+      }
+      const svgActivityHandle = agentActivityHub.startActivity(
+        taskId,
+        {
+          title: isEdited
+            ? `Editing visual artwork with ${svgModel}`
+            : `Generating visual artwork with ${svgModel}`,
+          description: `${cleanPrompt.slice(0, 90)} (${aspectRatio})`,
+          toolName: 'gemini_visual_svg',
+          category: 'model',
+        },
+        request.onActivity
+      );
       try {
         const svgPromptParts: any[] = [];
         let svgEditSourceHint = '';
@@ -895,54 +1004,81 @@ export async function generateImageWithGemini(
           ? `Edit and transform the provided image according to this instruction:\n"${cleanPrompt}"\n${svgEditSourceHint}\n` +
             `Output a rich, updated standalone SVG illustration (${width}x${height}, viewBox="0 0 ${width} ${height}") that preserves the subject's core layout while faithfully applying the requested edit.\n` +
             `Requirements:\n` +
-            `- Return ONLY valid raw <svg ...>...</svg> markup with no markdown code fences or explanation.\n` +
-            `- Use rich linearGradient/radialGradient definitions, crisp vector geometry, and lighting effects.`
+            `- Return ONLY valid raw <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">...</svg> markup with no markdown fences or explanation.\n` +
+            `- Use rich linearGradient/radialGradient definitions, layered shading, crisp vector geometry, depth, and atmospheric lighting.\n` +
+            `- Do NOT include any <script>, <foreignObject>, external URLs, or event handler attributes.`
           : `Create a rich, detailed, visually striking standalone SVG illustration (${width}x${height}, viewBox="0 0 ${width} ${height}") for the following image prompt:\n` +
             `"${cleanPrompt}"\n\n` +
             `Requirements:\n` +
-            `- Return ONLY valid raw <svg ...>...</svg> markup with no markdown code fences or explanation.\n` +
-            `- Use rich linearGradient/radialGradient definitions, layered shapes, lighting effects, and atmospheric details that faithfully depict the prompt.`;
+            `- Return ONLY valid raw <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">...</svg> markup with no markdown fences or explanation.\n` +
+            `- Use rich linearGradient/radialGradient definitions, multi-layered foreground/midground/background geometry, shadows, highlights, and atmospheric details that faithfully depict the prompt.\n` +
+            `- Do NOT include any <script>, <foreignObject>, external URLs, or event handler attributes.`;
 
         svgPromptParts.push({ text: svgInstruction });
+
+        const svgConfig: Record<string, any> = {
+          ...(request.signal ? { abortSignal: request.signal } : {}),
+          ...(svgModel === 'gemini-4-hydrogen' || svgModel === 'gemini-3-flash-preview'
+            ? {
+                thinkingConfig: {
+                  thinkingLevel: speedMode === 'fast' ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM,
+                  includeThoughts: false,
+                },
+              }
+            : {}),
+        };
 
         const svgResponse = await ai.models.generateContent({
           model: svgModel,
           contents: { parts: svgPromptParts },
-          config:
-            svgModel === 'gemini-4-hydrogen' && speedMode === 'fast'
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : undefined,
+          config: Object.keys(svgConfig).length > 0 ? svgConfig : undefined,
         });
-        const rawSvgText = String(svgResponse.text || '').trim();
+
+        const publicTextParts: string[] = [];
+        for (const part of svgResponse.candidates?.[0]?.content?.parts ?? []) {
+          if ((part as any)?.thought) continue;
+          if (typeof part?.text === 'string' && part.text.trim()) {
+            publicTextParts.push(part.text);
+          }
+        }
+        const rawSvgText = (publicTextParts.join('\n') || String(svgResponse.text || '')).trim();
         const svgMatch = rawSvgText.match(/<svg[\s\S]*?<\/svg>/i);
         if (svgMatch) {
-          const cleanSvg = svgMatch[0]
-            .replace(/<script[\s\S]*?<\/script>/gi, '')
-            .replace(/\son[a-z]+\s*=\s*["'][^"']*["']/gi, '');
-          const base64Svg = Buffer.from(cleanSvg, 'utf-8').toString('base64');
-          return {
-            success: true,
-            imageDataUrl: `data:image/svg+xml;base64,${base64Svg}`,
-            mimeType: 'image/svg+xml',
-            model: svgModel,
-            provider: 'Google Gemini SVG',
-            prompt: cleanPrompt,
-            aspectRatio,
-            imageSize,
-            caption: `${isEdited ? 'Edited' : 'Generated'} custom vector illustration for "${cleanPrompt}" (${aspectRatio})`,
-            isEdited,
-            operation,
-            speedMode,
-            durationMs: Date.now() - startedAt,
-          };
+          const cleanSvg = sanitizeGeneratedSvg(svgMatch[0]);
+          if (cleanSvg.startsWith('<svg') && cleanSvg.endsWith('</svg>')) {
+            const base64Svg = Buffer.from(cleanSvg, 'utf-8').toString('base64');
+            svgActivityHandle.complete(`Generated vector artwork with ${svgModel}`);
+            return {
+              success: true,
+              imageDataUrl: `data:image/svg+xml;base64,${base64Svg}`,
+              mimeType: 'image/svg+xml',
+              model: svgModel,
+              provider: 'Google Gemini SVG',
+              prompt: cleanPrompt,
+              aspectRatio,
+              imageSize,
+              caption: `${isEdited ? 'Edited' : 'Generated'} custom vector illustration for "${cleanPrompt}" (${aspectRatio})`,
+              isEdited,
+              operation,
+              speedMode,
+              durationMs: Date.now() - startedAt,
+            };
+          }
         }
-      } catch {
-        // Continue to next real Gemini model
+        svgActivityHandle.fail(`Model ${svgModel} did not return valid SVG markup; trying next model`);
+      } catch (svgErr: any) {
+        const errStatus = Number(svgErr?.status || svgErr?.statusCode || 0) || undefined;
+        const errMessage = typeof svgErr?.message === 'string' ? svgErr.message : 'Visual model request failed';
+        lastSvgError = { status: errStatus, message: errMessage };
+        svgActivityHandle.fail(`Model ${svgModel} unavailable (${errStatus || svgErr?.code || 'fallback'})`);
       }
     }
 
     if (strictRealGeneration) {
-      if (isQuota) {
+      const effectiveError = lastSvgError || lastModelError;
+      const effectiveMsg = String(effectiveError?.message || rawMsg || '');
+      const effectiveStatus = effectiveError?.status || lastModelError?.status;
+      if (effectiveStatus === 429 || /quota|rate limit|resource_exhausted|429/i.test(effectiveMsg)) {
         throw new ImageGenerationBackendError(
           'Image generation rate limit or quota reached. Please wait a moment and try again.',
           'QUOTA_EXCEEDED',
@@ -950,11 +1086,27 @@ export async function generateImageWithGemini(
           true
         );
       }
+      if (effectiveStatus === 401 || effectiveStatus === 403 || /api[\s_-]?key|permission_denied|unauthorized/i.test(effectiveMsg)) {
+        throw new ImageGenerationBackendError(
+          'Image generation could not authenticate with Gemini. Verify GEMINI_API_KEY in your server environment settings.',
+          'IMAGE_BACKEND_UNAVAILABLE',
+          403,
+          false
+        );
+      }
+      if (/safety|blocked|policy|prohibited/i.test(effectiveMsg)) {
+        throw new ImageGenerationBackendError(
+          'This prompt could not be generated due to image safety filters. Try rephrasing your description.',
+          'SAFETY_BLOCKED',
+          422,
+          false
+        );
+      }
       throw new ImageGenerationBackendError(
-        rawMsg || 'Unable to generate image from the AI backend right now. Please retry.',
+        effectiveMsg || 'Unable to generate image from the AI backend right now. Please retry.',
         'GENERATION_FAILED',
-        lastModelError?.status && lastModelError.status >= 400 && lastModelError.status < 600
-          ? lastModelError.status
+        effectiveStatus && effectiveStatus >= 400 && effectiveStatus < 600
+          ? effectiveStatus
           : 502,
         true
       );
@@ -979,7 +1131,7 @@ export async function generateImageWithGemini(
     success: true,
     imageDataUrl: procedural.imageDataUrl,
     mimeType: procedural.mimeType,
-    model: activeRasterModels[0] || 'gemini-3.1-flash-lite',
+    model: activeRasterModels[0] || 'gemini-3.1-flash-lite-preview',
     provider: 'Deku Visual Synthesizer',
     prompt: cleanPrompt,
     aspectRatio,

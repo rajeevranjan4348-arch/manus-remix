@@ -701,7 +701,14 @@ export function aspectCss(ratio: string): string {
 }
 
 export function imageFileName(mimeType: string | undefined, id: string): string {
-  const ext = mimeType && /png/i.test(mimeType) ? 'png' : mimeType && /webp/i.test(mimeType) ? 'webp' : 'jpg';
+  const ext =
+    mimeType && /svg/i.test(mimeType)
+      ? 'svg'
+      : mimeType && /png/i.test(mimeType)
+        ? 'png'
+        : mimeType && /webp/i.test(mimeType)
+          ? 'webp'
+          : 'jpg';
   return 'deku-ai-' + id.slice(0, 8) + '.' + ext;
 }
 

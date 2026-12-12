@@ -119,4 +119,47 @@ describe('AI Image Generation & Editing Feature Suite', () => {
     expect(tool).toBeDefined();
     expect(tool?.parameters.prompt.required).toBe(true);
   });
+
+  it('5. Hardened Validation, SVG Sanitization, Hinglish Intent & Download Naming', async () => {
+    const {
+      sanitizeAspectRatio,
+      sanitizeImageSize,
+      sanitizeGeneratedSvg,
+      parseReferenceImageInput,
+    } = await import('../server/imageGenerationService');
+    const { imageFileName } = await import('../src/lib/imageStudio');
+
+    expect(sanitizeAspectRatio('16:9')).toBe('16:9');
+    expect(sanitizeAspectRatio('4:1')).toBe('4:1');
+    expect(sanitizeAspectRatio('invalid-ratio', 'Create a vertical phone wallpaper')).toBe('9:16');
+    expect(sanitizeAspectRatio('99:99')).toBe('1:1');
+
+    expect(sanitizeImageSize('4k')).toBe('4K');
+    expect(sanitizeImageSize('512')).toBe('1K');
+    expect(sanitizeImageSize(undefined, 'Render a 2K landscape')).toBe('2K');
+
+    const unsafeSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><foreignObject><div>x</div></foreignObject><a href="javascript:alert(2)"><rect width="10" height="10" onclick="evil()"/></a></svg>';
+    const cleanedSvg = sanitizeGeneratedSvg(unsafeSvg);
+    expect(cleanedSvg).not.toMatch(/<script/i);
+    expect(cleanedSvg).not.toMatch(/<foreignObject/i);
+    expect(cleanedSvg).not.toMatch(/\sonload\s*=/i);
+    expect(cleanedSvg).not.toMatch(/\sonclick\s*=/i);
+    expect(cleanedSvg).not.toMatch(/javascript:/i);
+
+    expect(parseReferenceImageInput({ mimeType: 'image/png', data: 'iVBORw0KGgo=' })).toEqual({
+      mimeType: 'image/png',
+      data: 'iVBORw0KGgo=',
+    });
+    expect(parseReferenceImageInput({ mimeType: 'image/x-icon', data: 'AAAA' })).toBeNull();
+    expect(parseReferenceImageInput('data:text/html;base64,PHNjcmlwdD4=')).toBeNull();
+
+    const hinglishIntent = detectImageGenerationIntent('Ek sundar sunrise pahad ki image banao');
+    expect(hinglishIntent.isImageRequest).toBe(true);
+    const imagineIntent = detectImageGenerationIntent('Imagine a glowing bioluminescent forest at midnight');
+    expect(imagineIntent.isImageRequest).toBe(true);
+
+    expect(imageFileName('image/svg+xml', '12345678abcd')).toBe('deku-ai-12345678.svg');
+    expect(imageFileName('image/png', '12345678abcd')).toBe('deku-ai-12345678.png');
+  });
 });

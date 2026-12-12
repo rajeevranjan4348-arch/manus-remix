@@ -9,6 +9,8 @@ import {
   parseAspectRatioFromPrompt,
   parseImageSizeFromPrompt,
   parseReferenceImageInput,
+  sanitizeAspectRatio,
+  sanitizeImageSize,
   type ImageSpeedMode,
   type ImageOperationMode,
   SupportedAspectRatio,
@@ -161,14 +163,8 @@ export default async (req: Request) => {
         item?.operation === 'edit' || referenceImages.length > 0 ? 'edit' : 'create';
       return {
         prompt: (strippedText || itemPrompt).slice(0, 20_000),
-        aspectRatio:
-          typeof item?.aspectRatio === 'string' && item.aspectRatio.trim()
-            ? (item.aspectRatio.trim() as SupportedAspectRatio)
-            : parseAspectRatioFromPrompt(strippedText || itemPrompt),
-        imageSize:
-          typeof item?.imageSize === 'string' && ['1K', '2K', '4K'].includes(item.imageSize.trim().toUpperCase())
-            ? (item.imageSize.trim().toUpperCase() as SupportedImageSize)
-            : parsedSize.imageSize,
+        aspectRatio: sanitizeAspectRatio(item?.aspectRatio, strippedText || itemPrompt),
+        imageSize: sanitizeImageSize(item?.imageSize, strippedText || itemPrompt),
         model: typeof item?.model === 'string' ? item.model : undefined,
         highQuality: Boolean(item?.highQuality || parsedSize.explicitResolution),
         speedMode: resolveSpeedMode(item?.speedMode, Boolean(item?.highQuality)) || batchSpeedMode,
@@ -184,6 +180,7 @@ export default async (req: Request) => {
       requests: batchItems,
       concurrency: typeof body.concurrency === 'number' ? body.concurrency : 4,
       speedMode: batchSpeedMode,
+      signal: req.signal,
     });
 
     return secureJsonResponse(
@@ -224,16 +221,16 @@ export default async (req: Request) => {
       ...inlineRefImages,
     ].slice(0, 6);
 
-    const aspectRatio: SupportedAspectRatio =
-      typeof body.aspectRatio === 'string' && body.aspectRatio.trim()
-        ? (body.aspectRatio.trim() as SupportedAspectRatio)
-        : parseAspectRatioFromPrompt(strippedText || rawPrompt);
+    const aspectRatio: SupportedAspectRatio = sanitizeAspectRatio(
+      body.aspectRatio,
+      strippedText || rawPrompt
+    );
 
     const parsedSize = parseImageSizeFromPrompt(strippedText || rawPrompt);
-    const imageSize: SupportedImageSize =
-      typeof body.imageSize === 'string' && ['1K', '2K', '4K'].includes(body.imageSize.trim().toUpperCase())
-        ? (body.imageSize.trim().toUpperCase() as SupportedImageSize)
-        : parsedSize.imageSize;
+    const imageSize: SupportedImageSize = sanitizeImageSize(
+      body.imageSize,
+      strippedText || rawPrompt
+    );
 
     const speedMode = resolveSpeedMode(body.speedMode, Boolean(body.highQuality || parsedSize.explicitResolution));
     const isExplicitEdit = body.operation === 'edit';
@@ -251,6 +248,7 @@ export default async (req: Request) => {
       referenceImages,
       strictRealGeneration: Boolean(body.strictRealGeneration),
       taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+      signal: req.signal,
     };
 
     const result = isExplicitEdit

@@ -9,8 +9,12 @@ import {
   executeImageGenerationCapability,
   extractReferenceImagesFromContent,
   ImageGenerationBackendError,
-  parseAspectRatioFromPrompt,
   parseImageSizeFromPrompt,
+  parseReferenceImageInput,
+  sanitizeAspectRatio,
+  sanitizeImageSize,
+  type ImageOperationMode,
+  type ImageSpeedMode,
   type SupportedAspectRatio,
   type SupportedImageSize,
 } from '../../server/imageGenerationService';
@@ -85,37 +89,50 @@ async function dispatchCapability(
     case 'create_image':
     case 'image': {
       const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-      if (!rawPrompt) {
-        throw new CapabilityError('An image prompt is required.', 'INVALID_INPUT', 400, false);
+      if (!rawPrompt || rawPrompt.length > 20_000) {
+        throw new CapabilityError(
+          !rawPrompt ? 'An image prompt is required.' : 'Image prompt exceeds maximum allowed length.',
+          'INVALID_INPUT',
+          400,
+          false
+        );
       }
       const { images: inlineRefs, strippedText } = extractReferenceImagesFromContent(rawPrompt);
+      const sourceRef = parseReferenceImageInput(body.sourceImage);
       const explicitRefs = Array.isArray(body.referenceImages)
-        ? body.referenceImages.filter(
-            (img: any) =>
-              img &&
-              typeof img.data === 'string' &&
-              img.data.trim() &&
-              typeof img.mimeType === 'string' &&
-              /^image\/(png|jpeg|jpg|webp|gif)$/i.test(img.mimeType)
-          )
+        ? body.referenceImages
+            .map((img: unknown) => parseReferenceImageInput(img))
+            .filter((img: any): img is { mimeType: string; data: string } => Boolean(img))
         : [];
-      const referenceImages = [...explicitRefs, ...inlineRefs].slice(0, 6);
+      const referenceImages = [
+        ...(sourceRef ? [sourceRef] : []),
+        ...explicitRefs,
+        ...inlineRefs,
+      ].slice(0, 6);
 
-      const aspectRatio: SupportedAspectRatio =
-        typeof body.aspectRatio === 'string' && body.aspectRatio.trim()
-          ? (body.aspectRatio.trim() as SupportedAspectRatio)
-          : parseAspectRatioFromPrompt(strippedText || rawPrompt);
+      const aspectRatio: SupportedAspectRatio = sanitizeAspectRatio(
+        body.aspectRatio,
+        strippedText || rawPrompt
+      );
 
       const parsedSize = parseImageSizeFromPrompt(strippedText || rawPrompt);
-      const imageSize: SupportedImageSize =
-        typeof body.imageSize === 'string' && ['1K', '2K', '4K'].includes(body.imageSize.trim().toUpperCase())
-          ? (body.imageSize.trim().toUpperCase() as SupportedImageSize)
-          : parsedSize.imageSize;
+      const imageSize: SupportedImageSize = sanitizeImageSize(
+        body.imageSize,
+        strippedText || rawPrompt
+      );
+      const speedMode: ImageSpeedMode =
+        body.speedMode === 'fast' || body.speedMode === 'balanced' || body.speedMode === 'quality'
+          ? body.speedMode
+          : Boolean(body.highQuality || parsedSize.explicitResolution)
+            ? 'quality'
+            : 'fast';
+      const operation: ImageOperationMode =
+        body.operation === 'edit' || referenceImages.length > 0 ? 'edit' : 'create';
 
       onProgress?.({
         capabilityId: 'create_image',
         stage: 'generating',
-        label: 'Generating image with Gemini',
+        label: operation === 'edit' ? 'Editing image with Gemini' : 'Generating image with Gemini',
         detail: `Aspect ratio ${aspectRatio}${referenceImages.length ? ` • ${referenceImages.length} reference(s)` : ''}`,
         progress: 40,
         timestamp: new Date().toISOString(),
@@ -127,6 +144,8 @@ async function dispatchCapability(
         imageSize,
         model: typeof body.model === 'string' ? body.model : undefined,
         highQuality: Boolean(body.highQuality || parsedSize.explicitResolution),
+        speedMode,
+        operation,
         useGoogleSearch: Boolean(body.useGoogleSearch),
         useImageSearch: Boolean(body.useImageSearch),
         referenceImages,

@@ -433,11 +433,13 @@ export function downloadGeneratedImage(imageDataUrl: string, filenameBase = 'dek
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'deku-image';
-  const ext = imageDataUrl.includes('image/jpeg')
-    ? 'jpg'
-    : imageDataUrl.includes('image/webp')
-      ? 'webp'
-      : 'png';
+  const ext = imageDataUrl.includes('image/svg+xml')
+    ? 'svg'
+    : imageDataUrl.includes('image/jpeg')
+      ? 'jpg'
+      : imageDataUrl.includes('image/webp')
+        ? 'webp'
+        : 'png';
   const link = document.createElement('a');
   link.href = imageDataUrl;
   link.download = `${safeBase}-${Date.now()}.${ext}`;
