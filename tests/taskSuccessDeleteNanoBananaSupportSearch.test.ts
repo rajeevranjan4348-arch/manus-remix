@@ -36,7 +36,7 @@ describe('Task Success Animation, Delete Confirmation Modals, Nano Banana 3, Con
       expect(html).toContain('Task completed');
     });
 
-    it('defines smooth spring keyframes with reduced-motion safeguards and wires them into task views', () => {
+    it('defines smooth spring keyframes with reduced-motion safeguards and keeps step/progress checkmarks (no task-completed widget)', () => {
       const motionCss = readFileSync(root('src/manus-motion.css'), 'utf-8');
       expect(motionCss).toContain('@keyframes manus-task-success-spring');
       expect(motionCss).toContain('@keyframes manus-task-success-check-draw');
@@ -48,8 +48,11 @@ describe('Task Success Animation, Delete Confirmation Modals, Nano Banana 3, Con
 
       expect(progressBarSrc).toContain('TaskSuccessCheckmark');
       expect(timelineSrc).toContain('TaskSuccessCheckmark');
+      // Step-level completion indicators remain in chat; the "Task completed" celebration widget must not.
       expect(chatViewSrc).toContain('TaskSuccessCheckmark');
-      expect(chatViewSrc).toContain('task-completion-celebration');
+      expect(chatViewSrc).not.toContain('task-completion-celebration');
+      expect(chatViewSrc).not.toContain('showTaskSuccessBadge');
+      expect(chatViewSrc).not.toContain('Task completed');
     });
   });
 
