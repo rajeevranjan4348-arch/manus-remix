@@ -3,6 +3,8 @@ name: Build Android APK
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
     paths:
       - '**'
       - '!README.md'
@@ -43,6 +45,25 @@ jobs:
 
       - name: Generate Android project
         run: npx cap add android
+
+      - name: Align AndroidX Browser dependency versions
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const file = 'android/build.gradle';
+          let gradle = fs.readFileSync(file, 'utf8');
+          const rule = `
+          allprojects {
+              configurations.configureEach {
+                  resolutionStrategy.force 'androidx.browser:browser:1.9.0'
+              }
+          }
+          `;
+          if (!gradle.includes("androidx.browser:browser:1.9.0")) {
+            fs.appendFileSync(file, '\n' + rule + '\n');
+          }
+          NODE
 
       - name: Add runtime permission declarations
         shell: bash

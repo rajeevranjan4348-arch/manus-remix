@@ -25,6 +25,13 @@ jobs:
       - name: Install locked dependencies
         run: bun install
 
+      - name: Reject unresolved recovery placeholders
+        run: |
+          if grep -R -n --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git 'RECOVERY_PENDING_USE_LOCAL_FILE' src; then
+            echo 'Unresolved recovery placeholder found in application source.'
+            exit 1
+          fi
+
       - name: TypeScript validation
         run: bun run lint
 
