@@ -1,0 +1,176 @@
+/* Deku AI — premium transitions (additive only).
+   Does not change layout, colors, typography, or component structure.
+   Loaded after manus-motion.css. Honors prefers-reduced-motion and data-perf-mode. */
+
+:root {
+  --manus-premium-fast: 110ms;
+  --manus-premium-base: 180ms;
+  --manus-premium-slow: 260ms;
+  --manus-premium-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --manus-premium-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --manus-premium-soft: cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Cards, menus, dialogs — shadow/color only */
+  :where(
+    .rounded-xl,
+    .rounded-2xl,
+    .rounded-3xl,
+    [data-slot="card"],
+    [role="menu"],
+    [role="listbox"],
+    [role="dialog"],
+    .bg-card,
+    .bg-popover
+  ) {
+    transition:
+      background-color var(--manus-premium-base) var(--manus-premium-ease),
+      border-color var(--manus-premium-base) var(--manus-premium-ease),
+      box-shadow var(--manus-premium-slow) var(--manus-premium-ease-out),
+      opacity var(--manus-premium-base) var(--manus-premium-ease),
+      transform var(--manus-premium-base) var(--manus-premium-ease-out);
+  }
+
+  :where(input, textarea, select):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+    transition:
+      border-color var(--manus-premium-base) var(--manus-premium-ease),
+      box-shadow var(--manus-premium-slow) var(--manus-premium-ease-out),
+      background-color var(--manus-premium-base) var(--manus-premium-ease),
+      color var(--manus-premium-fast) var(--manus-premium-ease);
+  }
+
+  :where(nav a, aside a, [data-sidebar] button, [data-sidebar] a) {
+    transition:
+      background-color var(--manus-premium-base) var(--manus-premium-ease),
+      color var(--manus-premium-fast) var(--manus-premium-ease),
+      opacity var(--manus-premium-fast) var(--manus-premium-ease),
+      transform var(--manus-premium-fast) var(--manus-premium-ease-out);
+  }
+
+  header {
+    transition:
+      background-color var(--manus-premium-base) var(--manus-premium-ease),
+      border-color var(--manus-premium-base) var(--manus-premium-ease),
+      box-shadow var(--manus-premium-slow) var(--manus-premium-ease-out);
+  }
+
+  .manus-input-container,
+  [data-testid="chat-composer"],
+  .chat-composer {
+    transition:
+      box-shadow var(--manus-premium-slow) var(--manus-premium-ease-out),
+      border-color var(--manus-premium-base) var(--manus-premium-ease),
+      background-color var(--manus-premium-base) var(--manus-premium-ease);
+  }
+
+  img,
+  video {
+    transition: opacity var(--manus-premium-slow) var(--manus-premium-soft);
+  }
+
+  [role="tab"] {
+    transition:
+      background-color var(--manus-premium-base) var(--manus-premium-ease),
+      color var(--manus-premium-fast) var(--manus-premium-ease),
+      box-shadow var(--manus-premium-base) var(--manus-premium-ease);
+  }
+
+  .chat-typing-status,
+  .chat-typing-streaming-pill,
+  .chat-thinking-bubble {
+    transition:
+      opacity var(--manus-premium-base) var(--manus-premium-ease),
+      transform var(--manus-premium-base) var(--manus-premium-ease-out);
+  }
+
+  /* Soft enter helpers — opt-in via class/attr only */
+  [data-premium-enter="fade"],
+  .premium-view-enter {
+    animation: manus-premium-view-enter var(--manus-premium-slow) var(--manus-premium-ease-out) both;
+  }
+
+  [data-premium-enter="rise"],
+  .premium-view-rise {
+    animation: manus-premium-view-rise var(--manus-premium-slow) var(--manus-premium-ease-out) both;
+  }
+
+  @keyframes manus-premium-view-enter {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes manus-premium-view-rise {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 8px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  /* Slightly softer open for Radix menus/popovers when not already spring-driven */
+  [data-radix-menu-content],
+  [data-radix-dropdown-menu-content],
+  [data-radix-popover-content],
+  [data-radix-select-content] {
+    transition:
+      opacity var(--manus-premium-base) var(--manus-premium-ease-out),
+      transform var(--manus-premium-base) var(--manus-premium-ease-out),
+      box-shadow var(--manus-premium-slow) var(--manus-premium-ease);
+  }
+
+  /* Existing route enter class — extend duration slightly for premium feel */
+  .manus-transition-enter {
+    animation-duration: var(--manus-premium-slow);
+    animation-timing-function: var(--manus-premium-ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(
+    .rounded-xl,
+    .rounded-2xl,
+    .rounded-3xl,
+    [data-slot="card"],
+    [role="menu"],
+    [role="dialog"],
+    input,
+    textarea,
+    select,
+    header,
+    .manus-input-container,
+    img,
+    video
+  ) {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  [data-premium-enter],
+  .premium-view-enter,
+  .premium-view-rise {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+[data-perf-mode="ultra-lite"] :where(
+  .rounded-xl,
+  .rounded-2xl,
+  [data-slot="card"],
+  header,
+  .manus-input-container
+) {
+  transition-duration: 1ms !important;
+  animation: none !important;
+}
+
+[data-perf-mode="ultra-lite"] [data-premium-enter],
+[data-perf-mode="ultra-lite"] .premium-view-enter,
+[data-perf-mode="ultra-lite"] .premium-view-rise {
+  animation: none !important;
+}
