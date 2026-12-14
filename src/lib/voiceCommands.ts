@@ -791,7 +791,7 @@ function matchVoiceCommandInternal(q: string, originalCase: string): VoiceComman
 
   // 10. Native Android app launch. This runs before URL fallbacks so app commands
   // never silently become browser redirects. Supports English and Hindi phrasing.
-  const nativeAppMatch = q.match(/^(?:(?:please\\s+)?(?:open|launch|start|run)\\s+(?:the\\s+)?|(?:खोलो|खोल\\s+दो|चालू\\s+करो|ओपन\\s+करो|लॉन्च\\s+करो)\\s*)(.+)$/i);
+  const nativeAppMatch = q.match(/^(?:(?:please\\s+)?(?:open|launch|start|run)\\s+(?:the\\s+)?|(?:ओपन|लॉन्च)\\s+|(?:खोलो|खोल\\s+दो|चालू\\s+करो|ओपन\\s+करो|लॉन्च\\s+करो)\\s*)(.+)$/i) || q.match(/^(.+?)\\s+(?:खोलो|खोल\\s+दो|चालू\\s+करो)$/i);
   if (nativeAppMatch) {
     let appName = nativeAppMatch[1].trim().replace(/[.!?]+$/, '');
     appName = appName.replace(/\\s+(?:app|application)$/i, '').trim();
@@ -909,7 +909,7 @@ export async function executeDeviceCommand(cmd: VoiceCommandResult): Promise<{ s
         if (result.status === 'launched') return { success: true, message: `Opened ${result.appName}` };
         if (result.status === 'not_installed') return { success: false, message: 'This app is not installed on your device.' };
         if (result.status === 'ambiguous') return { success: false, message: `Multiple apps match. Please specify: ${(result.matches || []).join(', ')}.` };
-        if (result.status === 'no_launch_intent') return { success: false, message: `\\${result.appName} is installed but cannot be launched.` };
+        if (result.status === 'no_launch_intent') return { success: false, message: `${result.appName} is installed but cannot be launched.` };
         return { success: false, message: 'App launching is available in the Deku Android app only.' };
       } catch (error) {
         console.error('[AppLauncher] Native launch failed:', error);
