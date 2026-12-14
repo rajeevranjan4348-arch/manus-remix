@@ -34,6 +34,7 @@ export const AGENT_TOOL_LOOP_WHITELIST: readonly string[] = [
   'filesystem_write',
   'preview_start',
   'rag_semantic_search',
+  'open_android_app',
 ];
 
 export const AGENT_TOOL_LOOP_LIMITS = {
