@@ -319,7 +319,7 @@ class ToolRegistryService {
       },
       handler: async (args) => {
         const appName = typeof args.appName === 'string' ? args.appName.trim() : '';
-        if (!appName || appName.length > 100 || /[\\u0000-\\u001f]/.test(appName)) {
+        if (!appName || appName.length > 100 || /[\u0000-\u001f]/.test(appName)) {
           return { success: false, error: 'INVALID_APP_NAME', summary: 'A valid application name is required.' };
         }
         try {
