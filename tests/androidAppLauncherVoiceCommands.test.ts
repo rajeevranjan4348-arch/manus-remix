@@ -16,8 +16,9 @@ describe('native Android app-launch command routing', () => {
     expect(command?.parameters?.appName).toBe(appName);
   });
 
-  it('keeps Deku workspace settings navigation internal', () => {
-    expect(matchVoiceCommand('Open Settings')?.action).toBe('workspace_navigate');
+  it('routes device Settings to Android and keeps workspace settings internal', () => {
+    expect(matchVoiceCommand('Open Settings')?.action).toBe('open_app');
+    expect(matchVoiceCommand('Open workspace settings')?.action).toBe('workspace_navigate');
   });
 
   it('does not turn a URL into an Android app lookup', () => {
