@@ -20,6 +20,7 @@ import {
   recordVoiceCommandHistory,
 } from '@/lib/settingsStore';
 import type { VoiceCommandHistoryEntry } from '@/types/settings';
+import { launchInstalledAndroidApp } from '@/lib/app-launcher';
 
 export const WORKSPACE_VOICE_COMMAND_EVENT = 'manus_workspace_voice_command';
 
@@ -62,6 +63,7 @@ export interface VoiceCommandResult {
   matched: boolean;
   action:
     | 'open_url'
+    | 'open_app'
     | 'search'
     | 'phone_call'
     | 'email'
@@ -787,6 +789,24 @@ function matchVoiceCommandInternal(q: string, originalCase: string): VoiceComman
     }
   }
 
+  // 10. Native Android app launch. This runs before URL fallbacks so app commands
+  // never silently become browser redirects. Supports English and Hindi phrasing.
+  const nativeAppMatch = q.match(/^(?:(?:please\\s+)?(?:open|launch|start|run)\\s+(?:the\\s+)?|(?:खोलो|खोल\\s+दो|चालू\\s+करो|ओपन\\s+करो|लॉन्च\\s+करो)\\s*)(.+)$/i);
+  if (nativeAppMatch) {
+    let appName = nativeAppMatch[1].trim().replace(/[.!?]+$/, '');
+    appName = appName.replace(/\\s+(?:app|application)$/i, '').trim();
+    if (appName && !appName.includes('.') && !/^https?:/i.test(appName)) {
+      return {
+        matched: true,
+        action: 'open_app',
+        targetName: appName,
+        feedbackSpeech: `Checking whether ${appName} is installed.`,
+        riskLevel: 'safe',
+        parameters: { appName },
+      };
+    }
+  }
+
   // 10. Open [app / url]: "open youtube", "open google", "launch maps"
   const openPattern = /^(?:please\s+)?(?:can\s+you\s+)?(?:open|launch|go\s+to|navigate\s+to|visit|start)\s+(?:the\s+)?(?:real\s+)?(.+)$/i;
   const openMatch = q.match(openPattern);
@@ -882,6 +902,20 @@ export async function executeDeviceCommand(cmd: VoiceCommandResult): Promise<{ s
   if (typeof window === 'undefined') return { success: false, message: 'Browser environment only' };
 
   switch (cmd.action) {
+    case 'open_app': {
+      const appName = typeof cmd.parameters?.appName === 'string' ? cmd.parameters.appName : cmd.targetName;
+      try {
+        const result = await launchInstalledAndroidApp(appName);
+        if (result.status === 'launched') return { success: true, message: `Opened ${result.appName}` };
+        if (result.status === 'not_installed') return { success: false, message: 'This app is not installed on your device.' };
+        if (result.status === 'ambiguous') return { success: false, message: `Multiple apps match. Please specify: ${(result.matches || []).join(', ')}.` };
+        if (result.status === 'no_launch_intent') return { success: false, message: `\\${result.appName} is installed but cannot be launched.` };
+        return { success: false, message: 'App launching is available in the Deku Android app only.' };
+      } catch (error) {
+        console.error('[AppLauncher] Native launch failed:', error);
+        return { success: false, message: 'Unable to launch this app safely.' };
+      }
+    }
     case 'open_url':
     case 'search':
     case 'phone_call':
@@ -990,6 +1024,15 @@ export async function executeAndLogVoiceCommand(
       message: cmd.feedbackSpeech || cmd.targetName,
       history,
     };
+  }
+
+  if (cmd.action === 'open_app') {
+    const deviceResult = await executeDeviceCommand(cmd);
+    if (deviceResult.success) {
+      const history = logSuccessfulVoiceCommand(cmd, options);
+      return { ...deviceResult, history };
+    }
+    return { ...deviceResult, history: getVoiceCommandHistory() };
   }
 
   if (cmd.action === 'open_url' || cmd.action === 'search') {
