@@ -624,8 +624,8 @@ function matchWorkspaceVoiceCommand(q: string, originalCase: string): VoiceComma
 function matchVoiceCommandInternal(q: string, originalCase: string): VoiceCommandResult | null {
   // Explicit device Settings requests are native Android app launches. Use
   // "workspace settings" when the user means Deku's own settings panel.
-  if (/^(?:please\\s+)?(?:open|launch|start)\\s+(?:(?:android|phone|device)\\s+)?settings$/i.test(q) ||
-      /^(?:सेटिंग्स|सेटिंग)\\s+खोलो$/i.test(originalCase.trim())) {
+  if (/^(?:please\s+)?(?:open|launch|start)\s+(?:(?:android|phone|device)\s+)?settings$/i.test(q) ||
+      /^(?:सेटिंग्स|सेटिंग)\s+खोलो$/i.test(originalCase.trim())) {
     return {
       matched: true,
       action: 'open_app',
