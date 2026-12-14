@@ -371,13 +371,17 @@ export function useVoiceCommandInterface(handlers: WorkspaceVoiceCommandHandlers
 
         if (resolution.kind === 'command') {
           const cmd = resolution.command;
-          await executeAndLogVoiceCommand(cmd, {
+          const execution = await executeAndLogVoiceCommand(cmd, {
             transcript: cleanFinal,
             source: 'voice_input',
           });
 
-          toast.success(`${cmd.targetName}: ${cmd.feedbackSpeech}`, { duration: 3000 });
-          speakCleanHumanVoice(cmd.feedbackSpeech, {
+          if (execution.success) {
+            toast.success(execution.message, { duration: 3000 });
+          } else {
+            toast.error(execution.message, { duration: 4000 });
+          }
+          speakCleanHumanVoice(execution.message, {
             volume: 1.0,
             voicePersona: currentSettings.voicePersona,
             rate: currentSettings.speechSpeed,
