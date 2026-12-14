@@ -28,6 +28,9 @@ jobs:
       - name: TypeScript validation
         run: bun run lint
 
+      - name: Android app-launch command tests
+        run: bunx vitest run tests/androidAppLauncherVoiceCommands.test.ts
+
       - name: Production build
         run: bun run build
 

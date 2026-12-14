@@ -1,6 +1,8 @@
 name: Build Android APK
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -44,7 +46,7 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
-      - name: Add runtime permission declarations
+      - name: Inject native app launcher plugin\n        run: node scripts/inject-android-app-launcher.mjs\n\n      - name: Add runtime permission declarations
         shell: bash
         run: |
           node --input-type=module <<'NODE'
