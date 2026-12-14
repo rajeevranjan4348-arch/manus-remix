@@ -791,7 +791,7 @@ function matchVoiceCommandInternal(q: string, originalCase: string): VoiceComman
 
   // 10. Native Android app launch. This runs before URL fallbacks so app commands
   // never silently become browser redirects. Supports English and Hindi phrasing.
-  const nativeAppMatch = q.match(/^(?:(?:please\\s+)?(?:open|launch|start|run)\\s+(?:the\\s+)?|(?:ओपन|लॉन्च)\\s+|(?:खोलो|खोल\\s+दो|चालू\\s+करो|ओपन\\s+करो|लॉन्च\\s+करो)\\s*)(.+)$/i) || q.match(/^(.+?)\\s+(?:खोलो|खोल\\s+दो|चालू\\s+करो)$/i);
+  const nativeAppMatch = originalCase.trim().match(/^(?:(?:please\\s+)?(?:open|launch|start|run)\\s+(?:the\\s+)?|(?:ओपन|लॉन्च)\\s+|(?:खोलो|खोल\\s+दो|चालू\\s+करो|ओपन\\s+करो|लॉन्च\\s+करो)\\s*)(.+)$/i) || originalCase.trim().match(/^(.+?)\\s+(?:खोलो|खोल\\s+दो|चालू\\s+करो)$/i);
   if (nativeAppMatch) {
     let appName = nativeAppMatch[1].trim().replace(/[.!?]+$/, '');
     appName = appName.replace(/\\s+(?:app|application)$/i, '').trim();
