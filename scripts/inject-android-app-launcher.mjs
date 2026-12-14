@@ -121,7 +121,7 @@ if (!activity.includes('AppLauncherPlugin')) {
 }
 
 let manifest = fs.readFileSync(manifestPath, 'utf8');
-if (!/<queries(?:\\s|>)/.test(manifest)) {
+if (!/<queries(?:\s|>)/.test(manifest)) {
   manifest = manifest.replace(
     '<application',
     '    <queries>\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.LAUNCHER" />\n        </intent>\n    </queries>\n    <application'
