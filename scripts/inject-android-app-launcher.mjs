@@ -114,7 +114,7 @@ if (!activity.includes('AppLauncherPlugin')) {
     'import com.getcapacitor.BridgeActivity;\nimport ' + pluginPackage + '.AppLauncherPlugin;'
   );
   activity = activity.replace(
-    /public class MainActivity extends BridgeActivity\\s*\\{/,
+    /public class MainActivity extends BridgeActivity\s*\{/,
     'public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        registerPlugin(AppLauncherPlugin.class);\n        super.onCreate(savedInstanceState);\n    }'
   );
   fs.writeFileSync(activityPath, activity);
