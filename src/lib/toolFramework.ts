@@ -11,6 +11,7 @@ import { getFirebaseAuthorizationHeader } from './firebaseAuthorization';
 import { codingAgent } from './codingAgent';
 import { browserAutomation } from './browserAutomation';
 import { evaluateSafeMathExpression } from './safeMathEvaluator';
+import { launchInstalledAndroidApp } from './app-launcher';
 import {
   buildProcedural3DSceneSpecFromPrompt,
   formatProcedural3DSceneMarkdown,
@@ -305,6 +306,35 @@ class ToolRegistryService {
    * Built-in tool definitions
    */
   private registerCoreTools() {
+    // Native Android application launcher. The native bridge performs the authoritative
+    // package lookup and launch; the model never supplies a package ID or URL.
+    this.register({
+      name: 'open_android_app',
+      displayName: 'Open Android App',
+      description: 'Open an installed Android application by its visible app name. Use for user requests such as “open YouTube” or “launch WhatsApp”. This tool checks the device installation state and launches only an exact or unambiguous installed app. Never substitute a website URL. If multiple apps match, ask the user to clarify.',
+      category: 'android',
+      riskLevel: 'safe',
+      parameters: {
+        appName: { type: 'string', description: 'Visible application name exactly as the user requested.', required: true },
+      },
+      handler: async (args) => {
+        const appName = typeof args.appName === 'string' ? args.appName.trim() : '';
+        if (!appName || appName.length > 100 || /[\\u0000-\\u001f]/.test(appName)) {
+          return { success: false, error: 'INVALID_APP_NAME', summary: 'A valid application name is required.' };
+        }
+        try {
+          const result = await launchInstalledAndroidApp(appName);
+          if (result.status === 'launched') return { success: true, data: result, summary: `Launched ${result.appName} on Android.` };
+          if (result.status === 'not_installed') return { success: false, error: 'APP_NOT_INSTALLED', data: result, summary: 'This app is not installed on your device.' };
+          if (result.status === 'ambiguous') return { success: false, error: 'AMBIGUOUS_APP', data: result, summary: `Multiple apps match: ${(result.matches || []).join(', ')}. Ask the user which one they mean.` };
+          if (result.status === 'no_launch_intent') return { success: false, error: 'NO_LAUNCH_INTENT', data: result, summary: `${result.appName} is installed but cannot be launched.` };
+          return { success: false, error: 'ANDROID_ONLY', data: result, summary: 'App launching is available in the Deku Android app only.' };
+        } catch (error: any) {
+          return { success: false, error: 'APP_LAUNCH_FAILED', summary: error?.message || 'Unable to launch this app safely.' };
+        }
+      },
+    });
+
     // 1. Calculator
     this.register({
       name: 'calculate',
