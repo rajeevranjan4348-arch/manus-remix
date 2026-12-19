@@ -590,7 +590,7 @@ export function ImageStudioPage() {
   return (
     <div
       data-testid="image-studio-page"
-      className="relative flex h-full w-full flex-col bg-black text-white overflow-hidden select-none"
+      className="relative flex h-full w-full flex-col bg-background text-foreground overflow-hidden select-none"
     >
       {/* Top Bar — Screen One has minimal floating circular Back + compact switcher; Screen Two / Creations have centered "Images" header */}
       {view === 'gallery' ? (
@@ -641,18 +641,18 @@ export function ImageStudioPage() {
           </div>
         </header>
       ) : (
-        <header className="sticky top-0 z-20 flex shrink-0 items-center justify-between bg-black/95 backdrop-blur-md px-3.5 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+        <header className="sticky top-0 z-20 flex shrink-0 items-center justify-between bg-background/95 border-b border-border/40 backdrop-blur-md px-3.5 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
           <button
             type="button"
             data-testid="studio-back-btn"
             onClick={handleBackNavigation}
             aria-label={view === 'creations' ? 'Back to Image Studio' : 'Back to Creative Templates'}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-[#242426] text-white hover:bg-[#323236] active:scale-95 transition-transform duration-150 touch-manipulation"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80 active:scale-95 transition-transform duration-150 touch-manipulation"
           >
             <ArrowLeft className="h-5 w-5 stroke-[2.2]" />
           </button>
 
-          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-white">
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground">
             {view === 'creations' ? 'My Images' : 'Images'}
           </h1>
 
@@ -1172,7 +1172,7 @@ export function ImageStudioPage() {
               type="button"
               onClick={() => setLightboxImage(null)}
               aria-label="Close preview"
-              className="self-end flex h-10 w-10 items-center justify-center rounded-full bg-[#242426] text-white hover:bg-[#323236] transition-colors"
+              className="self-end flex h-10 w-10 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80 transition-colors"
             >
               <X className="h-5 w-5" />
             </button>
