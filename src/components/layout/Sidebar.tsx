@@ -1685,7 +1685,7 @@ export const Sidebar = React.memo(function Sidebar({
           </nav>
 
           {/* Quick Recent Chats in Collapsed View */}
-          <div className="w-full flex-1 flex flex-col items-center pt-4 mt-4 border-t border-black/[0.08] dark:border-white/[0.08] space-y-1.5 overflow-y-auto custom-scrollbar">
+          <div className="w-full flex-1 flex flex-col px-2 pt-4 mt-4 border-t border-black/[0.08] dark:border-white/[0.08] space-y-1.5 overflow-y-auto custom-scrollbar">
             {tasks.slice(0, 6).map((task) => {
               const title = formatTaskTitle(task);
               const isActive = activeTaskId === task.id;
@@ -1706,13 +1706,13 @@ export const Sidebar = React.memo(function Sidebar({
                         title={title}
                         aria-label={title}
                         className={cn(
-                          'manus-touch-target min-w-[44px] min-h-[44px] p-2.5 rounded-xl transition-all duration-150 relative cursor-pointer flex items-center justify-center',
+                          'w-full min-h-[40px] px-3 py-2 rounded-xl transition-all duration-150 relative cursor-pointer flex items-center gap-2.5 text-left',
                           isActive
                             ? 'bg-black/[0.10] text-[#141414] dark:bg-white/[0.14] dark:text-white'
                             : 'text-[#666666] hover:bg-black/[0.06] hover:text-[#141414] dark:text-[#9B9B9B] dark:hover:bg-white/[0.08] dark:hover:text-white'
                         )}
                       >
-                        <MessageSquare size={18} strokeWidth={1.9} />
+                        <MessageSquare size={16} strokeWidth={1.9} className="shrink-0" /><span className="text-sm font-medium truncate flex-1">{title}</span>
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="right" className="max-w-xs z-[90]">
