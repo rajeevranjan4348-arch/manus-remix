@@ -516,7 +516,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                           >
                             <span className="flex -space-x-1.5 shrink-0" aria-hidden="true">
                               {combo.swatches.map((colour) => (
-                                <span key={colour} className="h-5 w-5 rounded-full border-2 border-background" style={{ backgroundColor: colour }} />
+                                <span key={colour} className="h-5 w-5 rounded-full border border-border ring-1 ring-background" style={{ backgroundColor: colour }} />
                               ))}
                             </span>
                             <span className="flex-1">{combo.label}</span>
@@ -1324,7 +1324,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       { id: 'echo', name: 'Echo', desc: 'Smooth Male • Calm' },
                       { id: 'tintin', name: 'Tintin', desc: 'Natural Male • Crisp' },
                       { id: 'nova', name: 'Nova', desc: 'Warm Human' },
-                      { id: 'alloy', name: 'Alloy', desc: 'Neutral Natural' },
+                      { id: 'alloy', name: 'Alloy', desc: 'Neutral • Natural' },
                       { id: 'shimmer', name: 'Shimmer', desc: 'Bright Female' },
                       { id: 'fable', name: 'Fable', desc: 'Clear Natural' },
                     ].map((v) => {
@@ -2040,7 +2040,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                       </div>
                       <div>
                         <h4 className="text-xs font-semibold text-foreground flex items-center gap-2">
-                          Firebase Firestore Cloud Sync
+                          {import.meta.env.DEV ? 'Firebase Firestore Cloud Sync' : 'Cloud Sync'}
                           <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                             Active 🟢
                           </span>
@@ -2062,18 +2062,18 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
                   </div>
 
                   <div className="p-3 rounded-lg bg-muted/30 border border-border/40 text-[11px] space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    {import.meta.env.DEV && (<div className="flex items-center justify-between">
                       <span className="text-muted-foreground">Database Engine:</span>
                       <span className="font-medium text-foreground">Cloud Firestore (Enterprise)</span>
-                    </div>
+                    </div>)}
                     <div className="flex items-center justify-between">
                       <span className="text-muted-foreground">Authentication:</span>
                       <span className="font-medium text-foreground">{fbUser ? fbUser.email : 'Google Login Available'}</span>
                     </div>
-                    <div className="flex items-center justify-between">
+                    {import.meta.env.DEV && (<div className="flex items-center justify-between">
                       <span className="text-muted-foreground">Persistent Collections:</span>
                       <span className="font-mono text-[10px] text-foreground">users, conversations, messages, projects</span>
-                    </div>
+                    </div>)}
                   </div>
 
                   <div className="flex items-center justify-between pt-1">
