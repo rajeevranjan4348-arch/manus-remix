@@ -718,7 +718,7 @@ export function createAutonomousStreamResponse(options: any, agentConfig?: any):
           }
 
           // 2. If not already answered, query Wikipedia excluding "List of..." dumps
-          if (!fallbackText && activeFetch === nativeFetch && cleanPrompt.length > 1) {
+          const isExplicitWikiLookup = /^(?:who\s+(?:is|was|are|were)|what\s+(?:is|was|are|were)|where\s+(?:is|was|are)|tell\s+me\s+about|define|biography\s+of|history\s+of)\b/i.test(normalizedPrompt); if (!fallbackText && activeFetch === nativeFetch && cleanPrompt.length > 1 && isExplicitWikiLookup) {
             try {
               const wikiQuery = normalizedPrompt
                 .replace(/^(?:who\s+is|what\s+is|where\s+is|tell\s+me\s+about|explain)\s+(?:the\s+)?(?:current\s+|present\s+)?/i, '')
