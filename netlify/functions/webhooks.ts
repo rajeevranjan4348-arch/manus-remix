@@ -4,6 +4,7 @@
  */
 
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import type { DurableRequestContext } from '../../server/sandbox/durableStore';
 import { redactSensitiveExecutionText } from '../../server/sandbox/security';
 import {
@@ -20,8 +21,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) } });
 }
 
 function extractBearerToken(req: Request): string | undefined {
@@ -33,28 +34,75 @@ function extractBearerToken(req: Request): string | undefined {
 }
 
 async function readJsonBody(req: Request, maxBytes = 256 * 1024) {
-  const raw = await req.text();
-  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+  const parsed = await parseJsonBodyLimited(req, maxBytes);
+  if (!parsed.ok) {
     return {
       ok: false as const,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Webhook payload exceeds 256KB limit.' }, 413),
+      response: jsonResponse({ ok: false, code: parsed.code, error: parsed.error }, parsed.status),
     };
   }
-  if (!raw.trim()) return { ok: true as const, data: {} as Record<string, any>, raw };
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {
-        ok: false as const,
-        response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
-      };
-    }
-    return { ok: true as const, data: parsed as Record<string, any>, raw };
-  } catch {
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
     return {
       ok: false as const,
-      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Malformed JSON body.' }, 400),
+      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
     };
+  }
+  return { ok: true as const, data: parsed.value as Record<string, any> };
+}
+
+async function readRawBodyLimited(
+  req: Request,
+  maxBytes: number,
+): Promise<{ ok: true; raw: string } | { ok: false; response: Response }> {
+  const cl = req.headers.get('content-length');
+  if (cl !== null) {
+    if (!/^\d+$/.test(cl)) {
+      return {
+        ok: false,
+        response: jsonResponse({ ok: false, code: 'INVALID_CONTENT_LENGTH', error: 'Content-Length must be a non-negative integer.' }, 400),
+      };
+    }
+    if (Number(cl) > maxBytes) {
+      return {
+        ok: false,
+        response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Inbound webhook exceeds 512KB.' }, 413),
+      };
+    }
+  }
+  if (!req.body) {
+    return { ok: true, raw: '' };
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel('Inbound webhook exceeds maximum allowed size.').catch(() => {});
+        return {
+          ok: false,
+          response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Inbound webhook exceeds 512KB.' }, 413),
+        };
+      }
+      chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, raw: new TextDecoder('utf-8', { fatal: true }).decode(merged) };
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Unable to read request body.' }, 400),
+    };
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -76,14 +124,20 @@ export async function handleWebhooksRequest(
     }
     const webhookId = ingestMatch[1];
     const rl = await checkSharedRateLimit(`webhook-ingest:${webhookId}`, 120, 60);
+    if (rl.unavailable) {
+      return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Webhook ingest temporarily unavailable.' }, 503);
+    }
     if (!rl.allowed) {
-      return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Webhook ingest rate limit exceeded.' }, 429);
+      return jsonResponse(
+        { ok: false, code: 'RATE_LIMITED', error: 'Webhook ingest rate limit exceeded.' },
+        429,
+        { 'Retry-After': String(rl.retryAfterSeconds) },
+      );
     }
 
-    const rawBody = await req.text();
-    if (Buffer.byteLength(rawBody, 'utf8') > 512 * 1024) {
-      return jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Inbound webhook exceeds 512KB.' }, 413);
-    }
+    const rawRes = await readRawBodyLimited(req, 512 * 1024);
+    if (!rawRes.ok) return rawRes.response;
+    const rawBody = rawRes.raw;
 
     try {
       const result = await engine.handleInboundEvent({
@@ -111,8 +165,15 @@ export async function handleWebhooksRequest(
   }
 
   const rl = await checkSharedRateLimit(`webhooks:${decoded.uid}`, 60, 60);
+  if (rl.unavailable) {
+    return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Webhooks API temporarily unavailable.' }, 503);
+  }
   if (!rl.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for webhooks API.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for webhooks API.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSeconds) },
+    );
   }
 
   const ctx: DurableRequestContext = {

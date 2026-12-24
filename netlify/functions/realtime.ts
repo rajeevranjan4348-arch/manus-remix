@@ -107,12 +107,15 @@ export default async (req: Request) => {
       crypto,
       news,
     });
-  } catch (err: unknown) {
-    return jsonResponse({
-      ok: true,
-      temporal: getLiveTemporalContext(),
-      error: err instanceof Error ? err.message : 'Partial real-time feed unavailable',
-      code: 'REALTIME_UNAVAILABLE',
-    });
+  } catch {
+    return jsonResponse(
+      {
+        ok: false,
+        temporal: getLiveTemporalContext(),
+        error: 'Real-time feeds are temporarily unavailable.',
+        code: 'REALTIME_UNAVAILABLE',
+      },
+      502,
+    );
   }
 };

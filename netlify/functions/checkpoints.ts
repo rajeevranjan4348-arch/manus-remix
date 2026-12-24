@@ -30,6 +30,7 @@ export interface ServerCheckpointData {
 // The key is always derived from verified identity, never from a caller-supplied user ID.
 const checkpointStore = new Map<string, ServerCheckpointData>();
 const MAX_CHECKPOINT_CACHE_ENTRIES = 1000;
+const MAX_CHECKPOINTS_PER_USER = 50;
 const statuses = ['in_progress', 'completed', 'interrupted', 'failed'] as const;
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(value);
@@ -44,9 +45,24 @@ function storeKey(userId: string, taskId: string): string {
 }
 
 function saveToBoundedCache(key: string, value: ServerCheckpointData): void {
-  if (!checkpointStore.has(key) && checkpointStore.size >= MAX_CHECKPOINT_CACHE_ENTRIES) {
-    const oldestKey = checkpointStore.keys().next().value;
-    if (oldestKey) checkpointStore.delete(oldestKey);
+  if (checkpointStore.has(key)) {
+    checkpointStore.delete(key);
+  } else {
+    const userPrefix = `${value.userId}:`;
+    let userCount = 0;
+    let oldestUserKey: string | undefined;
+    for (const existingKey of checkpointStore.keys()) {
+      if (existingKey.startsWith(userPrefix)) {
+        if (!oldestUserKey) oldestUserKey = existingKey;
+        userCount += 1;
+      }
+    }
+    if (userCount >= MAX_CHECKPOINTS_PER_USER && oldestUserKey) {
+      checkpointStore.delete(oldestUserKey);
+    } else if (checkpointStore.size >= MAX_CHECKPOINT_CACHE_ENTRIES) {
+      const oldestKey = checkpointStore.keys().next().value;
+      if (oldestKey) checkpointStore.delete(oldestKey);
+    }
   }
   checkpointStore.set(key, value);
 }

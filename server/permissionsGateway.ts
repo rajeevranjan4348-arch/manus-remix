@@ -203,16 +203,71 @@ export class PermissionsGatewayService {
     return Array.from(this.policies.values());
   }
 
+  private canonicalizeValue(value: unknown): unknown {
+    if (Array.isArray(value)) {
+      return value.map((item) => this.canonicalizeValue(item));
+    }
+    if (value && typeof value === 'object') {
+      const obj = value as Record<string, unknown>;
+      const sorted: Record<string, unknown> = {};
+      for (const key of Object.keys(obj).sort()) {
+        if (obj[key] !== undefined) {
+          sorted[key] = this.canonicalizeValue(obj[key]);
+        }
+      }
+      return sorted;
+    }
+    return value;
+  }
+
+  private timingSafeEqualText(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  private signApprovalToken(params: {
+    challengeId: string;
+    parametersHash: string;
+    userId: string;
+    toolName: string;
+    expiresAt: number;
+    nonce: string;
+  }): string {
+    const secret = this.resolveSigningSecret();
+    const payload = `appr_v2:${params.challengeId}:${params.parametersHash}:${params.userId}:${params.toolName}:${params.expiresAt}:${params.nonce}`;
+    const sig = crypto.createHmac('sha256', secret).update(payload).digest('hex').slice(0, 32);
+    return `appr_${params.nonce}_${sig}`;
+  }
+
+  private verifyApprovalTokenSignature(params: {
+    approvalToken: string;
+    challenge: PermissionChallenge;
+    currentParamsHash: string;
+    toolName: string;
+    userId: string;
+  }): boolean {
+    const match = /^appr_([a-f0-9]{16})_([a-f0-9]{32})$/.exec(params.approvalToken);
+    if (!match) return false;
+    const nonce = match[1];
+    const expected = this.signApprovalToken({
+      challengeId: params.challenge.challengeId,
+      parametersHash: params.currentParamsHash,
+      userId: params.userId,
+      toolName: params.toolName,
+      expiresAt: params.challenge.expiresAt,
+      nonce,
+    });
+    return this.timingSafeEqualText(params.approvalToken, expected);
+  }
+
   /**
-   * Compute deterministic canonical HMAC hash of parameters to prevent tampering
+   * Compute deterministic canonical HMAC hash of parameters (recursively sorted keys) to prevent tampering
    */
   public hashParameters(args: Record<string, any>): string {
     const secret = this.resolveSigningSecret();
-    const sortedKeys = Object.keys(args || {}).sort();
-    const normalized: Record<string, any> = {};
-    for (const key of sortedKeys) {
-      normalized[key] = args[key];
-    }
+    const normalized = this.canonicalizeValue(args || {});
     return crypto
       .createHmac('sha256', secret)
       .update(JSON.stringify(normalized))
@@ -289,7 +344,8 @@ export class PermissionsGatewayService {
       needsConfirmation = true;
     } else if (
       params.userPolicyOverride === 'auto_allow_non_destructive' &&
-      policy.riskLevel !== 'destructive' &&
+      this.policies.has(params.toolName) &&
+      policy.riskLevel === 'read-only' &&
       !params.forceConfirmation
     ) {
       needsConfirmation = false;
@@ -436,11 +492,16 @@ export class PermissionsGatewayService {
       return { success: true, status: 'rejected' };
     }
 
-    // Approved: Mint single-use, cryptographic approval token using stable secret
-    const secret = this.resolveSigningSecret();
+    // Approved: Mint single-use, HMAC-signed approval token bound to challenge, params, user, tool, and expiry
     const nonce = crypto.randomBytes(8).toString('hex');
-    const tokenPayload = `${challenge.challengeId}:${challenge.parametersHash}:${challenge.userId}:${Date.now()}:${nonce}`;
-    const approvalToken = `appr_${crypto.createHmac('sha256', secret).update(tokenPayload).digest('hex').substring(0, 32)}`;
+    const approvalToken = this.signApprovalToken({
+      challengeId: challenge.challengeId,
+      parametersHash: challenge.parametersHash,
+      userId: challenge.userId,
+      toolName: challenge.toolName,
+      expiresAt: challenge.expiresAt,
+      nonce,
+    });
 
     challenge.status = 'approved';
     challenge.approvalToken = approvalToken;
@@ -465,7 +526,7 @@ export class PermissionsGatewayService {
   }
 
   /**
-   * Verify approval token and immediately burn it to prevent replay attacks
+   * Verify approval token signature and immediately burn it to prevent replay attacks
    */
   public verifyApprovalToken(params: {
     approvalToken: string;
@@ -476,10 +537,13 @@ export class PermissionsGatewayService {
     if (!params.userId) {
       return { valid: false, reason: 'An authenticated user identity is required.' };
     }
+    if (!params.approvalToken || typeof params.approvalToken !== 'string') {
+      return { valid: false, reason: 'Invalid or unknown approval token.' };
+    }
     let matchedChallenge: PermissionChallenge | null = null;
 
     for (const [, c] of this.challenges) {
-      if (c.approvalToken === params.approvalToken) {
+      if (c.approvalToken && this.timingSafeEqualText(c.approvalToken, params.approvalToken)) {
         matchedChallenge = c;
         break;
       }
@@ -510,13 +574,25 @@ export class PermissionsGatewayService {
       return { valid: false, reason: 'Approval token does not match requested tool.' };
     }
 
+    if (matchedChallenge.userId !== params.userId) {
+      return { valid: false, reason: 'Approval token is bound to a different user identity.' };
+    }
+
     const currentHash = this.hashParameters(params.args);
-    if (matchedChallenge.parametersHash !== currentHash) {
+    if (!this.timingSafeEqualText(matchedChallenge.parametersHash, currentHash)) {
       return { valid: false, reason: 'Parameter hash mismatch. Arguments were altered after approval.' };
     }
 
-    if (matchedChallenge.userId !== params.userId) {
-      return { valid: false, reason: 'Approval token is bound to a different user identity.' };
+    if (
+      !this.verifyApprovalTokenSignature({
+        approvalToken: params.approvalToken,
+        challenge: matchedChallenge,
+        currentParamsHash: currentHash,
+        toolName: params.toolName,
+        userId: params.userId,
+      })
+    ) {
+      return { valid: false, reason: 'Approval token signature verification failed.' };
     }
 
     // Burn token: single-use enforcement
@@ -677,7 +753,8 @@ export class PermissionsGatewayService {
       needsConfirmation = true;
     } else if (
       userPolicy?.mode === 'auto_allow_non_destructive' &&
-      policy.riskLevel !== 'destructive' &&
+      this.policies.has(params.toolName) &&
+      policy.riskLevel === 'read-only' &&
       !params.forceConfirmation
     ) {
       needsConfirmation = false;
@@ -940,7 +1017,7 @@ export class PermissionsGatewayService {
 
       const verification = this.verifyApprovalToken(params);
       for (const c of this.challenges.values()) {
-        if (c.approvalToken === params.approvalToken) {
+        if (c.approvalToken && this.timingSafeEqualText(c.approvalToken, params.approvalToken)) {
           await store.saveApproval(reqCtx, c);
           await this.collectionStore.put(reqCtx, 'approvals', c.challengeId, c, 86400);
           break;

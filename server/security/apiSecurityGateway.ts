@@ -57,16 +57,8 @@ export function secureJsonResponse(
 }
 
 export function createSafeServerErrorMessage(err: unknown, fallbackMessage: string): string {
-  const redacted = redactSecurityText(err, 180);
-  // Avoid returning internal SQL, filesystem paths, or stack-trace internals to clients
-  if (
-    !redacted ||
-    /\b(ECONN|ENOTFOUND|SELECT |INSERT |UPDATE |DELETE |relation "|syntax error at or near|node_modules|at\s+\w+\s+\()/i.test(
-      redacted,
-    )
-  ) {
-    return fallbackMessage;
-  }
+  // Log-safe redaction hook reserved for callers; never expose raw internal errors to clients.
+  void redactSecurityText(err, 180);
   return fallbackMessage;
 }
 
@@ -220,15 +212,27 @@ export function readNodeJsonBodyLimited(
   | { ok: false; status: 400 | 413; code: string; error: string }
 > {
   return new Promise((resolve) => {
-    const contentLength = Number(req.headers['content-length'] || 0);
-    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-      resolve({
-        ok: false,
-        status: 413,
-        code: 'PAYLOAD_TOO_LARGE',
-        error: `Request payload exceeds the ${Math.round(maxBytes / 1024)}KB limit.`,
-      });
-      return;
+    const rawContentLength = req.headers['content-length'];
+    if (rawContentLength !== undefined) {
+      const lengthStr = Array.isArray(rawContentLength) ? rawContentLength[0] : String(rawContentLength);
+      if (!/^\d+$/.test(lengthStr)) {
+        resolve({
+          ok: false,
+          status: 400,
+          code: 'INVALID_CONTENT_LENGTH',
+          error: 'Content-Length must be a non-negative integer.',
+        });
+        return;
+      }
+      if (Number(lengthStr) > maxBytes) {
+        resolve({
+          ok: false,
+          status: 413,
+          code: 'PAYLOAD_TOO_LARGE',
+          error: `Request payload exceeds the ${Math.round(maxBytes / 1024)}KB limit.`,
+        });
+        return;
+      }
     }
 
     const chunks: Buffer[] = [];
@@ -326,16 +330,23 @@ export function isOriginAllowed(
     return false;
   }
 
-  const host = (hostHeader || '').trim().toLowerCase();
-  if (host && parsedOrigin.host.toLowerCase() === host) {
+  const isProd = process.env.NODE_ENV === 'production';
+  if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') {
+    return false;
+  }
+  const isLocal = parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1';
+  if (isProd && parsedOrigin.protocol !== 'https:' && !isLocal) {
+    return false;
+  }
+
+  const host = (hostHeader || '').split(',')[0].trim().toLowerCase();
+  const expectedScheme = isProd && !isLocal ? 'https:' : parsedOrigin.protocol;
+  if (host && parsedOrigin.protocol === expectedScheme && parsedOrigin.host.toLowerCase() === host) {
     return true;
   }
 
   // Allow localhost / 127.0.0.1 in non-production environments
-  if (
-    process.env.NODE_ENV !== 'production' &&
-    (parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1')
-  ) {
+  if (!isProd && isLocal) {
     return true;
   }
 
@@ -344,7 +355,7 @@ export function isOriginAllowed(
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-  if (extraAllowed.includes(origin.toLowerCase()) || extraAllowed.includes(parsedOrigin.host.toLowerCase())) {
+  if (extraAllowed.includes(parsedOrigin.origin.toLowerCase())) {
     return true;
   }
 

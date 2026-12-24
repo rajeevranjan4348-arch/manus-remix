@@ -37,12 +37,47 @@ function extractBearerToken(req: Request): string | undefined {
 }
 
 async function readJsonBody(req: Request, maxBytes = 64 * 1024): Promise<{ ok: true; data: any } | { ok: false; response: Response }> {
-  const text = await req.text();
-  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+  const cl = req.headers.get('content-length');
+  if (cl !== null && (!/^\d+$/.test(cl) || Number(cl) > maxBytes)) {
     return {
       ok: false,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload exceeds allowed size limit.' }, 413),
+      response: jsonResponse(
+        { ok: false, code: /^\d+$/.test(cl) ? 'PAYLOAD_TOO_LARGE' : 'INVALID_CONTENT_LENGTH', error: 'Request payload exceeds allowed size limit.' },
+        /^\d+$/.test(cl) ? 413 : 400,
+      ),
     };
+  }
+  let text = '';
+  if (req.body) {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return {
+            ok: false,
+            response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload exceeds allowed size limit.' }, 413),
+          };
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
+      text = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+    } catch {
+      return {
+        ok: false,
+        response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Unable to read request body.' }, 400),
+      };
+    } finally {
+      reader.releaseLock();
+    }
   }
   if (!text.trim()) return { ok: true, data: {} };
   try {
@@ -101,6 +136,23 @@ export async function handleBrowserRequest(
 
   if (req.method === 'GET' && (subPath === '/health' || subPath === '/')) {
     const live = url.searchParams.get('live') === 'true';
+    if (live) {
+      const decodedProbe = await verifyBearerToken(req.headers.get('authorization') || undefined);
+      if (!decodedProbe?.uid) {
+        return jsonResponse({ ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required for live health probe.' }, 401);
+      }
+      const probeRate = await checkSharedRateLimit(`browser-live:${decodedProbe.uid}`, 10, 60);
+      if (probeRate.unavailable) {
+        return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Browser execution is temporarily unavailable.' }, 503);
+      }
+      if (!probeRate.allowed) {
+        return jsonResponse(
+          { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded. Please wait before retrying.' },
+          429,
+          { 'Retry-After': String(probeRate.retryAfterSeconds) },
+        );
+      }
+    }
     const health = await engine.getHealth(live);
     return jsonResponse({ ok: true, ...health }, 200);
   }

@@ -88,7 +88,7 @@ export const handler = async (event: any) => {
       : [];
 
     // POST /api/connectors/toggle
-    if (method === 'POST' && path.endsWith('/toggle')) {
+    if (method === 'POST' && path === '/api/connectors/toggle') {
       const parsed = parseEventJsonBodyLimited(event?.body, 64 * 1024);
       if (!parsed.ok) {
         return {
@@ -128,7 +128,17 @@ export const handler = async (event: any) => {
     // POST /api/connectors/:id/disconnect
     const disconnectMatch = path.match(/\/api\/connectors\/([^/]+)\/disconnect$/i);
     if (method === 'POST' && disconnectMatch) {
-      const connectorId = decodeURIComponent(disconnectMatch[1] || '').trim().toLowerCase().slice(0, 64);
+      let decodedConnector = '';
+      try {
+        decodedConnector = decodeURIComponent(disconnectMatch[1] || '');
+      } catch {
+        return {
+          statusCode: 400,
+          headers: responseHeaders,
+          body: JSON.stringify({ error: 'INVALID_REQUEST', message: 'Malformed connectorId encoding.', requestId: correlationId }),
+        };
+      }
+      const connectorId = decodedConnector.trim().toLowerCase().slice(0, 64);
       if (!connectorId || !/^[a-z0-9_-]+$/.test(connectorId)) {
         return {
           statusCode: 400,

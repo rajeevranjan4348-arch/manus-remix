@@ -8,6 +8,7 @@
  */
 
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import {
   composeProjectAgentBrief,
   planProjectRequest,
@@ -25,10 +26,10 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: SECURITY_HEADERS,
+    headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) },
   });
 }
 
@@ -39,20 +40,14 @@ function redact(text: string): string {
 }
 
 async function readJsonBody(req: Request, maxBytes = 48 * 1024): Promise<{ ok: true; data: any } | { ok: false; response: Response }> {
-  const text = await req.text();
-  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-    return { ok: false, response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload is too large.' }, 413) };
+  const parsed = await parseJsonBodyLimited(req, maxBytes);
+  if (!parsed.ok) {
+    return { ok: false, response: jsonResponse({ ok: false, code: parsed.code, error: parsed.error }, parsed.status) };
   }
-  if (!text.trim()) return { ok: true, data: {} };
-  try {
-    const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ok: false, response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected a JSON object body.' }, 400) };
-    }
-    return { ok: true, data: parsed };
-  } catch {
-    return { ok: false, response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Malformed JSON body.' }, 400) };
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return { ok: false, response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected a JSON object body.' }, 400) };
   }
+  return { ok: true, data: parsed.value };
 }
 
 export async function handleWorkProjectsRequest(req: Request): Promise<Response> {
@@ -71,7 +66,11 @@ export async function handleWorkProjectsRequest(req: Request): Promise<Response>
     return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Work Mode services are temporarily unavailable.' }, 503);
   }
   if (!rate.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Too many Work Mode requests. Please wait a moment.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Too many Work Mode requests. Please wait a moment.' },
+      429,
+      { 'Retry-After': String(rate.retryAfterSeconds) },
+    );
   }
 
   try {

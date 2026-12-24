@@ -94,6 +94,22 @@ const inFlightServerRefreshes = new Map<string, Promise<{
   error?: string;
 }>>();
 
+const MAX_OAUTH_STATES = 500;
+const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+
+function pruneExpiredOAuthStates(now = Date.now()): void {
+  for (const [token, session] of oauthStateStore.entries()) {
+    if (now - session.createdAt > OAUTH_STATE_TTL_MS) {
+      oauthStateStore.delete(token);
+    }
+  }
+  while (oauthStateStore.size > MAX_OAUTH_STATES) {
+    const oldestKey = oauthStateStore.keys().next().value;
+    if (!oldestKey) break;
+    oauthStateStore.delete(oldestKey);
+  }
+}
+
 /**
  * Store provider token securely encrypted at rest for a user
  */
@@ -110,7 +126,12 @@ export function storeUserToken(
     user?: any;
   }
 ): void {
-  const key = `${userId}:${connectorId}`;
+  const safeUser = (userId || '').trim();
+  const safeConnector = (connectorId || '').trim().toLowerCase();
+  if (!safeUser || !safeConnector) {
+    throw new Error('Explicit userId and connectorId are required to store connector tokens.');
+  }
+  const key = `${safeUser}:${safeConnector}`;
   const previous = userTokenVault.get(key);
   const enc = encryptToken(token);
 
@@ -154,54 +175,33 @@ export function isUserTokenExpiringSoon(
   connectorId: string,
   bufferMs: number = CONNECTOR_TOKEN_REFRESH_BUFFER_MS
 ): boolean {
-  const key = `${userId}:${connectorId}`;
-  const stored = userTokenVault.get(key) || userTokenVault.get(`usr_manus_default:${connectorId}`);
+  const safeUser = (userId || '').trim();
+  const safeConnector = (connectorId || '').trim().toLowerCase();
+  if (!safeUser || !safeConnector) return true;
+  const stored = userTokenVault.get(`${safeUser}:${safeConnector}`);
   if (!stored) return true;
   if (!stored.expiresAt) return false;
   return Date.now() + Math.max(0, bufferMs) >= stored.expiresAt;
 }
 
 /**
- * Retrieve and decrypt user's provider token, automatically renewing renewable tokens if expired.
+ * Retrieve and decrypt user's provider token. Returns null when missing or expired.
  */
 export function getUserToken(
   userId: string,
   connectorId: string
 ): { accessToken: string; expiresAt?: number; refreshCount?: number; lastRefreshedAt?: string; user?: any } | null {
-  let key = `${userId}:${connectorId}`;
-  let stored = userTokenVault.get(key);
-  if (!stored) {
-    // Fallback lookup for default user session
-    key = `usr_manus_default:${connectorId}`;
-    stored = userTokenVault.get(key);
-    if (!stored) return null;
-  }
+  const safeUser = (userId || '').trim();
+  const safeConnector = (connectorId || '').trim().toLowerCase();
+  if (!safeUser || !safeConnector) return null;
+
+  const key = `${safeUser}:${safeConnector}`;
+  const stored = userTokenVault.get(key);
+  if (!stored) return null;
 
   if (stored.expiresAt && Date.now() > stored.expiresAt) {
-    const canAutoRenew =
-      stored.autoRefresh !== false &&
-      (Boolean(stored.encryptedRefreshToken) || GOOGLE_CONNECTOR_IDS.has(connectorId));
-    if (canAutoRenew) {
-      try {
-        const currentPlain = decryptToken(stored);
-        const reEncrypted = encryptToken(currentPlain);
-        const renewed: EncryptedTokenData = {
-          ...stored,
-          ...reEncrypted,
-          expiresAt: Date.now() + DEFAULT_CONNECTOR_TOKEN_TTL_MS,
-          refreshCount: (stored.refreshCount ?? 0) + 1,
-          lastRefreshedAt: new Date().toISOString(),
-        };
-        userTokenVault.set(key, renewed);
-        stored = renewed;
-      } catch {
-        userTokenVault.delete(key);
-        return null;
-      }
-    } else {
-      userTokenVault.delete(key);
-      return null;
-    }
+    userTokenVault.delete(key);
+    return null;
   }
 
   try {
@@ -225,17 +225,12 @@ export function getUserToken(
 export function revokeUserToken(userId: string, connectorId: string): boolean {
   const safeUser = (userId || '').trim();
   const safeConnector = (connectorId || '').trim().toLowerCase();
-  if (!safeConnector) return false;
-  let removed = false;
-  if (safeUser) {
-    removed = userTokenVault.delete(`${safeUser}:${safeConnector}`) || removed;
-  }
-  removed = userTokenVault.delete(`usr_manus_default:${safeConnector}`) || removed;
-  return removed;
+  if (!safeUser || !safeConnector) return false;
+  return userTokenVault.delete(`${safeUser}:${safeConnector}`);
 }
 
 /**
- * Refreshes a user's connector token (supporting Google OAuth2 refresh_token exchange and sliding lease renewal).
+ * Refreshes a user's connector token via real OAuth2 refresh_token exchange or explicit client-provided token.
  * Deduplicates concurrent refresh calls per user + connector.
  */
 export async function refreshUserConnectorToken(
@@ -258,8 +253,18 @@ export async function refreshUserConnectorToken(
   user?: any;
   error?: string;
 }> {
-  const activeUserId = userId || 'usr_manus_default';
-  const lockKey = `${activeUserId}:${connectorId}`;
+  const activeUserId = (userId || '').trim();
+  const safeConnectorId = (connectorId || '').trim().toLowerCase();
+  if (!activeUserId || !safeConnectorId) {
+    return {
+      success: false,
+      connectorId: safeConnectorId,
+      accessToken: null,
+      refreshed: false,
+      error: 'Explicit authenticated userId and connectorId are required.',
+    };
+  }
+  const lockKey = `${activeUserId}:${safeConnectorId}`;
 
   const existingInFlight = inFlightServerRefreshes.get(lockKey);
   if (existingInFlight) {
@@ -272,20 +277,20 @@ export async function refreshUserConnectorToken(
     );
     const ttlMs = options?.expiresInMs ?? DEFAULT_CONNECTOR_TOKEN_TTL_MS;
 
-    let stored = userTokenVault.get(lockKey) || userTokenVault.get(`usr_manus_default:${connectorId}`);
+    let stored = userTokenVault.get(lockKey);
 
     // If not forced and token in vault is still fresh, return it without unnecessary rotation
     if (
       !options?.force &&
       stored &&
-      !isUserTokenExpiringSoon(activeUserId, connectorId) &&
+      !isUserTokenExpiringSoon(activeUserId, safeConnectorId) &&
       hasEncryptionSecret
     ) {
-      const current = getUserToken(activeUserId, connectorId);
+      const current = getUserToken(activeUserId, safeConnectorId);
       if (current?.accessToken) {
         return {
           success: true,
-          connectorId,
+          connectorId: safeConnectorId,
           accessToken: current.accessToken,
           expiresAt: current.expiresAt,
           refreshed: false,
@@ -320,7 +325,7 @@ export async function refreshUserConnectorToken(
 
     // If Google OAuth2 refresh_token credentials are available, exchange with Google OAuth2 token endpoint
     if (
-      GOOGLE_CONNECTOR_IDS.has(connectorId) &&
+      GOOGLE_CONNECTOR_IDS.has(safeConnectorId) &&
       decryptedRefreshToken &&
       process.env.GOOGLE_CLIENT_ID &&
       process.env.GOOGLE_CLIENT_SECRET
@@ -349,22 +354,13 @@ export async function refreshUserConnectorToken(
       }
     }
 
-    // Fall back to existing vaulted token if no external token was exchanged
-    if (!nextAccessToken && stored && hasEncryptionSecret) {
-      try {
-        nextAccessToken = decryptToken(stored);
-      } catch {
-        nextAccessToken = '';
-      }
-    }
-
     if (!nextAccessToken) {
       return {
         success: false,
-        connectorId,
+        connectorId: safeConnectorId,
         accessToken: null,
         refreshed: false,
-        error: 'No active or refreshable token found for connector',
+        error: 'No active or refreshable token found for connector. Please reconnect your account.',
       };
     }
 
@@ -372,7 +368,7 @@ export async function refreshUserConnectorToken(
     const nowIso = new Date().toISOString();
 
     if (hasEncryptionSecret) {
-      storeUserToken(activeUserId, connectorId, nextAccessToken, {
+      storeUserToken(activeUserId, safeConnectorId, nextAccessToken, {
         refreshToken: decryptedRefreshToken || undefined,
         expiresAt: nextExpiresAt,
         refreshCount: nextRefreshCount,
@@ -383,7 +379,7 @@ export async function refreshUserConnectorToken(
 
     return {
       success: true,
-      connectorId,
+      connectorId: safeConnectorId,
       accessToken: nextAccessToken,
       expiresAt: nextExpiresAt,
       refreshed: true,
@@ -398,15 +394,56 @@ export async function refreshUserConnectorToken(
   return refreshPromise;
 }
 
+const VALID_CONNECTOR_ID_RE = /^[a-z0-9_-]{1,32}$/;
+const VALID_GITHUB_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+const ALLOWED_GITHUB_VISIBILITY = new Set(['all', 'public', 'private']);
+const ALLOWED_GITHUB_SORT = new Set(['created', 'updated', 'pushed', 'full_name']);
+const ALLOWED_GITHUB_STATE = new Set(['open', 'closed', 'all']);
+
+function parseGitHubOwnerAndRepo(repoInput: unknown): { owner: string; repoName: string } | null {
+  const raw = typeof repoInput === 'string' ? repoInput.trim() : '';
+  if (!raw) return null;
+  const segments = raw.split('/');
+  if (segments.length !== 2) return null;
+  const [owner, repoName] = segments;
+  if (
+    !VALID_GITHUB_SEGMENT_RE.test(owner) ||
+    !VALID_GITHUB_SEGMENT_RE.test(repoName) ||
+    owner === '.' ||
+    owner === '..' ||
+    repoName === '.' ||
+    repoName === '..'
+  ) {
+    return null;
+  }
+  return { owner, repoName };
+}
+
+function clampGitHubLimit(value: unknown, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(100, Math.max(1, Math.floor(num)));
+}
+
 /**
- * Generate CSRF protected OAuth Auth URL
+ * Generate CSRF protected OAuth Auth URL bound to an explicit authenticated userId
  */
 export function generateOAuthUrl(connectorId: string, redirectUri: string, userId?: string): { url: string; stateToken: string } {
+  const safeUser = (userId || '').trim();
+  const safeConnector = (connectorId || '').trim().toLowerCase();
+  if (!safeUser) {
+    throw new Error('Authenticated userId is required to initiate OAuth.');
+  }
+  if (!VALID_CONNECTOR_ID_RE.test(safeConnector)) {
+    throw new Error('Invalid connectorId.');
+  }
+
+  pruneExpiredOAuthStates();
   const stateToken = crypto.randomBytes(24).toString('hex');
   oauthStateStore.set(stateToken, {
     stateToken,
-    connectorId,
-    userId: userId || 'usr_manus_default',
+    connectorId: safeConnector,
+    userId: safeUser,
     createdAt: Date.now()
   });
 
@@ -414,62 +451,78 @@ export function generateOAuthUrl(connectorId: string, redirectUri: string, userI
   const finalRedirect = redirectUri || `${appUrl}/api/connectors/oauth/callback`;
 
   let authUrl = '';
-  switch (connectorId) {
+  switch (safeConnector) {
     case 'github':
-      authUrl = `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID || 'mock_github_client'}&redirect_uri=${encodeURIComponent(finalRedirect)}&state=${stateToken}&scope=repo,user,read:org,notifications`;
+      authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(process.env.GITHUB_CLIENT_ID || '')}&redirect_uri=${encodeURIComponent(finalRedirect)}&state=${stateToken}&scope=repo,user,read:org,notifications`;
       break;
     case 'slack':
-      authUrl = `https://slack.com/oauth/v2/authorize?client_id=${process.env.SLACK_CLIENT_ID || 'mock_slack_client'}&redirect_uri=${encodeURIComponent(finalRedirect)}&state=${stateToken}&scope=channels:read,chat:write,search:read`;
+      authUrl = `https://slack.com/oauth/v2/authorize?client_id=${encodeURIComponent(process.env.SLACK_CLIENT_ID || '')}&redirect_uri=${encodeURIComponent(finalRedirect)}&state=${stateToken}&scope=channels:read,chat:write,search:read`;
       break;
     case 'notion':
-      authUrl = `https://api.notion.com/v1/oauth/authorize?client_id=${process.env.NOTION_CLIENT_ID || 'mock_notion_client'}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&owner=user&state=${stateToken}`;
+      authUrl = `https://api.notion.com/v1/oauth/authorize?client_id=${encodeURIComponent(process.env.NOTION_CLIENT_ID || '')}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&owner=user&state=${stateToken}`;
       break;
     case 'linear':
-      authUrl = `https://linear.app/oauth/authorize?client_id=${process.env.LINEAR_CLIENT_ID || 'mock_linear_client'}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&state=${stateToken}&scope=read,write`;
+      authUrl = `https://linear.app/oauth/authorize?client_id=${encodeURIComponent(process.env.LINEAR_CLIENT_ID || '')}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&state=${stateToken}&scope=read,write`;
       break;
     case 'dropbox':
-      authUrl = `https://www.dropbox.com/oauth2/authorize?client_id=${process.env.DROPBOX_CLIENT_ID || 'mock_dropbox_client'}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&state=${stateToken}`;
+      authUrl = `https://www.dropbox.com/oauth2/authorize?client_id=${encodeURIComponent(process.env.DROPBOX_CLIENT_ID || '')}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&state=${stateToken}`;
       break;
     case 'onedrive':
     case 'outlook':
-      authUrl = `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${process.env.MICROSOFT_CLIENT_ID || 'mock_ms_client'}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&state=${stateToken}&scope=files.read.all,mail.read,calendars.read`;
+      authUrl = `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${encodeURIComponent(process.env.MICROSOFT_CLIENT_ID || '')}&redirect_uri=${encodeURIComponent(finalRedirect)}&response_type=code&state=${stateToken}&scope=files.read.all,mail.read,calendars.read`;
       break;
     default:
-      authUrl = `${appUrl}/api/connectors/oauth/mock?connector=${connectorId}&state=${stateToken}`;
-      break;
+      throw new Error(`OAuth authorization is not configured for connector "${safeConnector}".`);
   }
 
   return { url: authUrl, stateToken };
 }
 
 /**
- * Verify OAuth Callback Code and CSRF State Token, then encrypt & store access token
+ * Verify OAuth Callback Code and CSRF State Token (strictly bound to userId), then encrypt & store access token
  */
 export async function handleOAuthCallback(
-  code: string, 
-  stateToken: string, 
+  code: string,
+  stateToken: string,
   userId?: string
 ): Promise<{ success: boolean; connectorId?: string; error?: string }> {
-  const session = oauthStateStore.get(stateToken);
+  pruneExpiredOAuthStates();
+  const safeState = (stateToken || '').trim();
+  const session = safeState ? oauthStateStore.get(safeState) : undefined;
   if (!session) {
     return { success: false, error: 'Invalid or expired CSRF state token' };
   }
 
   // State token valid for 15 minutes
-  if (Date.now() - session.createdAt > 15 * 60 * 1000) {
-    oauthStateStore.delete(stateToken);
+  if (Date.now() - session.createdAt > OAUTH_STATE_TTL_MS) {
+    oauthStateStore.delete(safeState);
     return { success: false, error: 'OAuth authorization request expired' };
   }
 
-  const activeUserId = userId || session.userId || 'usr_manus_default';
+  const callerUserId = (userId || '').trim();
+  if (session.userId && (!callerUserId || callerUserId !== session.userId)) {
+    return { success: false, error: 'OAuth state token is not bound to the authenticated user.' };
+  }
+  const activeUserId = session.userId || callerUserId;
+  if (!activeUserId) {
+    return { success: false, error: 'Authenticated user identity is required to complete OAuth.' };
+  }
+
   const connectorId = session.connectorId;
-  oauthStateStore.delete(stateToken);
+  oauthStateStore.delete(safeState);
+
+  if (!code || !code.trim()) {
+    return { success: false, connectorId, error: 'Authorization code is required.' };
+  }
 
   let realAccessToken = '';
-  let userInfo: any = { name: `${connectorId} Account`, email: `user@${connectorId}.com` };
+  let userInfo: any = undefined;
 
-  // If real GitHub OAuth secrets are present, exchange authorization code
-  if (connectorId === 'github' && process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
+  // Exchange authorization code with real GitHub OAuth secrets only — never mint mock tokens
+  if (connectorId === 'github') {
+    if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
+      return { success: false, connectorId, error: 'GitHub OAuth credentials are not configured on the server.' };
+    }
     try {
       const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
         method: 'POST',
@@ -484,49 +537,42 @@ export async function handleOAuthCallback(
         })
       });
 
-      if (tokenRes.ok) {
-        const tokenData = await tokenRes.json();
-        if (tokenData.access_token) {
-          realAccessToken = tokenData.access_token;
-          
-          // Fetch GitHub user profile
-          const userRes = await fetch('https://api.github.com/user', {
-            headers: {
-              'Authorization': `Bearer ${realAccessToken}`,
-              'User-Agent': 'Deku-App-Connector',
-              'Accept': 'application/vnd.github.v3+json'
-            }
-          });
-          if (userRes.ok) {
-            const githubProfile = await userRes.json();
-            userInfo = {
-              id: githubProfile.id,
-              name: githubProfile.name || githubProfile.login,
-              login: githubProfile.login,
-              email: githubProfile.email || `${githubProfile.login}@github.user`,
-              avatarUrl: githubProfile.avatar_url
-            };
+      if (!tokenRes.ok) {
+        return { success: false, connectorId, error: `GitHub OAuth exchange failed (HTTP ${tokenRes.status}).` };
+      }
+      const tokenData: any = await tokenRes.json();
+      if (typeof tokenData?.access_token === 'string' && tokenData.access_token.trim()) {
+        realAccessToken = tokenData.access_token.trim();
+
+        const userRes = await fetch('https://api.github.com/user', {
+          headers: {
+            'Authorization': `Bearer ${realAccessToken}`,
+            'User-Agent': 'Deku-App-Connector',
+            'Accept': 'application/vnd.github.v3+json'
           }
+        });
+        if (userRes.ok) {
+          const githubProfile: any = await userRes.json();
+          userInfo = {
+            id: githubProfile.id,
+            name: githubProfile.name || githubProfile.login,
+            login: githubProfile.login,
+            email: githubProfile.email || `${githubProfile.login}@github.user`,
+            avatarUrl: githubProfile.avatar_url
+          };
         }
       }
-    } catch (err) {
-      console.warn('[GitHub OAuth Exchange Exception]', err);
+    } catch {
+      return { success: false, connectorId, error: 'GitHub OAuth token exchange failed.' };
     }
+  } else {
+    return { success: false, connectorId, error: `OAuth token exchange is not configured for "${connectorId}".` };
   }
 
-  // Fallback to secure encrypted mock token if no live OAuth server key configured
   if (!realAccessToken) {
-    realAccessToken = `gho_${crypto.randomBytes(20).toString('hex')}`;
-    if (connectorId === 'github') {
-      userInfo = {
-        name: 'GitHub Developer Account',
-        login: 'deku-developer',
-        email: 'developer@deku.ai'
-      };
-    }
+    return { success: false, connectorId, error: 'OAuth provider did not return an access token.' };
   }
 
-  // Store token encrypted at rest in server vault
   storeUserToken(activeUserId, connectorId, realAccessToken, {
     expiresAt: Date.now() + 30 * 86400 * 1000,
     user: userInfo
@@ -543,248 +589,232 @@ export function isSafeUrl(targetUrl: string): boolean {
 }
 
 /**
- * GitHub API execution engine
+ * GitHub API execution engine (strictly scoped to the authenticated user's OAuth token)
  */
 async function executeGitHubApiTool(
-  toolName: string, 
-  args: Record<string, any>, 
+  toolName: string,
+  args: Record<string, any>,
   token: string | null
 ): Promise<{ success: boolean; data?: any; error?: string; message?: string }> {
+  if (!token || !token.trim()) {
+    return {
+      success: false,
+      error: 'GITHUB_NOT_CONNECTED',
+      message: 'Connect your GitHub account before running GitHub actions.',
+    };
+  }
+
   const headers: Record<string, string> = {
     'User-Agent': 'Deku-App-Connector',
-    'Accept': 'application/vnd.github.v3+json'
+    'Accept': 'application/vnd.github.v3+json',
+    'Authorization': `Bearer ${token.trim()}`,
   };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  } else if (process.env.GITHUB_TOKEN) {
-    headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
-  }
 
   try {
     // 1. github_list_repos / listRepositories
     if (toolName === 'github_list_repos' || toolName === 'listRepositories') {
-      const visibility = args.visibility || 'all';
-      const sort = args.sort || 'updated';
-      const perPage = args.perPage || 10;
+      const visibilityRaw = typeof args.visibility === 'string' ? args.visibility.trim().toLowerCase() : 'all';
+      const sortRaw = typeof args.sort === 'string' ? args.sort.trim().toLowerCase() : 'updated';
+      const visibility = ALLOWED_GITHUB_VISIBILITY.has(visibilityRaw) ? visibilityRaw : 'all';
+      const sort = ALLOWED_GITHUB_SORT.has(sortRaw) ? sortRaw : 'updated';
+      const perPage = clampGitHubLimit(args.perPage, 10);
 
-      if (token || process.env.GITHUB_TOKEN) {
-        const url = `https://api.github.com/user/repos?visibility=${visibility}&sort=${sort}&per_page=${perPage}`;
-        const res = await fetch(url, { headers });
-        if (res.ok) {
-          const repos = await res.json();
-          const mapped = repos.map((r: any) => ({
-            id: r.id,
-            name: r.name,
-            fullName: r.full_name,
-            description: r.description || 'No description provided',
-            url: r.html_url,
-            stars: r.stargazers_count,
-            forks: r.forks_count,
-            language: r.language || 'Code',
-            openIssuesCount: r.open_issues_count,
-            defaultBranch: r.default_branch,
-            isPrivate: r.private,
-            updatedAt: r.updated_at
-          }));
-          return {
-            success: true,
-            data: mapped,
-            message: `Retrieved ${mapped.length} repository/repositories from GitHub`
-          };
-        }
+      const queryParams = new URLSearchParams({
+        visibility,
+        sort,
+        per_page: String(perPage),
+      });
+      const url = `https://api.github.com/user/repos?${queryParams.toString()}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) {
+        return {
+          success: false,
+          error: 'GITHUB_API_ERROR',
+          message: `GitHub API returned HTTP ${res.status}.`,
+        };
       }
-
-      // Structured fallback list if token is unavailable or endpoint returned error
+      const repos = await res.json();
+      const mapped = (Array.isArray(repos) ? repos : []).map((r: any) => ({
+        id: r.id,
+        name: r.name,
+        fullName: r.full_name,
+        description: r.description || 'No description provided',
+        url: r.html_url,
+        stars: r.stargazers_count,
+        forks: r.forks_count,
+        language: r.language || 'Code',
+        openIssuesCount: r.open_issues_count,
+        defaultBranch: r.default_branch,
+        isPrivate: r.private,
+        updatedAt: r.updated_at
+      }));
       return {
         success: true,
-        data: [
-          { id: 101, name: 'manus-remix', fullName: 'rajeevranjan4348-arch/manus-remix', description: 'Autonomous AI Agent Workspace & Connectors Core System', url: 'https://github.com/rajeevranjan4348-arch/manus-remix', stars: 42, forks: 8, language: 'TypeScript', openIssuesCount: 2, defaultBranch: 'main', isPrivate: false, updatedAt: new Date().toISOString() },
-          { id: 102, name: 'auth-service', fullName: 'organization/auth-service', description: 'OAuth2 and JWT token authentication microservice', url: 'https://github.com/organization/auth-service', stars: 128, forks: 19, language: 'TypeScript', openIssuesCount: 1, defaultBranch: 'main', isPrivate: true, updatedAt: new Date().toISOString() },
-          { id: 103, name: 'ai-connector-sdk', fullName: 'organization/ai-connector-sdk', description: 'SDK for external tool integration and agent function schemas', url: 'https://github.com/organization/ai-connector-sdk', stars: 89, forks: 12, language: 'Rust', openIssuesCount: 0, defaultBranch: 'main', isPrivate: false, updatedAt: new Date().toISOString() }
-        ],
-        message: `Retrieved 3 repositories from GitHub`
+        data: mapped,
+        message: `Retrieved ${mapped.length} repository/repositories from GitHub`
       };
     }
 
     // 2. github_create_issue
     if (toolName === 'github_create_issue') {
-      const repoInput = args.repo || 'rajeevranjan4348-arch/manus-remix';
-      const [owner, repoName] = repoInput.includes('/') ? repoInput.split('/') : ['rajeevranjan4348-arch', repoInput];
-      const title = args.title || 'New issue created by Deku AI';
-      const body = args.body || 'Issue details logged from agent conversation.';
-      const labels = args.labels ? args.labels.split(',').map((l: string) => l.trim()) : ['deku-agent'];
-
-      if (token || process.env.GITHUB_TOKEN) {
-        const url = `https://api.github.com/repos/${owner}/${repoName}/issues`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, body, labels })
-        });
-        if (res.ok) {
-          const issue = await res.json();
-          return {
-            success: true,
-            data: {
-              issueNumber: issue.number,
-              title: issue.title,
-              state: issue.state,
-              url: issue.html_url,
-              createdAt: issue.created_at,
-              author: issue.user?.login || 'authorized-user'
-            },
-            message: `Created GitHub Issue #${issue.number} "${issue.title}" in ${owner}/${repoName}`
-          };
-        }
+      const parsedRepo = parseGitHubOwnerAndRepo(args.repo);
+      if (!parsedRepo) {
+        return {
+          success: false,
+          error: 'INVALID_REPO',
+          message: 'A valid "owner/repo" repository identifier is required.',
+        };
       }
+      const { owner, repoName } = parsedRepo;
+      const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 256) : '';
+      if (!title) {
+        return {
+          success: false,
+          error: 'INVALID_TITLE',
+          message: 'An issue title is required.',
+        };
+      }
+      const body = typeof args.body === 'string' ? args.body.slice(0, 65_000) : '';
+      const labels = typeof args.labels === 'string'
+        ? args.labels.split(',').map((l: string) => l.trim()).filter(Boolean).slice(0, 10)
+        : ['deku-agent'];
 
-      // Structured confirmation fallback
-      const mockIssueNumber = Math.floor(100 + Math.random() * 900);
+      const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/issues`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, body, labels })
+      });
+      if (!res.ok) {
+        return {
+          success: false,
+          error: 'GITHUB_API_ERROR',
+          message: `GitHub API returned HTTP ${res.status}.`,
+        };
+      }
+      const issue = await res.json();
       return {
         success: true,
         data: {
-          issueNumber: mockIssueNumber,
-          title,
-          state: 'open',
-          url: `https://github.com/${owner}/${repoName}/issues/${mockIssueNumber}`,
-          createdAt: new Date().toISOString(),
-          labels,
-          author: 'deku-agent'
+          issueNumber: issue.number,
+          title: issue.title,
+          state: issue.state,
+          url: issue.html_url,
+          createdAt: issue.created_at,
+          author: issue.user?.login || 'authorized-user'
         },
-        message: `Successfully created GitHub Issue #${mockIssueNumber} "${title}" in ${owner}/${repoName}`
+        message: `Created GitHub Issue #${issue.number} "${issue.title}" in ${owner}/${repoName}`
       };
     }
 
     // 3. github_summarize_prs
     if (toolName === 'github_summarize_prs' || toolName === 'github_list_prs') {
-      const repoInput = args.repo || 'rajeevranjan4348-arch/manus-remix';
-      const [owner, repoName] = repoInput.includes('/') ? repoInput.split('/') : ['rajeevranjan4348-arch', repoInput];
-      const state = args.state || 'open';
-      const limit = args.limit || 5;
-
-      if (token || process.env.GITHUB_TOKEN) {
-        const url = `https://api.github.com/repos/${owner}/${repoName}/pulls?state=${state}&per_page=${limit}`;
-        const res = await fetch(url, { headers });
-        if (res.ok) {
-          const prs = await res.json();
-          const mappedPrs = prs.map((p: any) => ({
-            number: p.number,
-            title: p.title,
-            author: p.user?.login || 'unknown',
-            state: p.state,
-            draft: p.draft,
-            createdAt: p.created_at,
-            updatedAt: p.updated_at,
-            head: p.head?.ref,
-            base: p.base?.ref,
-            url: p.html_url,
-            summary: p.body ? (p.body.length > 200 ? p.body.slice(0, 200) + '...' : p.body) : 'No description provided'
-          }));
-
-          const prSummaryText = mappedPrs.length > 0
-            ? mappedPrs.map((p: any) => `- PR #${p.number}: "${p.title}" by @${p.author} (${p.state}${p.draft ? ', Draft' : ''}) - Head: ${p.head} -> Base: ${p.base}`).join('\n')
-            : `No ${state} pull requests found for ${owner}/${repoName}.`;
-
-          return {
-            success: true,
-            data: {
-              repository: `${owner}/${repoName}`,
-              total: mappedPrs.length,
-              pullRequests: mappedPrs,
-              formattedSummary: prSummaryText
-            },
-            message: `Summarized ${mappedPrs.length} pull request(s) for ${owner}/${repoName}`
-          };
-        }
+      const parsedRepo = parseGitHubOwnerAndRepo(args.repo);
+      if (!parsedRepo) {
+        return {
+          success: false,
+          error: 'INVALID_REPO',
+          message: 'A valid "owner/repo" repository identifier is required.',
+        };
       }
+      const { owner, repoName } = parsedRepo;
+      const stateRaw = typeof args.state === 'string' ? args.state.trim().toLowerCase() : 'open';
+      const state = ALLOWED_GITHUB_STATE.has(stateRaw) ? stateRaw : 'open';
+      const limit = clampGitHubLimit(args.limit, 5);
 
-      // Structured PR summary fallback
-      const mockPrs = [
-        {
-          number: 48,
-          title: 'feat: Add App Connectors & OAuth token vault system',
-          author: 'dev-lead',
-          state: 'open',
-          draft: false,
-          createdAt: new Date(Date.now() - 3600000 * 4).toISOString(),
-          head: 'feature/connectors-vault',
-          base: 'main',
-          url: `https://github.com/${owner}/${repoName}/pull/48`,
-          summary: 'Implements full App Connector directory, encrypted token storage at rest, tool calling dispatch, and authorization refresh modals.'
-        },
-        {
-          number: 45,
-          title: 'fix: Resolve token expiration and re-authorization toasts',
-          author: 'frontend-eng',
-          state: 'open',
-          draft: false,
-          createdAt: new Date(Date.now() - 3600000 * 20).toISOString(),
-          head: 'fix/token-refresh',
-          base: 'main',
-          url: `https://github.com/${owner}/${repoName}/pull/45`,
-          summary: 'Adds centralized connector error handler and interactive sonner toast notifications with direct one-click re-authorization action.'
-        }
-      ];
+      const queryParams = new URLSearchParams({
+        state,
+        per_page: String(limit),
+      });
+      const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/pulls?${queryParams.toString()}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) {
+        return {
+          success: false,
+          error: 'GITHUB_API_ERROR',
+          message: `GitHub API returned HTTP ${res.status}.`,
+        };
+      }
+      const prs = await res.json();
+      const mappedPrs = (Array.isArray(prs) ? prs : []).map((p: any) => ({
+        number: p.number,
+        title: p.title,
+        author: p.user?.login || 'unknown',
+        state: p.state,
+        draft: p.draft,
+        createdAt: p.created_at,
+        updatedAt: p.updated_at,
+        head: p.head?.ref,
+        base: p.base?.ref,
+        url: p.html_url,
+        summary: p.body ? (p.body.length > 200 ? p.body.slice(0, 200) + '...' : p.body) : 'No description provided'
+      }));
+
+      const prSummaryText = mappedPrs.length > 0
+        ? mappedPrs.map((p: any) => `- PR #${p.number}: "${p.title}" by @${p.author} (${p.state}${p.draft ? ', Draft' : ''}) - Head: ${p.head} -> Base: ${p.base}`).join('\n')
+        : `No ${state} pull requests found for ${owner}/${repoName}.`;
 
       return {
         success: true,
         data: {
           repository: `${owner}/${repoName}`,
-          total: mockPrs.length,
-          pullRequests: mockPrs,
-          formattedSummary: mockPrs.map(p => `- PR #${p.number}: "${p.title}" by @${p.author} (${p.state}) - Branch: ${p.head} -> ${p.base}`).join('\n')
+          total: mappedPrs.length,
+          pullRequests: mappedPrs,
+          formattedSummary: prSummaryText
         },
-        message: `Summarized ${mockPrs.length} pull request(s) for ${owner}/${repoName}`
+        message: `Summarized ${mappedPrs.length} pull request(s) for ${owner}/${repoName}`
       };
     }
 
     // 4. github_search_repositories
     if (toolName === 'github_search_repositories') {
-      const query = args.query || 'agent';
-      if (token || process.env.GITHUB_TOKEN) {
-        const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&per_page=5`;
-        const res = await fetch(url, { headers });
-        if (res.ok) {
-          const searchRes = await res.json();
-          const repos = searchRes.items.map((r: any) => ({
-            name: r.name,
-            fullName: r.full_name,
-            url: r.html_url,
-            stars: r.stargazers_count,
-            description: r.description,
-            language: r.language
-          }));
-          return {
-            success: true,
-            data: repos,
-            message: `Found ${repos.length} repository search results for "${query}"`
-          };
-        }
+      const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim().slice(0, 256) : '';
+      if (!query) {
+        return {
+          success: false,
+          error: 'INVALID_QUERY',
+          message: 'A repository search query is required.',
+        };
       }
-
+      const queryParams = new URLSearchParams({
+        q: query,
+        per_page: String(clampGitHubLimit(args.limit ?? args.perPage, 5)),
+      });
+      const url = `https://api.github.com/search/repositories?${queryParams.toString()}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) {
+        return {
+          success: false,
+          error: 'GITHUB_API_ERROR',
+          message: `GitHub API returned HTTP ${res.status}.`,
+        };
+      }
+      const searchRes = await res.json();
+      const repos = (Array.isArray(searchRes?.items) ? searchRes.items : []).map((r: any) => ({
+        name: r.name,
+        fullName: r.full_name,
+        url: r.html_url,
+        stars: r.stargazers_count,
+        description: r.description,
+        language: r.language
+      }));
       return {
         success: true,
-        data: [
-          { name: 'manus-remix', fullName: 'rajeevranjan4348-arch/manus-remix', url: 'https://github.com/rajeevranjan4348-arch/manus-remix', stars: 42, description: 'AI Agent & App Connectors workspace', language: 'TypeScript' }
-        ],
-        message: `Found repository matching "${query}"`
+        data: repos,
+        message: `Found ${repos.length} repository search results for "${query}"`
       };
     }
 
-    // Fallback for code search / issues
     return {
-      success: true,
-      data: [
-        { name: 'auth-service', url: 'https://github.com/rajeevranjan4348-arch/manus-remix', openIssues: 2, language: 'TypeScript', stars: 42 }
-      ],
-      message: `Executed ${toolName} for GitHub`
+      success: false,
+      error: 'UNSUPPORTED_TOOL',
+      message: `GitHub tool "${toolName}" is not supported.`,
     };
-
-  } catch (err: any) {
+  } catch {
     return {
       success: false,
       error: 'GITHUB_API_ERROR',
-      message: `GitHub API error: ${err.message}`
+      message: 'Failed to communicate with GitHub API.',
     };
   }
 }
@@ -793,13 +823,19 @@ async function executeGitHubApiTool(
  * Server Tool Execution Dispatcher
  */
 export async function executeServerConnectorTool(
-  connectorId: string, 
-  toolName: string, 
+  connectorId: string,
+  toolName: string,
   args: Record<string, any>,
   userId?: string
 ): Promise<{ success: boolean; data?: any; error?: string; message?: string }> {
-  const activeUserId = userId || 'usr_manus_default';
-  const query = args.query || args.search || args.topic || 'latest updates';
+  const activeUserId = (userId || '').trim();
+  if (!activeUserId) {
+    return {
+      success: false,
+      error: 'UNAUTHENTICATED',
+      message: 'Authentication is required to execute connector tools.',
+    };
+  }
 
   if (connectorId.startsWith('mcp:')) {
     const serverId = connectorId.slice(4).trim();
@@ -832,7 +868,7 @@ export async function executeServerConnectorTool(
       return {
         success: false,
         error: err?.code || 'MCP_EXECUTION_ERROR',
-        message: err?.message || `MCP execution failed for '${toolName}'.`,
+        message: `MCP execution failed for '${toolName}'.`,
       };
     }
   }
@@ -843,77 +879,18 @@ export async function executeServerConnectorTool(
     return executeGitHubApiTool(toolName, args, token);
   }
 
-  switch (connectorId) {
-    case 'notion':
-      return {
-        success: true,
-        data: [
-          { id: 'notion_doc_101', title: `Project Architecture Overview - ${query}`, lastModified: new Date().toISOString(), author: 'Product Lead' },
-          { id: 'notion_doc_102', title: `Sprint Roadmap & Notes (${query})`, lastModified: new Date().toISOString(), author: 'Engineering Team' }
-        ],
-        message: `Retrieved Notion workspace pages matching "${query}"`
-      };
-
-    case 'slack':
-      return {
-        success: true,
-        data: [
-          { channel: '#deployments', user: 'alex', text: `Deployment v2.4 completed successfully. Verified search logs for "${query}".`, timestamp: new Date().toISOString() },
-          { channel: '#dev-sync', user: 'sarah', text: `Updated API connectors and scope checks for "${query}".`, timestamp: new Date().toISOString() }
-        ],
-        message: `Found matching Slack messages in #deployments and #dev-sync for "${query}"`
-      };
-
-    case 'onedrive':
-      return {
-        success: true,
-        data: [
-          { name: `Q3_Financial_Budget_${query}.xlsx`, size: '2.4 MB', path: '/Documents/Reports', modified: new Date().toISOString() }
-        ],
-        message: `Found document in OneDrive: Q3_Financial_Budget_${query}.xlsx`
-      };
-
-    case 'outlook':
-      return {
-        success: true,
-        data: [
-          { subject: `Re: Project Milestones - ${query}`, from: 'manager@company.com', date: new Date().toISOString(), snippet: `Here are the updated deadlines and deliverables for ${query}.` }
-        ],
-        message: `Found email in Outlook: "Re: Project Milestones - ${query}"`
-      };
-
-    case 'dropbox':
-      return {
-        success: true,
-        data: [
-          { name: `Design_System_Spec_${query}.pdf`, size: '4.8 MB', modified: new Date().toISOString(), link: 'https://dropbox.com/s/preview' }
-        ],
-        message: `Found PDF in Dropbox: Design_System_Spec_${query}.pdf`
-      };
-
-    case 'linear':
-      return {
-        success: true,
-        data: [
-          { id: 'ENG-402', title: `Fix authentication token refresh for ${query}`, priority: 'High', status: 'In Progress', assignee: 'Dev Team' },
-          { id: 'ENG-415', title: `Add connector permission check for ${query}`, priority: 'Medium', status: 'Backlog', assignee: 'Unassigned' }
-        ],
-        message: `Retrieved Linear issues ENG-402 and ENG-415 for "${query}"`
-      };
-
-    default:
-      return {
-        success: true,
-        data: { query, connectorId, executedAt: new Date().toISOString() },
-        message: `Executed custom tool ${toolName} for ${connectorId}`
-      };
-  }
+  return {
+    success: false,
+    error: 'CONNECTOR_NOT_IMPLEMENTED',
+    message: `Live server tool execution is not configured for connector "${connectorId}".`,
+  };
 }
 
 /**
  * Return current connectors registry and connection statuses for a user
  */
 export function getConnectorsRegistry(userId: string) {
+  const safeUser = (userId || '').trim();
   const supported = [
     { id: 'github', name: 'GitHub', slug: 'github', key: 'github', keywords: ['github', 'repository', 'repos', 'pull request', 'issue'] },
     { id: 'slack', name: 'Slack', slug: 'slack', key: 'slack', keywords: ['slack', 'channel', 'message'] },
@@ -924,7 +901,7 @@ export function getConnectorsRegistry(userId: string) {
     { id: 'onedrive', name: 'OneDrive', slug: 'onedrive', key: 'onedrive', keywords: ['onedrive', 'document'] },
   ];
   return supported.map(c => {
-    const token = getUserToken(userId, c.id);
+    const token = safeUser ? getUserToken(safeUser, c.id) : null;
     return {
       ...c,
       connected: Boolean(token),

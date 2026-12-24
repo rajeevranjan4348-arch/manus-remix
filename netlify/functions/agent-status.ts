@@ -10,6 +10,7 @@ import {
   extractClientFingerprint,
   resolveCorrelationId,
 } from '../../server/security/apiSecurityGateway';
+import { verifyBearerToken } from '../../src/middleware/auth';
 
 const configured = (...names: string[]) => names.some((name) => Boolean(process.env[name]?.trim()));
 
@@ -48,6 +49,9 @@ export default async (req: Request) => {
       },
     });
   }
+
+  const decoded = await verifyBearerToken(req.headers.get('authorization') || undefined);
+  const isAuthenticated = Boolean(decoded?.uid);
 
   const env = {
     gemini: configured('GEMINI_API_KEY'),
@@ -98,33 +102,53 @@ export default async (req: Request) => {
     { id: 25, name: 'Agent configuration and management', status: 'partial', note: 'Environment-based model configuration exists; authenticated capability management and audit are wired.' },
   ];
 
+  const providers = isAuthenticated
+    ? {
+        geminiConfigured: env.gemini,
+        anthropicConfigured: env.anthropic,
+        openaiConfigured: env.openai,
+        openrouterConfigured: env.openrouter,
+        webSearchProviderConfigured: env.webSearch,
+        agentReachBridgeTokenConfigured: env.agentReachToken,
+        databaseConfigured: env.database,
+        embeddingsProviderConfigured: env.embeddings,
+        sandboxRuntimeConfigured: env.sandboxRuntime,
+        browserRuntimeConfigured: env.browserRuntime,
+        backgroundWorkerConfigured: env.backgroundWorker,
+        workerSecretConfigured: env.workerSecret,
+        policyGatewaySecretConfigured: env.policyGatewaySecret,
+        schedulerConfigured: env.scheduler,
+        notificationProviderConfigured: env.notifications,
+        githubTokenConfigured: env.githubToken,
+      }
+    : {
+        sandboxRuntimeConfigured: env.sandboxRuntime,
+        browserRuntimeConfigured: env.browserRuntime,
+        modelConfigured: hasAnyModel,
+      };
+
+  const exposedFeatures = isAuthenticated
+    ? features
+    : features.map(({ id, name }) => ({
+        id,
+        name,
+        status: 'auth_required',
+        note: 'Authenticate to view detailed configuration readiness.',
+      }));
+
   return new Response(JSON.stringify({
     ok: true,
+    authenticated: isAuthenticated,
     identity: {
       product: 'Deku AI',
       role: 'Independent AI workspace assistant',
     },
     requestId,
     generatedAt: new Date().toISOString(),
-    note: 'Readiness reflects source-level and environment-variable indicators only. It is not a live provider health check and does not mean a feature is complete.',
-    providers: {
-      geminiConfigured: env.gemini,
-      anthropicConfigured: env.anthropic,
-      openaiConfigured: env.openai,
-      openrouterConfigured: env.openrouter,
-      webSearchProviderConfigured: env.webSearch,
-      agentReachBridgeTokenConfigured: env.agentReachToken,
-      databaseConfigured: env.database,
-      embeddingsProviderConfigured: env.embeddings,
-      sandboxRuntimeConfigured: env.sandboxRuntime,
-      browserRuntimeConfigured: env.browserRuntime,
-      backgroundWorkerConfigured: env.backgroundWorker,
-      workerSecretConfigured: env.workerSecret,
-      policyGatewaySecretConfigured: env.policyGatewaySecret,
-      schedulerConfigured: env.scheduler,
-      notificationProviderConfigured: env.notifications,
-      githubTokenConfigured: env.githubToken,
-    },
-    features,
+    note: isAuthenticated
+      ? 'Readiness reflects source-level and environment-variable indicators only. It is not a live provider health check and does not mean a feature is complete.'
+      : 'Detailed credential and secret configuration indicators are redacted for unauthenticated requests.',
+    providers,
+    features: exposedFeatures,
   }), { status: 200, headers });
 };

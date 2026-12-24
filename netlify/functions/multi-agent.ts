@@ -20,8 +20,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) } });
 }
 
 function extractBearerToken(req: Request): string | undefined {
@@ -33,12 +33,47 @@ function extractBearerToken(req: Request): string | undefined {
 }
 
 async function readJsonBody(req: Request, maxBytes = 128 * 1024) {
-  const raw = await req.text();
-  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+  const cl = req.headers.get('content-length');
+  if (cl !== null && (!/^\d+$/.test(cl) || Number(cl) > maxBytes)) {
     return {
       ok: false as const,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+      response: jsonResponse(
+        { ok: false, code: /^\d+$/.test(cl) ? 'PAYLOAD_TOO_LARGE' : 'INVALID_CONTENT_LENGTH', error: 'Payload exceeds allowed limit.' },
+        /^\d+$/.test(cl) ? 413 : 400,
+      ),
     };
+  }
+  let raw = '';
+  if (req.body) {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return {
+            ok: false as const,
+            response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+          };
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+    } catch {
+      return {
+        ok: false as const,
+        response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Unable to read request body.' }, 400),
+      };
+    } finally {
+      reader.releaseLock();
+    }
   }
   if (!raw.trim()) return { ok: true as const, data: {} };
   try {
@@ -68,8 +103,15 @@ export async function handleMultiAgentRequest(
   }
 
   const rl = await checkSharedRateLimit(`multi_agent:${decoded.uid}`, 30, 60);
+  if (rl.unavailable) {
+    return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Multi-agent API temporarily unavailable.' }, 503);
+  }
   if (!rl.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for multi-agent API.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for multi-agent API.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSeconds) },
+    );
   }
 
   const url = new URL(req.url);

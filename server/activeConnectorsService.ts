@@ -126,25 +126,26 @@ export function isConnectorEligibleForHome(connector: Partial<BackendConnectorRe
 }
 
 export function setServerConnectorEnabledState(userId: string, connectorId: string, enabled: boolean): void {
-  const safeUser = (userId || 'usr_manus_default').trim();
+  const safeUser = (userId || '').trim();
   const safeId = connectorId.trim().toLowerCase();
-  if (!safeId) return;
+  if (!safeUser || !safeId) return;
   userConnectorEnabledOverrides.set(`${safeUser}:${safeId}`, Boolean(enabled));
 }
 
 export function getServerConnectorEnabledState(userId: string, connectorId: string, disabledSet: Set<string>): boolean {
-  const safeUser = (userId || 'usr_manus_default').trim();
+  const safeUser = (userId || '').trim();
   const safeId = connectorId.trim().toLowerCase();
   if (disabledSet.has(safeId)) return false;
+  if (!safeUser) return true;
   const override = userConnectorEnabledOverrides.get(`${safeUser}:${safeId}`);
   if (typeof override === 'boolean') return override;
   return true;
 }
 
 export function disconnectServerConnector(userId: string, connectorId: string): void {
-  const safeUser = (userId || 'usr_manus_default').trim();
+  const safeUser = (userId || '').trim();
   const safeId = connectorId.trim().toLowerCase();
-  if (!safeId) return;
+  if (!safeUser || !safeId) return;
   userConnectorEnabledOverrides.set(`${safeUser}:${safeId}`, false);
   revokeUserToken(safeUser, safeId);
 }
