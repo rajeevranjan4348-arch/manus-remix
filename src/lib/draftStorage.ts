@@ -82,8 +82,7 @@ export function getChatViewDraft(sessionId?: string): string {
     const storage = getStorage();
     if (!storage) return '';
     if (sessionId) {
-      const scoped = storage.getItem(`${DRAFT_STORAGE_KEYS.CHAT_VIEW}_${sessionId}`);
-      if (scoped) return scoped;
+      return storage.getItem(`${DRAFT_STORAGE_KEYS.CHAT_VIEW}_${sessionId}`) || '';
     }
     return storage.getItem(DRAFT_STORAGE_KEYS.CHAT_VIEW) || '';
   } catch {
@@ -101,10 +100,8 @@ export function saveChatViewDraft(text: string, sessionId?: string): void {
     const key = sessionId ? `${DRAFT_STORAGE_KEYS.CHAT_VIEW}_${sessionId}` : DRAFT_STORAGE_KEYS.CHAT_VIEW;
     if (!text || !text.trim()) {
       storage.removeItem(key);
-      if (sessionId) storage.removeItem(DRAFT_STORAGE_KEYS.CHAT_VIEW);
     } else {
       storage.setItem(key, text);
-      storage.setItem(DRAFT_STORAGE_KEYS.CHAT_VIEW, text);
     }
   } catch {
     // ignore
@@ -120,6 +117,7 @@ export function clearChatViewDraft(sessionId?: string): void {
     if (!storage) return;
     if (sessionId) {
       storage.removeItem(`${DRAFT_STORAGE_KEYS.CHAT_VIEW}_${sessionId}`);
+      return;
     }
     storage.removeItem(DRAFT_STORAGE_KEYS.CHAT_VIEW);
   } catch {

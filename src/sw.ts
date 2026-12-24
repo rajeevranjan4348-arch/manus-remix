@@ -419,7 +419,10 @@ sw.addEventListener('fetch', (event) => {
   // Never cache Netlify functions or live streaming/auth API routes
   if (url.pathname.startsWith('/.netlify/')) return;
   if (url.pathname.startsWith('/api/')) {
-    if (/^\/api\/tasks\/(?:list|get|history|status)/i.test(url.pathname)) {
+    if (
+      !request.headers.has('authorization') &&
+      /^\/api\/tasks\/(?:list|get|history|status)/i.test(url.pathname)
+    ) {
       event.respondWith(networkFirst(request, TASK_API_SNAPSHOTS_CACHE, 3000));
     }
     return;

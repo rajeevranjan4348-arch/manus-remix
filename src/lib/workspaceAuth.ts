@@ -346,14 +346,17 @@ async function tryBackendConnectorTokenRefresh(
 } | null> {
   if (typeof fetch !== 'function') return null;
   try {
+    const user = getCurrentUser();
+    const idToken =
+      user && typeof user.getIdToken === 'function'
+        ? await user.getIdToken().catch(() => null)
+        : null;
+    if (!idToken) return null;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      Authorization: `Bearer ${idToken}`,
     };
-    if (currentToken) {
-      headers.Authorization = `Bearer ${currentToken}`;
-    }
-    const user = getCurrentUser();
     const res = await fetch('/api/connectors/token/refresh', {
       method: 'POST',
       headers,
@@ -383,7 +386,7 @@ async function tryBackendConnectorTokenRefresh(
 
 /**
  * Silently refreshes the Google Workspace OAuth access token using a multi-strategy pipeline
- * (GIS silent token client -> Firebase force token refresh -> Backend connector vault refresh -> optional interactive fallback).
+ * (GIS silent token client -> Backend connector vault refresh -> optional interactive fallback).
  * Deduplicates concurrent refresh calls with a single-flight lock.
  */
 export async function refreshWorkspaceAccessToken(
@@ -435,37 +438,7 @@ export async function refreshWorkspaceAccessToken(
         };
       }
 
-      // Strategy 2: Firebase Auth user session token force-refresh
-      const user = getCurrentUser();
-      if (user && typeof user.getIdToken === 'function') {
-        try {
-          const freshIdToken = await user.getIdToken(true);
-          // If we already had a Google OAuth token (ya29.*), preserve it while renewing its active session lease via backend/Firebase,
-          // or use the refreshed Firebase token if no OAuth token was present.
-          const activeOAuthToken =
-            existingToken && existingToken.startsWith('ya29.') ? existingToken : freshIdToken;
-          if (activeOAuthToken) {
-            setCachedAccessToken(activeOAuthToken, {
-              expiresInMs: DEFAULT_GOOGLE_TOKEN_TTL_MS,
-              source: 'firebase_id_token',
-              incrementRefresh: true,
-            });
-            const meta = getWorkspaceTokenMetadata();
-            return {
-              success: true,
-              accessToken: activeOAuthToken,
-              refreshed: true,
-              expiresAt: meta?.expiresAt ?? null,
-              refreshCount: meta?.refreshCount ?? 1,
-              source: 'firebase_id_token',
-            };
-          }
-        } catch (err) {
-          console.warn('[Workspace Auth] Silent Firebase token refresh notice:', err);
-        }
-      }
-
-      // Strategy 3: Backend connector token vault refresh / sliding lease renewal
+      // Strategy 2: Backend connector token vault refresh (authenticated via Firebase ID token)
       const backendRefreshed = await tryBackendConnectorTokenRefresh(connectorId, existingToken);
       if (backendRefreshed?.accessToken) {
         setCachedAccessToken(backendRefreshed.accessToken, {
@@ -485,26 +458,7 @@ export async function refreshWorkspaceAccessToken(
         };
       }
 
-      // Strategy 4: If an existing token is present in a local/offline environment, extend its sliding window lease
-      // rather than dropping the user's session and forcing interactive re-login
-      if (existingToken && silentOnly) {
-        setCachedAccessToken(existingToken, {
-          expiresInMs: DEFAULT_GOOGLE_TOKEN_TTL_MS,
-          source: existingMeta?.source || 'google_oauth',
-          incrementRefresh: true,
-        });
-        const meta = getWorkspaceTokenMetadata();
-        return {
-          success: true,
-          accessToken: existingToken,
-          refreshed: true,
-          expiresAt: meta?.expiresAt ?? null,
-          refreshCount: meta?.refreshCount ?? 1,
-          source: meta?.source,
-        };
-      }
-
-      // Strategy 5: Interactive sign-in popup fallback only when silentOnly is false
+      // Strategy 3: Interactive sign-in popup fallback only when silentOnly is false
       if (!silentOnly) {
         const interactiveRes = await googleSignIn();
         if (interactiveRes?.accessToken) {
@@ -600,17 +554,7 @@ export const initWorkspaceAuth = (
         }
         if (onAuthSuccess) onAuthSuccess(user, getAccessToken() || activeToken);
       } else {
-        // Retrieve ID token as fallback authorization for user identity
-        try {
-          const idToken = await user.getIdToken();
-          if (idToken) {
-            setCachedAccessToken(idToken, { source: 'firebase_id_token' });
-            if (onAuthSuccess) onAuthSuccess(user, idToken);
-            return;
-          }
-        } catch (err) {
-          console.warn('[Workspace Auth] Token retrieval notice:', err);
-        }
+        // Do not place Firebase ID tokens into the Google Workspace OAuth access-token slot.
         if (!isSigningIn && onAuthFailure) {
           onAuthFailure();
         }
@@ -646,9 +590,9 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
       const result = await signInWithPopup(auth, workspaceGoogleProvider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
 
-      const token = credential?.accessToken || (await result.user.getIdToken());
+      const token = credential?.accessToken;
       if (!token) {
-        throw new Error('Failed to retrieve access token from Google authentication');
+        throw new Error('Failed to retrieve Google OAuth access token from Google authentication');
       }
 
       setCachedAccessToken(token, {

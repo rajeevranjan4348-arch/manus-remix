@@ -99,7 +99,10 @@ function tokenize(input: string): Token[] {
       i++;
       while (i < input.length && /[a-zA-Z0-9]/.test(input[i])) i++;
       const ident = input.slice(start, i).toLowerCase();
-      if (!(ident in CONSTANTS) && !(ident in FUNCTIONS)) {
+      if (
+        !Object.prototype.hasOwnProperty.call(CONSTANTS, ident) &&
+        !Object.prototype.hasOwnProperty.call(FUNCTIONS, ident)
+      ) {
         throw new Error(`Disallowed identifier: ${ident}`);
       }
       tokens.push({ type: 'ident', value: ident });
@@ -173,13 +176,13 @@ export function evaluateSafeMathExpression(rawExpression: string): number {
 
   const parseTerm = (depth: number): number => {
     if (depth > MAX_PARSE_DEPTH) throw new Error('Expression nesting too deep');
-    let left = parsePower(depth + 1);
+    let left = parseUnary(depth + 1);
     while (
       peek()?.type === 'op' &&
       (peek()!.value === '*' || peek()!.value === '/' || peek()!.value === '%')
     ) {
       const op = consume().value;
-      const right = parsePower(depth + 1);
+      const right = parseUnary(depth + 1);
       if (op === '*') left *= right;
       else if (op === '/') {
         if (right === 0) throw new Error('Division by zero');
@@ -192,17 +195,6 @@ export function evaluateSafeMathExpression(rawExpression: string): number {
     return left;
   };
 
-  const parsePower = (depth: number): number => {
-    if (depth > MAX_PARSE_DEPTH) throw new Error('Expression nesting too deep');
-    const base = parseUnary(depth + 1);
-    if (peek()?.type === 'op' && peek()!.value === '^') {
-      consume();
-      const exponent = parsePower(depth + 1); // right-associative
-      return Math.pow(base, exponent);
-    }
-    return base;
-  };
-
   const parseUnary = (depth: number): number => {
     if (depth > MAX_PARSE_DEPTH) throw new Error('Expression nesting too deep');
     if (peek()?.type === 'op' && (peek()!.value === '+' || peek()!.value === '-')) {
@@ -210,7 +202,18 @@ export function evaluateSafeMathExpression(rawExpression: string): number {
       const val = parseUnary(depth + 1);
       return op === '-' ? -val : val;
     }
-    return parsePrimary(depth + 1);
+    return parsePower(depth + 1);
+  };
+
+  const parsePower = (depth: number): number => {
+    if (depth > MAX_PARSE_DEPTH) throw new Error('Expression nesting too deep');
+    const base = parsePrimary(depth + 1);
+    if (peek()?.type === 'op' && peek()!.value === '^') {
+      consume();
+      const exponent = parseUnary(depth + 1); // right-associative and supports unary exponents like 2^-3
+      return Math.pow(base, exponent);
+    }
+    return base;
   };
 
   const parsePrimary = (depth: number): number => {
@@ -227,10 +230,12 @@ export function evaluateSafeMathExpression(rawExpression: string): number {
 
     if (tok.type === 'ident') {
       consume();
-      if (tok.value in CONSTANTS && peek()?.type !== 'lparen') {
+      if (Object.prototype.hasOwnProperty.call(CONSTANTS, tok.value) && peek()?.type !== 'lparen') {
         return CONSTANTS[tok.value];
       }
-      const fn = FUNCTIONS[tok.value];
+      const fn = Object.prototype.hasOwnProperty.call(FUNCTIONS, tok.value)
+        ? FUNCTIONS[tok.value]
+        : undefined;
       if (!fn) {
         throw new Error(`Unknown function: ${tok.value}`);
       }

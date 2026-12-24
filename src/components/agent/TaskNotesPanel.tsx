@@ -70,11 +70,16 @@ export function TaskNotesPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const lastSavedContentRef = useRef<string>('');
+  const contentRef = useRef<string>('');
   const activeTaskIdRef = useRef<string>(taskId);
 
   useEffect(() => {
     activeTaskIdRef.current = taskId;
   }, [taskId]);
+
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
 
   // Load note when taskId changes
   useEffect(() => {
@@ -88,6 +93,7 @@ export function TaskNotesPanel({
 
     const local = getLocalTaskNote(taskId);
     const initialContent = local?.content || '';
+    contentRef.current = initialContent;
     setContent(initialContent);
     lastSavedContentRef.current = initialContent;
     setLastSavedAt(local?.updatedAt || null);
@@ -100,6 +106,7 @@ export function TaskNotesPanel({
       .then((loaded) => {
         if (cancelled) return;
         const nextContent = loaded?.content || '';
+        contentRef.current = nextContent;
         setContent(nextContent);
         lastSavedContentRef.current = nextContent;
         setLastSavedAt(loaded?.updatedAt || null);
@@ -114,16 +121,13 @@ export function TaskNotesPanel({
       if (cancelled || !remote) return;
       // Only update editor if there are no local unsaved changes
       if (lastSavedContentRef.current === remote.content) return;
-      setContent((current) => {
-        if (current !== lastSavedContentRef.current) {
-          return current;
-        }
-        lastSavedContentRef.current = remote.content;
-        setLastSavedAt(remote.updatedAt);
-        setSaveStatus(remote.content ? 'saved' : 'idle');
-        onNotePresenceChange?.(remote.content.trim().length > 0);
-        return remote.content;
-      });
+      if (contentRef.current !== lastSavedContentRef.current) return;
+      lastSavedContentRef.current = remote.content;
+      contentRef.current = remote.content;
+      setContent(remote.content);
+      setLastSavedAt(remote.updatedAt);
+      setSaveStatus(remote.content ? 'saved' : 'idle');
+      onNotePresenceChange?.(remote.content.trim().length > 0);
     });
 
     const handleLocalNoteEvent = (event: Event) => {
@@ -134,6 +138,7 @@ export function TaskNotesPanel({
       const nextContent = updated?.content || '';
       if (nextContent === lastSavedContentRef.current) return;
       lastSavedContentRef.current = nextContent;
+      contentRef.current = nextContent;
       setContent(nextContent);
       setLastSavedAt(updated?.updatedAt || null);
       setSaveStatus(nextContent ? 'saved' : 'idle');
@@ -154,6 +159,9 @@ export function TaskNotesPanel({
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
+        if (contentRef.current !== lastSavedContentRef.current) {
+          void saveTaskNote(taskId, contentRef.current).catch(() => {});
+        }
       }
     };
   }, [taskId]);
@@ -171,6 +179,7 @@ export function TaskNotesPanel({
       setSaveStatus('saving');
       try {
         const saved = await saveTaskNote(targetId, textToSave);
+        if (activeTaskIdRef.current !== targetId) return;
         lastSavedContentRef.current = saved.content;
         setLastSavedAt(saved.updatedAt);
         setSaveStatus('saved');
@@ -179,6 +188,7 @@ export function TaskNotesPanel({
           toast.success('Task notes saved');
         }
       } catch {
+        if (activeTaskIdRef.current !== targetId) return;
         setSaveStatus('error');
         toast.error('Could not save task notes');
       }
@@ -191,6 +201,7 @@ export function TaskNotesPanel({
       nextValue.length > MAX_TASK_NOTE_LENGTH
         ? nextValue.slice(0, MAX_TASK_NOTE_LENGTH)
         : nextValue;
+    contentRef.current = clamped;
     setContent(clamped);
     setConfirmClear(false);
 

@@ -312,6 +312,7 @@ interface RecentLaunch {
 }
 
 const recentLaunches: RecentLaunch[] = [];
+const inFlightLaunches = new Map<string, number>();
 const DUPLICATE_WINDOW_MS = 2500;
 const MAX_RECENT = 8;
 
@@ -319,10 +320,41 @@ function recentKey(appName: string): string {
   return appName.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Returns true when the same app was requested within the short window. */
+function launchKeys(appName: string, commandId?: string): string[] {
+  const keys = [recentKey(appName)];
+  if (commandId) keys.push(`id:${commandId}`);
+  return keys;
+}
+
+function addInFlightLaunch(appName: string, commandId?: string): string[] {
+  const keys = launchKeys(appName, commandId);
+  for (const key of keys) {
+    inFlightLaunches.set(key, (inFlightLaunches.get(key) ?? 0) + 1);
+  }
+  return keys;
+}
+
+function removeInFlightLaunch(keys: string[]): void {
+  for (const key of keys) {
+    const next = (inFlightLaunches.get(key) ?? 0) - 1;
+    if (next <= 0) {
+      inFlightLaunches.delete(key);
+    } else {
+      inFlightLaunches.set(key, next);
+    }
+  }
+}
+
+/** Returns true when the same app is in flight or was requested within the short window. */
 function isRecentDuplicate(appName: string, commandId?: string): boolean {
   const now = Date.now();
   const key = recentKey(appName);
+  if ((inFlightLaunches.get(key) ?? 0) > 0) {
+    return true;
+  }
+  if (commandId && (inFlightLaunches.get(`id:${commandId}`) ?? 0) > 0) {
+    return true;
+  }
   const withinWindow = (entry: RecentLaunch) => now - entry.at >= 0 && now - entry.at < DUPLICATE_WINDOW_MS;
   if (commandId && recentLaunches.some((entry) => entry.key === `id:${commandId}` && withinWindow(entry))) {
     return true;
@@ -341,6 +373,7 @@ function rememberLaunch(appName: string, commandId?: string): void {
 /** Test seam: clears the in-memory duplicate window. */
 export function __resetAppLaunchHistoryForTests(): void {
   recentLaunches.length = 0;
+  inFlightLaunches.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +514,7 @@ export async function launchAndroidAppDetailed(
 
   const timeoutMs = 8000;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const inFlightKeys = addInFlightLaunch(requestedAppName, context.commandId);
   try {
     const result = await Promise.race([
       launcher.open({
@@ -489,7 +523,7 @@ export async function launchAndroidAppDetailed(
         ...(context.commandId ? { commandId: context.commandId } : {}),
       }),
       new Promise<NativeLaunchResult>((resolve) => {
-        timer = setTimeout(() => resolve({ status: 'error', errorCode: 'TIMEOUT', message: 'timeout' }), timeoutMs);
+        timer = setTimeout(() => resolve({ status: 'timeout', errorCode: 'TIMEOUT', message: 'timeout' }), timeoutMs);
       }),
     ]);
     const mapped = mapNativeLaunchResult(result || {}, requestedAppName);
@@ -501,6 +535,7 @@ export async function launchAndroidAppDetailed(
     return buildToolResult('error', 'Unable to open the app on this device.', { errorCode: 'NATIVE_ERROR' });
   } finally {
     if (timer) clearTimeout(timer);
+    removeInFlightLaunch(inFlightKeys);
   }
 }
 

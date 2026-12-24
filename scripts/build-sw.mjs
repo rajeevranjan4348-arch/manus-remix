@@ -98,7 +98,7 @@ async function buildServiceWorker() {
 
   const rawCode = result.outputFiles[0].text;
   const manifestJson = JSON.stringify(manifestEntries);
-  const injectedCode = rawCode.replace(/self\.__WB_MANIFEST/g, manifestJson);
+  const injectedCode = rawCode.replace(/self\.__WB_MANIFEST/g, () => manifestJson);
 
   fs.writeFileSync(swOutFile, injectedCode, 'utf8');
   const sizeKb = (Buffer.byteLength(injectedCode, 'utf8') / 1024).toFixed(2);

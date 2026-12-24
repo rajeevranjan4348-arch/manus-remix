@@ -307,6 +307,7 @@ export function useComposerAttachments(options?: { maxFiles?: number }) {
   const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([]);
   const attachmentsRef = useRef<ComposerAttachmentItem[]>([]);
   const activeObjectUrlsRef = useRef<Set<string>>(new Set());
+  const uploadAttemptRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     attachmentsRef.current = attachments;
@@ -317,17 +318,25 @@ export function useComposerAttachments(options?: { maxFiles?: number }) {
     return () => {
       activeObjectUrlsRef.current.forEach((url) => safeRevokeObjectUrl(url));
       activeObjectUrlsRef.current.clear();
+      uploadAttemptRef.current.clear();
     };
   }, []);
 
   const processItem = useCallback(async (item: ComposerAttachmentItem) => {
+    const attemptId = (uploadAttemptRef.current.get(item.id) ?? 0) + 1;
+    uploadAttemptRef.current.set(item.id, attemptId);
+    const isStale = () => uploadAttemptRef.current.get(item.id) !== attemptId;
+
     const result = await uploadAndValidateAttachment(item, (progress) => {
+      if (isStale()) return;
       setAttachments((prev) =>
         prev.map((curr) =>
           curr.id === item.id && curr.status === 'uploading' ? { ...curr, progress } : curr
         )
       );
     });
+
+    if (isStale()) return;
 
     setAttachments((prev) =>
       prev.map((curr) => {
@@ -430,6 +439,7 @@ export function useComposerAttachments(options?: { maxFiles?: number }) {
   );
 
   const removeAttachment = useCallback((id: string) => {
+    uploadAttemptRef.current.delete(id);
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id);
       if (target?.previewUrl) {
@@ -457,6 +467,7 @@ export function useComposerAttachments(options?: { maxFiles?: number }) {
   );
 
   const clearAttachments = useCallback((revokePreviewUrls = true) => {
+    uploadAttemptRef.current.clear();
     setAttachments((prev) => {
       if (revokePreviewUrls) {
         for (const item of prev) {

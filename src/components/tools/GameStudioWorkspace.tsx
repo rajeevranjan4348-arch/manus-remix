@@ -122,12 +122,25 @@ const GAME_TEMPLATES = [
 ];
 
 function splitHtmlToFiles(html: string): GameFileTab[] {
-  const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
-  const scriptMatch = html.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
-  const shell = html
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/i, '<link rel="stylesheet" href="styles.css" />')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/i, '<script src="game.js"></script>')
-    .trim();
+  const styleRegex = /<style[^>]*>([\s\S]*?)<\/style>/i;
+  const scriptRegex = /<script(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/i;
+  const styleMatches = html.match(/<style[^>]*>[\s\S]*?<\/style>/gi) || [];
+  const inlineScriptMatches = html.match(/<script(?![^>]*\bsrc\s*=)[^>]*>[\s\S]*?<\/script>/gi) || [];
+  const styleMatch = html.match(styleRegex);
+  const scriptMatch = html.match(scriptRegex);
+  if (styleMatches.length > 1 || inlineScriptMatches.length > 1) {
+    console.warn(
+      `[GameStudio] Preserving additional inline tags in index.html (${styleMatches.length} <style>, ${inlineScriptMatches.length} inline <script>).`
+    );
+  }
+  let shell = html;
+  if (styleMatch) {
+    shell = shell.replace(styleRegex, () => '<link rel="stylesheet" href="styles.css" />');
+  }
+  if (scriptMatch) {
+    shell = shell.replace(scriptRegex, () => '<script src="game.js"></script>');
+  }
+  shell = shell.trim();
   return [
     { path: 'index.html', language: 'html', content: shell || html },
     { path: 'styles.css', language: 'css', content: (styleMatch?.[1] || '').trim() },
@@ -142,13 +155,13 @@ function mergeFilesToHtml(files: GameFileTab[]): string {
   let out = html;
   if (css) {
     out = /<link[^>]*href=["']styles\.css["'][^>]*>/i.test(out)
-      ? out.replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, `<style>\n${css}\n</style>`)
-      : out.replace(/<\/head>/i, `<style>\n${css}\n</style>\n</head>`);
+      ? out.replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, () => `<style>\n${css}\n</style>`)
+      : out.replace(/<\/head>/i, () => `<style>\n${css}\n</style>\n</head>`);
   }
   if (js) {
     out = /<script[^>]*src=["']game\.js["'][^>]*><\/script>/i.test(out)
-      ? out.replace(/<script[^>]*src=["']game\.js["'][^>]*><\/script>/i, `<script>\n${js}\n</script>`)
-      : out.replace(/<\/body>/i, `<script>\n${js}\n</script>\n</body>`);
+      ? out.replace(/<script[^>]*src=["']game\.js["'][^>]*><\/script>/i, () => `<script>\n${js}\n</script>`)
+      : out.replace(/<\/body>/i, () => `<script>\n${js}\n</script>\n</body>`);
   }
   return out;
 }
@@ -171,6 +184,7 @@ export default function GameStudioWorkspace({
   const [progressStatus, setProgressStatus] = useState<CapabilityProgressUpdate | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastActionPayload, setLastActionPayload] = useState<{ action: 'generate' | 'iterate' | 'debug'; prompt: string } | null>(null);
+  const skipNextSplitForHtmlRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -186,6 +200,10 @@ export default function GameStudioWorkspace({
   }, [customCode, latestAssistantHtml]);
 
   useEffect(() => {
+    if (skipNextSplitForHtmlRef.current !== null && skipNextSplitForHtmlRef.current === effectiveHtml) {
+      skipNextSplitForHtmlRef.current = null;
+      return;
+    }
     setProjectFiles(splitHtmlToFiles(effectiveHtml));
   }, [effectiveHtml]);
 
@@ -223,10 +241,11 @@ export default function GameStudioWorkspace({
       });
 
       if (result?.previewHtml) {
-        setCustomCode(result.previewHtml);
         if (Array.isArray(result.files) && result.files.length > 0) {
+          skipNextSplitForHtmlRef.current = result.previewHtml;
           setProjectFiles(result.files);
         }
+        setCustomCode(result.previewHtml);
         setGameMeta({
           title: result.title || 'Generated Game',
           concept: result.conceptSummary || '',

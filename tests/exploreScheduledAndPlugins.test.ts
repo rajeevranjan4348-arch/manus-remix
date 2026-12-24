@@ -45,7 +45,7 @@ describe('Explore Button — Scheduled & Plugins Integration', () => {
     expect(appSrc).toContain('path="/scheduled"');
     expect(appSrc).toContain('<ScheduledTasksPage');
     expect(appSrc).toContain('<ConnectorsStorePanel');
-    expect(appSrc).toContain('initialSection={resolveConnectorsSection(activePanel)}');
+    expect(appSrc).toContain('initialSection={lastConnectorsSectionRef.current}');
   });
 
   it('provides full Scheduled Tasks page controls (upcoming, active, completed, failed, one-time, recurring, create, edit, pause, resume, delete)', () => {

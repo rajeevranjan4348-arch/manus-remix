@@ -1263,15 +1263,35 @@ export function ChatView({
   );
 
   const draftInputRef = React.useRef<string>(input);
-  draftInputRef.current = input;
   const draftTaskIdRef = React.useRef<string | undefined>(taskId || undefined);
-  draftTaskIdRef.current = taskId || undefined;
+  const prevTaskIdForDraftRef = React.useRef<string | undefined>(taskId || undefined);
   const isEditingDraftRef = React.useRef<boolean>(false);
+  if (prevTaskIdForDraftRef.current === (taskId || undefined)) {
+    draftInputRef.current = input;
+  }
+
+  // Sync draft input when taskId changes without overwriting the new task's draft
+  React.useEffect(() => {
+    const nextTaskId = taskId || undefined;
+    const prevTaskId = prevTaskIdForDraftRef.current;
+    if (prevTaskId === nextTaskId) return;
+    if (!isEditingDraftRef.current) {
+      saveChatViewDraft(draftInputRef.current, prevTaskId);
+    }
+    prevTaskIdForDraftRef.current = nextTaskId;
+    draftTaskIdRef.current = nextTaskId;
+    const nextDraft = getChatViewDraft(nextTaskId);
+    draftInputRef.current = nextDraft;
+    setInput(nextDraft);
+  }, [taskId]);
 
   // Non-blocking debounced draft persistence: prevents synchronous localStorage blocking on every keystroke
   React.useEffect(() => {
+    const currentTaskId = taskId || undefined;
     if (isEditingDraftRef.current) return;
-    scheduleDebouncedStorageWrite('chat_view_draft', () => saveChatViewDraft(input, taskId || undefined), 220);
+    if (prevTaskIdForDraftRef.current !== currentTaskId) return;
+    if (input !== draftInputRef.current) return;
+    scheduleDebouncedStorageWrite('chat_view_draft', () => saveChatViewDraft(input, currentTaskId), 220);
   }, [input, taskId]);
 
   // Periodic auto-save mechanism: periodically saves the current draft message to localStorage
@@ -1700,6 +1720,15 @@ export function ChatView({
     toast.success(`Sent "${driveFile.name}" as context to AI Agent`);
   };
 
+  const weatherMessageKey = React.useMemo(
+    () =>
+      messages
+        .slice(-3)
+        .map((m) => `${m?.id ?? ''}:${typeof m?.content === 'string' ? m.content : ''}`)
+        .join('\0'),
+    [messages]
+  );
+
   // Check only the latest messages for live weather data with bounded LRU cache & in-flight deduplication
   useEffect(() => {
     const recentSlice = messages.slice(-3);
@@ -1736,7 +1765,7 @@ export function ChatView({
         weatherRequestsRef.current.delete(msgKey);
       }
     });
-  }, [messages.length]);
+  }, [messages.length, weatherMessageKey]);
 
   const handleApproveTool = async () => {
     if (!pendingApproval) return;
@@ -1864,7 +1893,7 @@ export function ChatView({
     } else {
       onSubmit(updatedText);
     }
-  }, [editingTarget, isAssistantWorking, input, onEditMessage, onSubmit]);
+  }, [editingTarget, isAssistantWorking, input, taskId, onEditMessage, onSubmit]);
 
   const isSendingRef = React.useRef(false);
   const sendTapGuardRef = React.useRef(createActionTapGuard(400));
@@ -2064,6 +2093,8 @@ export function ChatView({
         : null,
     });
   }, [isLoading, status, steps, displayMessages]);
+  const isStreamingResponseRef = useRef(isStreamingResponse);
+  isStreamingResponseRef.current = isStreamingResponse;
 
   const handleSaveAsPdf = React.useCallback(() => {
     if (onExport) {
@@ -2314,12 +2345,15 @@ export function ChatView({
 
   // Restore saved scroll position when revisiting a conversation, or pin to bottom for a fresh open
   useEffect(() => {
-    if (!taskId || isStreamingResponse) return;
+    if (!taskId || isStreamingResponseRef.current) return;
+    let outerRafId: number | null = null;
+    let innerRafId: number | null = null;
     const saved = getScreenScrollPosition(`chat:${taskId}`);
     if (typeof saved === 'number' && saved > 0 && containerRef.current) {
-      requestAnimationFrame(() => {
+      outerRafId = requestAnimationFrame(() => {
+        outerRafId = null;
         const container = containerRef.current;
-        if (container && !isStreamingResponse) {
+        if (container && !isStreamingResponseRef.current) {
           isProgrammaticScrollRef.current = true;
           container.scrollTop = saved;
           lastScrollTopRef.current = container.scrollTop;
@@ -2334,7 +2368,8 @@ export function ChatView({
           userScrolledUpRef.current = restoredState.userScrolledUp;
           shouldAutoScrollRef.current = restoredState.shouldAutoScroll;
           setIsAutoScrollPaused(!restoredState.shouldAutoScroll);
-          requestAnimationFrame(() => {
+          innerRafId = requestAnimationFrame(() => {
+            innerRafId = null;
             isProgrammaticScrollRef.current = false;
           });
         }
@@ -2343,6 +2378,17 @@ export function ChatView({
       resumeAutoScroll();
       schedulePinToBottom({ force: true });
     }
+    return () => {
+      if (outerRafId !== null) {
+        cancelAnimationFrame(outerRafId);
+        outerRafId = null;
+      }
+      if (innerRafId !== null) {
+        cancelAnimationFrame(innerRafId);
+        innerRafId = null;
+        isProgrammaticScrollRef.current = false;
+      }
+    };
   }, [taskId, resumeAutoScroll, schedulePinToBottom]);
 
   // When a new user message is submitted, reset auto-scroll lock and align to bottom.
@@ -2432,14 +2478,33 @@ export function ChatView({
       text = text.replace(/^\{.*?"source"\s*:\s*"(?:MODEL|PLANNER_RESPONSE)".*?\}$/gm, '');
     }
     if (text.includes('```')) {
-      text = text.replace(/```(json)?\n[\s\S]*?\n```/g, (match) => {
-        if (
-          match.includes('"graph"') || 
-          match.includes('"labels"') || 
-          match.includes('"datasets"') ||
-          match.includes('"files"')
-        ) {
-          return '';
+      text = text.replace(/```(?:json)?\s*\n([\s\S]*?)\n```/gi, (match, inner) => {
+        try {
+          const parsed = JSON.parse(String(inner).trim());
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return match;
+          }
+          const keys = Object.keys(parsed);
+          const isInternalChartPayload =
+            ('labels' in parsed && Array.isArray((parsed as any).labels) && 'datasets' in parsed && Array.isArray((parsed as any).datasets)) ||
+            ('graph' in parsed && (parsed as any).graph && typeof (parsed as any).graph === 'object' && !Array.isArray((parsed as any).graph));
+          const isInternalFilesPayload =
+            'files' in parsed &&
+            Array.isArray((parsed as any).files) &&
+            (parsed as any).files.length > 0 &&
+            (parsed as any).files.every(
+              (f: any) =>
+                f &&
+                typeof f === 'object' &&
+                typeof f.name === 'string' &&
+                ('type' in f || 'url' in f || 'size' in f)
+            ) &&
+            keys.every((k) => k === 'files' || k === 'summary' || k === 'title');
+          if (isInternalChartPayload || isInternalFilesPayload) {
+            return '';
+          }
+        } catch {
+          // Leave unparseable / non-JSON code blocks untouched
         }
         return match;
       });
@@ -2705,7 +2770,7 @@ export function ChatView({
       let cached = messageParseCacheRef.current.get(cacheKey);
       if (!cached || cached.raw !== raw) {
         const { thought: extractedThought, content: extracted } = extractThoughtProcess(raw);
-        const cleaned = cleanMessageContent(extracted || raw);
+        const cleaned = cleanMessageContent(extracted);
         const sources = parseSourcesFromMarkdown(cleaned);
         cached = {
           raw,
@@ -3010,8 +3075,7 @@ export function ChatView({
               const prevUserMsg = index > 0 ? displayMessages[index - 1] : null;
               const wData = weatherMap[msg.id] || 
                 weatherMap[msg.content] || 
-                (prevUserMsg ? (weatherMap[prevUserMsg.id] || weatherMap[prevUserMsg.content]) : null) ||
-                (Object.keys(weatherMap).length > 0 ? Object.values(weatherMap)[0] : null);
+                (prevUserMsg ? (weatherMap[prevUserMsg.id] || weatherMap[prevUserMsg.content]) : null);
               
               const isWeatherContent = /(weather|temperature|forecast|humidity|celsius|fahrenheit|open-meteo|climate)/i.test(cleanedContent || '') ||
                 (prevUserMsg && /(weather|temperature|forecast|delhi|mumbai|london|tokyo|city)/i.test(cleanUserMessage(prevUserMsg.content)));
@@ -3075,7 +3139,7 @@ export function ChatView({
                   onSaveAsPdf={handleSaveAsPdf}
                   onRegenerate={() => {
                     const lastUser = displayMessages.slice(0, index).reverse().find((m: any) => m.role === 'user');
-                    const promptToReRun = lastUser?.content ? cleanUserMessage(lastUser.content) : prompt;
+                    const promptToReRun = lastUser?.content && String(lastUser.content).trim() ? String(lastUser.content) : prompt;
                     if (promptToReRun) onSubmit(promptToReRun);
                   }}
                 />
@@ -3127,6 +3191,12 @@ export function ChatView({
     if (thinkMatch) {
       thought = thinkMatch[1].trim();
       content = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      // Also strip any trailing unclosed <think> tag after earlier closed blocks
+      const trailingUnclosed = content.match(/<think>([\s\S]*)$/i);
+      if (trailingUnclosed) {
+        thought = [thought, trailingUnclosed[1].trim()].filter(Boolean).join('\n\n');
+        content = content.replace(/<think>[\s\S]*$/i, '').trim();
+      }
     } else {
       // Match unclosed <think> tag (e.g. streaming thoughts)
       const unclosedMatch = rawText.match(/<think>([\s\S]*)$/i);
@@ -3251,7 +3321,7 @@ export function ChatView({
       .some((message) => {
         if (message?.role !== 'assistant') return false;
         const { content } = extractThoughtProcess(message.content);
-        return Boolean(cleanMessageContent(content || message.content));
+        return Boolean(cleanMessageContent(content));
       });
 
     return shouldShowChatThinkingIndicator({
@@ -3446,7 +3516,7 @@ export function ChatView({
                   type="button"
                   onClick={() => {
                     const lastUser = [...displayMessages].reverse().find((m: any) => m.role === 'user');
-                    const promptToRetry = lastUser?.content ? cleanUserMessage(lastUser.content) : prompt;
+                    const promptToRetry = lastUser?.content && String(lastUser.content).trim() ? String(lastUser.content) : prompt;
                     if (promptToRetry) onSubmit(promptToRetry);
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-destructive text-white hover:bg-destructive/90 active:scale-95 text-xs font-medium transition-all shadow-xs cursor-pointer"
@@ -3990,7 +4060,7 @@ export function ChatView({
                   if (combinedPrompt && !isAssistantWorking) {
                     window.dispatchEvent(new CustomEvent('manus_stop_voice_input'));
                     onSubmit(combinedPrompt);
-                    clearChatViewDraft();
+                    clearChatViewDraft(taskId || undefined);
                     speechBaseInputRef.current = '';
                     setInput('');
                     setInterimSpeech('');

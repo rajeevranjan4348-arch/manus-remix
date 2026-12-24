@@ -29,7 +29,10 @@ import {
   createAuthSubmitGuard,
   type PendingAuthAction,
 } from '@/lib/authUi';
-import { syncUserProfile } from '@/lib/firestoreService';
+import { clearFirestoreUserCaches, syncUserProfile } from '@/lib/firestoreService';
+import { clearOfflineUserCaches } from '@/lib/offlineServiceWorker';
+import { clearCheckpointCaches } from '@/lib/taskCheckpoint';
+import { clearQueuedTaskUpdatesForUser } from '@/lib/backgroundTaskSync';
 import { syncUserToCloudSql } from '@/lib/cloudSqlClient';
 import { toast } from 'sonner';
 
@@ -91,6 +94,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<FirebaseUser | null>(initialSnapshot.user);
   const [loading, setLoading] = useState<boolean>(!initialSnapshot.initialized);
   const [pendingAuthAction, setPendingAuthAction] = useState<PendingAuthAction>(null);
+  const previousUidRef = useRef<string | null>(initialSnapshot.user?.uid ?? null);
   const authSubmitGuardRef = useRef<ReturnType<typeof createAuthSubmitGuard> | null>(null);
   if (!authSubmitGuardRef.current) {
     authSubmitGuardRef.current = createAuthSubmitGuard(setPendingAuthAction);
@@ -131,6 +135,13 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         (currentUser) => {
           if (!isSubscribed) return;
           hasReceivedAuthEvent = true;
+          const nextUid = currentUser?.uid ?? null;
+          if (previousUidRef.current && previousUidRef.current !== nextUid) {
+            clearFirestoreUserCaches();
+            clearCheckpointCaches();
+            void clearOfflineUserCaches();
+          }
+          previousUidRef.current = nextUid;
           markSingletonAuthResolved(currentUser);
           setUser(currentUser);
           if (currentUser) {
@@ -139,6 +150,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           } else {
             // Only clear in-memory Workspace OAuth cache when Firebase confirms signed-out state.
             clearWorkspaceAccessTokenOnly();
+            clearFirestoreUserCaches();
+            clearCheckpointCaches();
+            void clearOfflineUserCaches();
           }
           setLoading(false);
         },
@@ -261,9 +275,17 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const handleSignOut = async () => {
     await authSubmitGuardRef.current!.run('sign-out', async () => {
       try {
+        const prevUid = auth.currentUser?.uid || previousUidRef.current;
         clearWorkspaceAccessTokenOnly();
         clearInMemoryGuestSessionToken();
+        clearFirestoreUserCaches();
+        clearCheckpointCaches();
+        await clearOfflineUserCaches();
+        if (prevUid) {
+          await clearQueuedTaskUpdatesForUser(prevUid);
+        }
         await signOutUser();
+        previousUidRef.current = null;
         markSingletonAuthResolved(null);
         setUser(null);
         toast.success('Signed out successfully');

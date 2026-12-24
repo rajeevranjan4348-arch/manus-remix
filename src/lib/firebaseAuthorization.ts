@@ -24,15 +24,20 @@ export function resetAuthorizationAttemptStateForTests(): void {
   pendingAnonymousSignInPromise = null;
 }
 
-async function waitForFirebaseAuthReady(timeoutMs = 1500): Promise<void> {
-  if (typeof auth?.authStateReady !== 'function') return;
+async function waitForFirebaseAuthReady(timeoutMs = 1500): Promise<boolean> {
+  if (typeof auth?.authStateReady !== 'function') return true;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    await Promise.race([
-      auth.authStateReady(),
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    return await Promise.race([
+      auth.authStateReady().then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
     ]);
   } catch {
-    // Non-fatal: continue to fallback session flow
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -108,12 +113,13 @@ async function ensureInMemoryGuestSession(forceRefresh = false): Promise<InMemor
  * 3. Falls back to a short-lived server-issued HMAC-signed guest session Bearer token held strictly in memory.
  */
 export async function getFirebaseAuthorizationHeader(forceRefresh = false): Promise<string | null> {
-  await waitForFirebaseAuthReady();
+  const authReady = await waitForFirebaseAuthReady();
 
   let user = auth?.currentUser ?? null;
 
   // Attempt quiet Firebase Anonymous Auth once when login page is removed and no user is signed in
-  if (!user && !attemptedAnonymousSignIn && typeof window !== 'undefined') {
+  // Only run after authStateReady actually settled so a slow hydration never gets overwritten.
+  if (authReady && !user && !attemptedAnonymousSignIn && typeof window !== 'undefined') {
     attemptedAnonymousSignIn = true;
     if (!pendingAnonymousSignInPromise) {
       pendingAnonymousSignInPromise = signInAnonymouslyUser()

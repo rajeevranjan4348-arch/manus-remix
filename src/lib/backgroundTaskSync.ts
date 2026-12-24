@@ -120,17 +120,20 @@ export function isNetworkOrOfflineError(error: unknown): boolean {
   );
 }
 
-export function buildQueueItemId(input: Pick<EnqueueTaskUpdateInput, 'opType' | 'taskId' | 'messageId' | 'noteId'>): string {
+export function buildQueueItemId(
+  input: Pick<EnqueueTaskUpdateInput, 'opType' | 'taskId' | 'messageId' | 'noteId' | 'userId'>
+): string {
+  const userPrefix = input.userId ? `${input.userId}:` : '';
   switch (input.opType) {
     case 'upsert_conversation':
     case 'delete_conversation':
-      return `conversation:${input.taskId}`;
+      return `${userPrefix}conversation:${input.taskId}`;
     case 'upsert_message':
     case 'delete_message':
-      return `message:${input.taskId}:${input.messageId || 'unknown'}`;
+      return `${userPrefix}message:${input.taskId}:${input.messageId || 'unknown'}`;
     case 'upsert_task_note':
     case 'delete_task_note':
-      return `task_note:${input.noteId || input.taskId}`;
+      return `${userPrefix}task_note:${input.noteId || input.taskId}`;
   }
 }
 
@@ -253,6 +256,36 @@ export async function clearQueuedTaskUpdates(): Promise<void> {
   writeFallbackQueueMap({});
 }
 
+export async function clearQueuedTaskUpdatesForUser(userId?: string): Promise<void> {
+  if (!userId) {
+    await clearQueuedTaskUpdates();
+    return;
+  }
+  const all = await getPendingTaskUpdates();
+  const toDelete = all.filter((item) => !item.userId || item.userId === userId);
+  for (const item of toDelete) {
+    await removeQueuedTaskUpdate(item.id);
+  }
+}
+
+async function prunePendingMutationsForDeletedConversation(
+  userId: string,
+  taskId: string
+): Promise<void> {
+  const pending = await getPendingTaskUpdates();
+  for (const item of pending) {
+    if (
+      item.userId === userId &&
+      item.taskId === taskId &&
+      (item.opType === 'upsert_conversation' ||
+        item.opType === 'upsert_message' ||
+        item.opType === 'delete_message')
+    ) {
+      await removeQueuedTaskUpdate(item.id);
+    }
+  }
+}
+
 export async function getPendingTaskUpdates(): Promise<QueuedTaskUpdate[]> {
   const merged = new Map<string, QueuedTaskUpdate>();
 
@@ -363,16 +396,29 @@ export async function enqueueOfflineTaskUpdate(
   }
 
   const now = new Date().toISOString();
-  const resolvedUserId =
-    input.userId ||
-    (!auth?.currentUser?.isAnonymous &&
+  const explicitUserId =
+    typeof input.userId === 'string' &&
+    input.userId.trim() &&
+    !input.userId.trim().startsWith('guest-')
+      ? input.userId.trim()
+      : undefined;
+  const authUserId =
+    !auth?.currentUser?.isAnonymous &&
     auth?.currentUser?.uid &&
     !String(auth.currentUser.uid).startsWith('guest-')
       ? auth.currentUser.uid
-      : undefined);
+      : undefined;
+  const resolvedUserId = explicitUserId || authUserId;
+  if (!resolvedUserId) {
+    return null;
+  }
+
+  if (input.opType === 'delete_conversation') {
+    await prunePendingMutationsForDeletedConversation(resolvedUserId, input.taskId);
+  }
 
   const record: QueuedTaskUpdate = {
-    id: buildQueueItemId(input),
+    id: buildQueueItemId({ ...input, userId: resolvedUserId }),
     opType: input.opType,
     taskId: input.taskId,
     messageId: input.messageId,
@@ -510,8 +556,8 @@ async function runReconciliation(deps?: ReconcileDependencies): Promise<Reconcil
   let droppedCount = 0;
 
   for (const item of pendingItems) {
-    // Only reconcile mutations belonging to the currently signed-in user (or unassigned offline mutations)
-    if (item.userId && item.userId !== currentUserId) {
+    // Only reconcile mutations explicitly belonging to the currently signed-in user
+    if (!item.userId || item.userId !== currentUserId) {
       continue;
     }
 

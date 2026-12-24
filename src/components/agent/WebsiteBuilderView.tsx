@@ -441,7 +441,23 @@ export function WebsiteBuilderView({
                   src={previewUrl}
                   className="w-full h-[calc(100%-2.5rem)] border-0"
                   title="Project Preview"
-                  sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals"
+                  sandbox={(() => {
+                    const baseTokens = ['allow-scripts', 'allow-forms', 'allow-popups', 'allow-modals'];
+                    try {
+                      if (typeof window !== 'undefined') {
+                        const parsed = new URL(previewUrl, window.location.href);
+                        if (
+                          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+                          parsed.origin !== window.location.origin
+                        ) {
+                          return ['allow-same-origin', ...baseTokens].join(' ');
+                        }
+                      }
+                    } catch {
+                      // Drop allow-same-origin for unparseable URLs
+                    }
+                    return baseTokens.join(' ');
+                  })()}
                 />
               </div>
             )}

@@ -147,9 +147,9 @@ Non-negotiable rules:
     [],
   );
 
-  const createSandbox = useCallback(async (targetPlan?: ProjectPlan | null) => {
-    if (sandboxRef.current) return sandboxRef.current;
-    if (initializingRef.current) return null;
+  const createSandbox = useCallback(async (targetPlan?: ProjectPlan | null): Promise<{ sandbox: Sandbox | null; error: string | null }> => {
+    if (sandboxRef.current) return { sandbox: sandboxRef.current, error: null };
+    if (initializingRef.current) return { sandbox: null, error: 'Sandbox initialization is already in progress.' };
 
     initializingRef.current = true;
     setIsInitializing(true);
@@ -165,15 +165,24 @@ Non-negotiable rules:
         // still a full Linux workspace, so fall back to the generic runtime.
         newSandbox = await blink.sandbox.create({ template: 'devtools-base' });
       }
+      if (cancelledRef.current) {
+        const createdId = (newSandbox as any)?.id;
+        if (typeof createdId === 'string' && createdId.startsWith('sbx_')) {
+          void (blink.sandbox as any).kill?.(createdId)?.catch?.(() => {});
+        }
+        return { sandbox: null, error: 'Build cancelled.' };
+      }
       setSandbox(newSandbox);
       sandboxRef.current = newSandbox;
-      return newSandbox;
+      return { sandbox: newSandbox, error: null };
     } catch (error: any) {
       const message =
         error?.message ||
         'Isolated sandbox runtime is unavailable. Configure a sandbox provider (E2B, Daytona, or SANDBOX_RUNTIME_URL) in server settings.';
-      setSandboxError(message);
-      return null;
+      if (!cancelledRef.current) {
+        setSandboxError(message);
+      }
+      return { sandbox: null, error: message };
     } finally {
       initializingRef.current = false;
       setIsInitializing(false);
@@ -280,6 +289,7 @@ Non-negotiable rules:
       lastHandledTurnRef.current = turn;
       sawLoadingRef.current = false;
       const verification = await waitForVerifiedPreview(activeSandbox, activePlan);
+      if (cancelledRef.current) return;
       const secretLeaks = scanCapturedSecrets(capturedFilesRef.current);
       if (secretLeaks.length > 0) {
         verification.url = '';
@@ -632,12 +642,16 @@ Required:
 
       const hadMountedSandbox = Boolean(sandboxRef.current);
       let activeSandbox = sandboxRef.current;
+      let sandboxCreationError: string | null = null;
       if (!activeSandbox) {
-        activeSandbox = await createSandbox(nextPlan);
+        const created = await createSandbox(nextPlan);
+        if (cancelledRef.current) return;
+        activeSandbox = created.sandbox;
+        sandboxCreationError = created.error;
       }
       if (!activeSandbox) {
         const message =
-          sandboxError ||
+          sandboxCreationError ||
           'Isolated sandbox runtime is unavailable. Configure a sandbox provider before starting a build.';
         setTaskStatus('error');
         setSandboxError(message);
@@ -666,7 +680,7 @@ Required:
         }
       }
     },
-    [createSandbox, persistTask, sandboxError, user],
+    [createSandbox, persistTask, user],
   );
 
   const refineProject = useCallback(
@@ -758,6 +772,17 @@ Required:
       publishRobotLifecycleEvent('BUILD_CANCELLED');
     }
     cancelledRef.current = true;
+    pendingPromptRef.current = null;
+    lastHandledTurnRef.current = -1;
+    sawLoadingRef.current = false;
+    const stopper = stop as any;
+    if (typeof stopper === 'function') {
+      try {
+        stopper();
+      } catch {
+        // The SDK may already have aborted the stream.
+      }
+    }
     if (autoSaveControllerRef.current) {
       autoSaveControllerRef.current.stop();
       autoSaveControllerRef.current = null;
@@ -787,7 +812,7 @@ Required:
     setRepairAttempts(0);
     repairAttemptsRef.current = 0;
     completedStepsRef.current = new Set();
-  }, []);
+  }, [stop]);
 
   return {
     startBuilding,

@@ -66,6 +66,13 @@ class AppLauncherPlugin : Plugin() {
         call.resolve(toJSObject(result))
     }
 
+    /**
+     * Launches a verified installed launchable package directly (e.g. from disambiguation UI).
+     * Note: `src/lib/androidAppLauncher.ts` does not call `launchByPackage` with `userCommand`,
+     * and `AppLaunchIntentHandlerTest` relies on the 2-arg `NativeAppLauncherBridge.launchByPackage`
+     * signature, so optional compatibility is preserved here while `AppLauncherService.launchAppByPackage`
+     * strictly allows only catalog-verified launchable packages.
+     */
     @PluginMethod
     fun launchByPackage(call: PluginCall) {
         val result = launcherBridge?.launchByPackage(call.getString("packageName"), call.getString("commandId"))

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getFirebaseAuthorizationHeader } from './firebaseAuthorization';
 
 export type AgentActivityStatus =
   | 'QUEUED'
@@ -572,62 +573,141 @@ export function connectTaskActivityStream(
   taskId: string,
   options?: { maxReconnectAttempts?: number }
 ): () => void {
-  if (typeof window === 'undefined' || typeof EventSource === 'undefined' || !taskId) {
+  if (typeof window === 'undefined' || typeof fetch !== 'function' || !taskId) {
     return () => {};
   }
 
   const maxAttempts = options?.maxReconnectAttempts ?? 3;
   let closed = false;
   let attempts = 0;
-  let eventSource: EventSource | null = null;
+  let lastEventId = '';
+  let abortController: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const openStream = () => {
-    if (closed) return;
-    const sinceSeq = agentActivityTracker.getLatestServerSeq(taskId);
-    const url = `/api/agent/activity/stream?taskId=${encodeURIComponent(taskId)}&sinceSeq=${sinceSeq}`;
-
+  const handleFrame = (rawData: string) => {
     try {
-      eventSource = new EventSource(url);
+      const parsed = JSON.parse(rawData);
+      const ev = parsed?.event || parsed;
+      if (ev && ev.taskId === taskId) {
+        agentActivityTracker.ingestEvent(ev, true);
+      }
     } catch {
-      return;
+      // Ignore non-JSON keepalive frames
     }
-
-    const handleFrame = (rawData: string) => {
-      try {
-        const parsed = JSON.parse(rawData);
-        const ev = parsed?.event || parsed;
-        if (ev && ev.taskId === taskId) {
-          agentActivityTracker.ingestEvent(ev, true);
-        }
-      } catch {
-        // Ignore non-JSON keepalive frames
-      }
-    };
-
-    eventSource.addEventListener('agent-activity', (evt: MessageEvent) => {
-      attempts = 0;
-      handleFrame(evt.data);
-    });
-
-    eventSource.onmessage = (evt: MessageEvent) => {
-      attempts = 0;
-      handleFrame(evt.data);
-    };
-
-    eventSource.onerror = () => {
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
-      if (closed || attempts >= maxAttempts) return;
-      attempts += 1;
-      const delayMs = Math.min(4000, 600 * Math.pow(2, attempts - 1));
-      reconnectTimer = setTimeout(openStream, delayMs);
-    };
   };
 
-  openStream();
+  const processSseBlock = (block: string) => {
+    let eventName = '';
+    const dataLines: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (!line || line.startsWith(':')) continue;
+      if (line.startsWith('id:')) {
+        const idValue = line.slice(3).trim();
+        if (idValue) lastEventId = idValue;
+      } else if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (
+      dataLines.length > 0 &&
+      (!eventName || eventName === 'message' || eventName === 'agent-activity')
+    ) {
+      handleFrame(dataLines.join('\n'));
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (closed || attempts >= maxAttempts) return;
+    attempts += 1;
+    const delayMs = Math.min(4000, 600 * Math.pow(2, attempts - 1));
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void openStream();
+    }, delayMs);
+  };
+
+  const openStream = async () => {
+    if (closed) return;
+    const controller = new AbortController();
+    abortController = controller;
+
+    const sinceSeq = agentActivityTracker.getLatestServerSeq(taskId);
+    const url = `/api/agent/activity/stream?taskId=${encodeURIComponent(taskId)}&sinceSeq=${sinceSeq}`;
+    const authHeader = await getFirebaseAuthorizationHeader().catch(() => null);
+    if (closed || controller.signal.aborted) return;
+
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+    };
+    if (authHeader) {
+      headers.Authorization = authHeader;
+    }
+    if (lastEventId) {
+      headers['Last-Event-ID'] = lastEventId;
+    }
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      if (!response.ok || !response.body) {
+        if (response.status === 400 || response.status === 401 || response.status === 403) {
+          return;
+        }
+        scheduleReconnect();
+        return;
+      }
+
+      attempts = 0;
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (!closed && !controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || '';
+        for (const block of blocks) {
+          if (block.trim()) {
+            processSseBlock(block);
+          }
+        }
+      }
+
+      if (!closed && !controller.signal.aborted) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processSseBlock(buffer);
+        }
+        scheduleReconnect();
+      }
+    } catch {
+      if (!closed && !controller.signal.aborted) {
+        scheduleReconnect();
+      }
+    } finally {
+      if (reader) {
+        try {
+          reader.releaseLock();
+        } catch {
+          // Ignore release errors after abort
+        }
+      }
+      if (abortController === controller) {
+        abortController = null;
+      }
+    }
+  };
+
+  void openStream();
 
   return () => {
     closed = true;
@@ -635,9 +715,9 @@ export function connectTaskActivityStream(
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
     }
   };
 }

@@ -25,7 +25,7 @@ export const projects = pgTable('projects', {
 export const conversations = pgTable('conversations', {
   id: text('id').primaryKey(),
   userId: text('user_id').references(() => users.uid),
-  projectId: text('project_id'),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   mode: text('mode').default('chat').notNull(),
   status: text('status').default('idle').notNull(),

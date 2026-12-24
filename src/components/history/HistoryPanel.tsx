@@ -993,37 +993,69 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    const MAX_PERSISTED_BYTES = 2 * 1024 * 1024;
     const newItems: LibraryFileItem[] = [];
+    let sessionOnlyCount = 0;
 
-    Array.from(files).forEach((file) => {
+    for (const file of Array.from(files)) {
       let fileType: LibraryFileItem['type'] = 'doc';
       if (file.type.startsWith('image/')) fileType = 'photo';
       else if (file.type.startsWith('video/')) fileType = 'video';
       else if (file.type.startsWith('audio/')) fileType = 'audio';
 
-      const objectUrl = URL.createObjectURL(file);
+      let fileUrl = '';
+      if (file.size <= MAX_PERSISTED_BYTES) {
+        fileUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve((ev.target?.result as string) || '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+      }
+
+      if (!fileUrl) {
+        fileUrl = URL.createObjectURL(file);
+        sessionOnlyCount += 1;
+      }
+
       const newItem: LibraryFileItem = {
         id: `lib-user-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
         name: file.name,
         type: fileType,
-        url: objectUrl,
-        thumbnail: fileType === 'photo' ? objectUrl : undefined,
+        url: fileUrl,
+        thumbnail: fileType === 'photo' ? fileUrl : undefined,
         size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
         createdAt: new Date().toISOString(),
         source: 'User Upload',
-        description: `Uploaded file (${file.type || 'file'})`
+        description: fileUrl.startsWith('blob:')
+          ? `Uploaded file (${file.type || 'file'}) — session only`
+          : `Uploaded file (${file.type || 'file'})`
       };
       newItems.push(newItem);
-    });
+    }
 
     const updated = [...newItems, ...libraryItems];
     setLibraryItems(updated);
-    localStorage.setItem('manus_library_files', JSON.stringify(updated));
-    toast.success(`Added ${newItems.length} file(s) to Library`);
+
+    const persistable = updated.filter((item) => !item.url?.trim().toLowerCase().startsWith('blob:'));
+    try {
+      localStorage.setItem('manus_library_files', JSON.stringify(persistable));
+      if (sessionOnlyCount > 0) {
+        toast.warning(`${sessionOnlyCount} large file(s) added for this session only and will not persist after reload.`);
+      } else {
+        toast.success(`Added ${newItems.length} file(s) to Library`);
+      }
+    } catch (err: any) {
+      if (err?.name === 'QuotaExceededError' || err?.code === 22) {
+        toast.warning('Added for this session only — browser storage quota is full.');
+      } else {
+        toast.error('Failed to persist uploaded file(s) to Library');
+      }
+    }
 
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -1042,6 +1074,7 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
 
   const handleDownloadFile = async (item: LibraryFileItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    let createdObjectUrl: string | null = null;
     try {
       toast.info(`Downloading ${item.name}...`);
       let downloadUrl = item.url;
@@ -1062,12 +1095,14 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
           }, null, 2);
         }
         const blob = new Blob([content], { type: item.name.endsWith('.json') ? 'application/json' : 'text/plain;charset=utf-8' });
-        downloadUrl = URL.createObjectURL(blob);
+        createdObjectUrl = URL.createObjectURL(blob);
+        downloadUrl = createdObjectUrl;
       } else if (downloadUrl.startsWith('http') && !downloadUrl.startsWith('data:')) {
         try {
           const resp = await fetch(downloadUrl);
           const blob = await resp.blob();
-          downloadUrl = URL.createObjectURL(blob);
+          createdObjectUrl = URL.createObjectURL(blob);
+          downloadUrl = createdObjectUrl;
         } catch {
           // fallback to opening link
         }
@@ -1079,8 +1114,17 @@ export function HistoryPanel({ isOpen, onClose, onSelectTask, initialTab }: Hist
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      if (createdObjectUrl) {
+        const urlToRevoke = createdObjectUrl;
+        createdObjectUrl = null;
+        setTimeout(() => URL.revokeObjectURL(urlToRevoke), 1000);
+      }
       toast.success(`Downloaded: ${item.name}`);
     } catch (err) {
+      if (createdObjectUrl) {
+        const urlToRevoke = createdObjectUrl;
+        setTimeout(() => URL.revokeObjectURL(urlToRevoke), 1000);
+      }
       console.error('Download error:', err);
       toast.error('Failed to download file');
     }

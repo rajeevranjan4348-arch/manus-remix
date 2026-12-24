@@ -118,8 +118,8 @@ describe('Background Sync Offline Queue, Firestore Reconciliation & High-Refresh
         updatedAt: '2026-11-29T10:01:00.000Z',
       });
 
-      expect(first?.id).toBe('conversation:task_offline_sync_1');
-      expect(second?.id).toBe('conversation:task_offline_sync_1');
+      expect(first?.id).toBe('user_abc:conversation:task_offline_sync_1');
+      expect(second?.id).toBe('user_abc:conversation:task_offline_sync_1');
 
       const pending = await getPendingTaskUpdates();
       expect(pending).toHaveLength(1);
@@ -316,6 +316,7 @@ describe('Background Sync Offline Queue, Firestore Reconciliation & High-Refresh
       await enqueueOfflineTaskUpdate({
         opType: 'upsert_conversation',
         taskId: 'task_deferred_1',
+        userId: 'user_abc',
         payload: { id: 'task_deferred_1', title: 'Wait for network' },
       });
 

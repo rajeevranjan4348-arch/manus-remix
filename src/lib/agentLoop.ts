@@ -470,7 +470,7 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
       }
 
       if (calls.length === 0) {
-        if (!stepText && stepError) {
+        if (stepError) {
           finishReason = 'error';
           lastError = stepError;
         } else {

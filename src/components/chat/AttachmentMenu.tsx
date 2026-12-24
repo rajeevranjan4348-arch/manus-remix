@@ -543,7 +543,7 @@ export function AttachmentMenu({
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsOpen(false);
-                  setTimeout(() => photosInputRef.current?.click(), 0);
+                  photosInputRef.current?.click();
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >
@@ -559,7 +559,7 @@ export function AttachmentMenu({
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsOpen(false);
-                  setTimeout(() => filesInputRef.current?.click(), 0);
+                  filesInputRef.current?.click();
                 }}
                 className="w-full shrink-0 touch-manipulation flex items-center gap-3 px-3 py-2 rounded-[14px] hover:bg-[#F2F2F2] dark:hover:bg-white/[0.06] transition-colors text-left group cursor-pointer"
               >

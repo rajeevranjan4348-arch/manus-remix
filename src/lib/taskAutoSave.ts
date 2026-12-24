@@ -102,6 +102,15 @@ const DEFAULT_INTERVAL_MS = 8_000;
 const DEFAULT_MILESTONE_THROTTLE_MS = 1_500;
 const DEFAULT_MAX_BACKOFF_MS = 60_000;
 
+function computeFnv1aHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export function computeActiveTaskFingerprint(
   snapshot: ActiveTaskAutoSaveSnapshot,
   status: CheckpointStatus = 'in_progress'
@@ -110,8 +119,7 @@ export function computeActiveTaskFingerprint(
     .map((s) => `${s.id}:${s.status}:${(s.trace || []).length}`)
     .join(',');
   const content = snapshot.accumulatedResult || '';
-  const contentHead = content.slice(0, 64);
-  const contentTail = content.length > 64 ? content.slice(-64) : '';
+  const contentHash = computeFnv1aHash(content);
   const toolCount = snapshot.completedToolCalls?.length || 0;
   const reactionsSig = snapshot.messageReactions
     ? Object.keys(snapshot.messageReactions)
@@ -126,8 +134,7 @@ export function computeActiveTaskFingerprint(
     snapshot.title || '',
     stepsSig,
     String(content.length),
-    contentHead,
-    contentTail,
+    contentHash,
     String(toolCount),
     String(snapshot.messageCount || 0),
     reactionsSig,
@@ -370,6 +377,10 @@ export class ActiveTaskAutoSaveController {
           partialContent: latestSnapshot.accumulatedResult,
           createdAt: latestSnapshot.createdAt,
         });
+
+        if (epoch !== this.runEpoch) {
+          return false;
+        }
 
         this.currentIntervalMs = this.baseIntervalMs;
         this.lastSavedFingerprint = latestFingerprint;

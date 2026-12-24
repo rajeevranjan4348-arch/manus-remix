@@ -883,7 +883,7 @@ function AppContent() {
       )}
 
       {/* Lazy Global Settings & Preferences Modal — stays mounted after first open for spring exit transition */}
-      {loadedPanels.settings && (
+      {loadedPanels.settings && !location.pathname.startsWith('/settings') && (
         <Suspense fallback={null}>
           <SettingsModal
             isOpen={isSettingsOpen}
@@ -899,7 +899,7 @@ function AppContent() {
         <Suspense fallback={null}>
           <ConnectorsStorePanel
             isOpen={isConnectorsOpen}
-            initialSection={resolveConnectorsSection(activePanel)}
+            initialSection={lastConnectorsSectionRef.current}
             onClose={closeWorkspacePanel}
             onBack={goBackWorkspacePanel}
           />

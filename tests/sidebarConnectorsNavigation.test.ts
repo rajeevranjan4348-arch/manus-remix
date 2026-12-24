@@ -98,7 +98,7 @@ describe('Part 1 — Connectors & Plugins Sidebar Navigation Regression Suite', 
       expect(appSrc).toContain('const ConnectorsStorePanel = lazy(');
       expect(appSrc).toContain('const TagAnalyticsModal = lazy(');
       expect(appSrc).toContain('<ConnectorsStorePanel');
-      expect(appSrc).toContain('initialSection={resolveConnectorsSection(activePanel)}');
+      expect(appSrc).toContain('initialSection={lastConnectorsSectionRef.current}');
       expect(appSrc).toContain('onOpenConnectors={handleOpenConnectors}');
       expect(appSrc).toContain('onOpenPlugins={handleOpenPlugins}');
       expect(appSrc).toContain('onCloseSidebar={handleCloseSidebar}');

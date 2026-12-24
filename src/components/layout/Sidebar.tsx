@@ -628,10 +628,14 @@ export const Sidebar = React.memo(function Sidebar({
     const trimmedTitle = newChatTitle.trim();
     setIsRenamingTask(true);
     try {
-      await Promise.allSettled([
+      const results = await Promise.allSettled([
         renameConversation(taskToRename.id, trimmedTitle),
         (blink.db as any).tasks.update(taskToRename.id, { title: trimmedTitle }),
       ]);
+      if (!results.some((r) => r.status === 'fulfilled')) {
+        toast.error('Failed to rename chat');
+        return;
+      }
       setTasks((prev) =>
         prev.map((t) => (t.id === taskToRename.id ? { ...t, title: trimmedTitle } : t))
       );
@@ -660,10 +664,14 @@ export const Sidebar = React.memo(function Sidebar({
 
     setIsDeletingTask(true);
     try {
-      await Promise.allSettled([
+      const results = await Promise.allSettled([
         (blink.db as any).tasks.delete(taskToDelete.id),
         deleteConversation(taskToDelete.id),
       ]);
+      if (!results.some((r) => r.status === 'fulfilled')) {
+        toast.error('Failed to delete chat');
+        return;
+      }
       const updatedPins = removePinnedConversation(taskToDelete.id);
       setPinnedConversationIds(updatedPins);
       setTasks((prev) => prev.filter((t) => t.id !== taskToDelete.id));
@@ -1605,6 +1613,7 @@ export const Sidebar = React.memo(function Sidebar({
         data-testid="sidebar-collapsed-rail"
         data-theme={resolvedTheme}
         aria-hidden={isOpen}
+        inert={isOpen ? true : undefined}
         className={cn(
           'w-60 h-[100dvh] h-[var(--app-viewport-height,100dvh)] border-r border-black/[0.08] dark:border-white/[0.08] bg-[#F7F7F8] dark:bg-[#202020] text-[#141414] dark:text-white hidden lg:flex flex-col py-5 shrink-0 transition-colors',
           isOpen && 'pointer-events-none'

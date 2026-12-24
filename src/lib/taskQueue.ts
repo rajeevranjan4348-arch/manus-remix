@@ -249,7 +249,9 @@ class TaskQueueService {
     this.persistQueue();
 
     // Mirror to durable cloud queue in browser sessions when authenticated
+    let cloudPending = false;
     if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      cloudPending = true;
       void this.enqueueCloudTask({
         title: String(params.payload?.title || params.type || 'Background Task'),
         prompt: String(params.payload?.prompt || JSON.stringify(params.payload || {})),
@@ -261,10 +263,27 @@ class TaskQueueService {
         payload: params.payload,
         idempotencyKey: params.idempotencyKey || id,
         maxAttempts: params.maxRetries ?? 3,
-      }).catch(() => {});
+      })
+        .then((cloudTask) => {
+          if (!cloudTask) {
+            // Not synced to cloud — fall back to local runner cleanly
+            const tracked = this.jobs.get(id);
+            if (tracked && tracked.status === 'queued' && !tracked.cloudTaskId) {
+              this.processNext();
+            }
+          }
+        })
+        .catch(() => {
+          const tracked = this.jobs.get(id);
+          if (tracked && tracked.status === 'queued' && !tracked.cloudTaskId) {
+            this.processNext();
+          }
+        });
     }
 
-    this.processNext();
+    if (!cloudPending) {
+      this.processNext();
+    }
     return job;
   }
 
@@ -286,11 +305,11 @@ class TaskQueueService {
   private async processNext(): Promise<void> {
     if (this.isProcessing) return;
     this.isProcessing = true;
+    let retryDelayMs: number | null = null;
 
     try {
       const pending = Array.from(this.jobs.values()).find((j) => j.status === 'queued' && !j.cloudTaskId);
       if (!pending) {
-        this.isProcessing = false;
         return;
       }
 
@@ -314,8 +333,7 @@ class TaskQueueService {
         if (pending.retryCount < pending.maxRetries) {
           pending.retryCount += 1;
           pending.status = 'queued';
-          const backoffMs = Math.pow(2, pending.retryCount) * 1000;
-          await new Promise((r) => setTimeout(r, backoffMs));
+          retryDelayMs = Math.pow(2, pending.retryCount) * 1000;
         } else {
           pending.status = 'failed';
           pending.error = err.message;
@@ -327,7 +345,7 @@ class TaskQueueService {
       this.isProcessing = false;
       const hasMore = Array.from(this.jobs.values()).some((j) => j.status === 'queued' && !j.cloudTaskId);
       if (hasMore) {
-        setTimeout(() => this.processNext(), 200);
+        setTimeout(() => this.processNext(), retryDelayMs ?? 200);
       }
     }
   }

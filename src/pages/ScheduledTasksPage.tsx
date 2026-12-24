@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
-import { auth } from '@/lib/firebase';
+import { useFirebase } from '@/context/FirebaseContext';
 import {
   scheduledAgents,
   formatScheduleFrequencyLabel,
@@ -149,13 +149,15 @@ function getStatusMeta(task: ScheduledAgentTask): {
 
 export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: ScheduledTasksPageProps) {
   const navigate = useNavigate();
+  const { user } = useFirebase();
+  const activeUserId = user?.uid;
   const localTimeZone = useMemo(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     [],
   );
 
   const [schedules, setSchedules] = useState<ScheduledAgentTask[]>(() =>
-    scheduledAgents.getSchedules(auth.currentUser?.uid),
+    scheduledAgents.getSchedules(activeUserId),
   );
   const [activeFilter, setActiveFilter] = useState<ScheduledTaskFilterCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -172,18 +174,18 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
   const [frequency, setFrequency] = useState<ScheduleFrequency>('daily');
   const [runAtLocal, setRunAtLocal] = useState<string>(() => toLocalDateTimeInputValue());
   const [timeOfDay, setTimeOfDay] = useState<string>('09:00');
-  const [intervalMinutes, setIntervalMinutes] = useState<number>(30);
+  const [intervalMinutes, setIntervalMinutes] = useState<string>('30');
   const [timezone, setTimezone] = useState<string>(localTimeZone);
   const [isSaving, setIsSaving] = useState(false);
 
   const reloadLocal = useCallback(() => {
-    setSchedules(scheduledAgents.getSchedules(auth.currentUser?.uid));
-  }, []);
+    setSchedules(scheduledAgents.getSchedules(activeUserId));
+  }, [activeUserId]);
 
   const syncWithBackend = useCallback(async (showToast = false) => {
     setIsSyncing(true);
     try {
-      const merged = await scheduledAgents.syncFromServer(auth.currentUser?.uid);
+      const merged = await scheduledAgents.syncFromServer(activeUserId);
       setSchedules(merged);
       if (showToast) {
         toast.success('Schedules synced');
@@ -191,7 +193,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
     } finally {
       setIsSyncing(false);
     }
-  }, []);
+  }, [activeUserId]);
 
   useEffect(() => {
     void syncWithBackend(false);
@@ -242,7 +244,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
     setFrequency(preset?.frequency || 'daily');
     setRunAtLocal(toLocalDateTimeInputValue());
     setTimeOfDay(preset?.timeOfDay || '09:00');
-    setIntervalMinutes(30);
+    setIntervalMinutes('30');
     setTimezone(localTimeZone);
     setIsEditorOpen(true);
   };
@@ -255,9 +257,15 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
     setFrequency(task.frequency);
     setRunAtLocal(toLocalDateTimeInputValue(task.runAt || task.nextRunAt));
     setTimeOfDay(task.timeOfDay || '09:00');
-    setIntervalMinutes(task.intervalMinutes || 30);
+    setIntervalMinutes(String(task.intervalMinutes || 30));
     setTimezone(task.timezone || localTimeZone);
     setIsEditorOpen(true);
+  };
+
+  const clampIntervalMinutes = (raw: string): number => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return 30;
+    return Math.min(1440, Math.max(5, parsed));
   };
 
   const handleSaveSchedule = async (e: React.FormEvent) => {
@@ -275,6 +283,10 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
 
     const effectiveFrequency: ScheduleFrequency =
       scheduleMode === 'once' ? 'once' : frequency === 'once' ? 'daily' : frequency;
+    const clampedInterval = clampIntervalMinutes(intervalMinutes);
+    if (effectiveFrequency === 'custom_minutes') {
+      setIntervalMinutes(String(clampedInterval));
+    }
 
     let isoRunAt: string | undefined;
     if (effectiveFrequency === 'once') {
@@ -295,7 +307,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
           frequency: effectiveFrequency,
           runAt: isoRunAt,
           timeOfDay: effectiveFrequency !== 'once' ? timeOfDay : undefined,
-          intervalMinutes: effectiveFrequency === 'custom_minutes' ? intervalMinutes : undefined,
+          intervalMinutes: effectiveFrequency === 'custom_minutes' ? clampedInterval : undefined,
           timezone,
         });
         if (updated) {
@@ -303,13 +315,13 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
         }
       } else {
         const created = await scheduledAgents.createSchedule({
-          userId: auth.currentUser?.uid || 'usr_manus_default',
+          userId: activeUserId || 'usr_manus_default',
           title: trimmedTitle,
           prompt: trimmedPrompt,
           frequency: effectiveFrequency,
           runAt: isoRunAt,
           timeOfDay: effectiveFrequency !== 'once' ? timeOfDay : undefined,
-          intervalMinutes: effectiveFrequency === 'custom_minutes' ? intervalMinutes : undefined,
+          intervalMinutes: effectiveFrequency === 'custom_minutes' ? clampedInterval : undefined,
           timezone,
         });
         toast.success(`Scheduled "${created.title}"`);
@@ -819,7 +831,7 @@ export function ScheduledTasksPage({ onOpenSidebar, onRunPromptInChat }: Schedul
                       min={5}
                       max={1440}
                       value={intervalMinutes}
-                      onChange={(e) => setIntervalMinutes(Math.max(5, Number(e.target.value) || 30))}
+                      onChange={(e) => setIntervalMinutes(e.target.value)}
                       className="w-full rounded-xl border border-[#DCDCDC] dark:border-white/[0.12] bg-[#F8F8F8] dark:bg-[#262626] px-3.5 py-2.5 text-sm text-[#111111] dark:text-white focus:outline-none"
                     />
                   </div>

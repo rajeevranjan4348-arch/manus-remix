@@ -37,7 +37,22 @@ interface FileCardProps {
   file: AttachmentFile;
 }
 
+function isSafeAttachmentUrl(url?: string): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'blob:';
+  } catch {
+    return false;
+  }
+}
+
 export function FileCard({ file }: FileCardProps) {
+  const safeUrl = isSafeAttachmentUrl(file.url) ? file.url!.trim() : undefined;
+
   const getIcon = () => {
     switch (file.type) {
       case 'pdf':
@@ -65,7 +80,7 @@ export function FileCard({ file }: FileCardProps) {
           <span>{file.size}</span>
         </div>
       </div>
-      {file.url && (
+      {safeUrl && (
         <Download size={16} className="shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
       )}
     </>
@@ -74,10 +89,10 @@ export function FileCard({ file }: FileCardProps) {
   const shell =
     'flex items-center gap-3 p-3 bg-white border border-border/60 rounded-xl hover:shadow-sm transition-shadow group';
 
-  if (file.url) {
+  if (safeUrl) {
     return (
       <a
-        href={file.url}
+        href={safeUrl}
         download={file.name}
         target="_blank"
         rel="noopener noreferrer"

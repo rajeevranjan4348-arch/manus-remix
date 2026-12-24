@@ -351,6 +351,11 @@ export function useAgentTask() {
     }
   }, []);
 
+  const getActiveUserId = useCallback(
+    () => auth?.currentUser?.uid || user?.id || 'usr_manus_default',
+    [user]
+  );
+
   const buildActiveTaskAutoSaveSnapshot = useCallback((): ActiveTaskAutoSaveSnapshot | null => {
     const activeId = currentTaskIdRef.current || taskId;
     if (!activeId) return null;
@@ -375,7 +380,7 @@ export function useAgentTask() {
     return {
       taskId: activeId,
       conversationId: activeId,
-      userId: auth?.currentUser?.uid || user?.id || 'usr_manus_default',
+      userId: getActiveUserId(),
       title: deriveChatTitleFromMessages(
         firstUserMessages.length > 0 ? firstUserMessages : [{ role: 'user', content: promptText || 'Active Task' }],
         { fallback: 'Active Task', maxLength: 46 }
@@ -398,7 +403,7 @@ export function useAgentTask() {
           : undefined,
       createdAt: taskCreatedAtRef.current || undefined,
     };
-  }, [taskId, user]);
+  }, [taskId, getActiveUserId]);
 
   // Periodic Firestore auto-save while a task is actively running (prevents data loss on unexpected tab close)
   useEffect(() => {
@@ -636,9 +641,8 @@ export function useAgentTask() {
         isSubmittingRef.current = false;
         clearStepTimers();
 
-        if (partialText && finalizeRequestTurnRef.current) {
+        if (partialText && finalizeRequestTurnRef.current?.(reqId, activeId, partialText)) {
           // Preserve partial streamed content rather than discarding or overwriting it
-          finalizeRequestTurnRef.current(reqId, activeId, partialText);
           return;
         }
 
@@ -983,7 +987,7 @@ export function useAgentTask() {
       saveMessage({
         id: assistantMsgId,
         conversationId: activeId,
-        userId: user?.id || 'usr_manus_default',
+        userId: getActiveUserId(),
         role: 'assistant',
         content: cleanedText,
         status: 'success',
@@ -1040,7 +1044,7 @@ export function useAgentTask() {
             '';
           const lastUserPrompt = stripAllInternalContext(rawLastUserPrompt);
           if (lastUserPrompt) {
-            const activeUserId = user?.id || 'usr_manus_default';
+            const activeUserId = getActiveUserId();
             const cleanSummary = cleanedText.split('**Sources**')[0].trim().slice(0, 2000);
             persistentKnowledgeStore
               .saveKnowledgeRecord({
@@ -1089,7 +1093,7 @@ export function useAgentTask() {
     });
 
     return true;
-  }, [getCurrentTurnSdkAssistantText, markExistingSdkMessagesCompleted, taskId, user]);
+  }, [getCurrentTurnSdkAssistantText, markExistingSdkMessagesCompleted, taskId, getActiveUserId]);
   finalizeRequestTurnRef.current = finalizeRequestTurn;
 
   const useAgentResult = useAgent({
@@ -1154,9 +1158,8 @@ export function useAgentTask() {
 
       const partialText = liveStreamTextRef.current.trim();
       const activeId = currentTaskIdRef.current || taskId;
-      if (partialText) {
+      if (partialText && finalizeRequestTurn(reqId, activeId, partialText)) {
         // Preserve already-generated partial content instead of discarding it
-        finalizeRequestTurn(reqId, activeId, partialText);
         return;
       }
 
@@ -1216,7 +1219,7 @@ export function useAgentTask() {
   const runToolLoopTurn = useCallback(async (promptText: string, reqId: number): Promise<boolean> => {
     const activeId = currentTaskIdRef.current || taskId;
     const streamReqId = activeStreamRequestIdRef.current || `req_loop_${Date.now()}_${reqId}`;
-    const activeUserId = auth?.currentUser?.uid || user?.id || 'usr_manus_default';
+    const activeUserId = getActiveUserId();
     const loopModel = resolveAgentModelForSelection(getSelectedModelId());
 
     const historyToSend = persistentMessagesRef.current
@@ -1336,7 +1339,7 @@ export function useAgentTask() {
         toolLoopAbortRef.current = null;
       }
     }
-  }, [taskId, user, finalizeRequestTurn]);
+  }, [taskId, getActiveUserId, finalizeRequestTurn]);
 
   const executeReliableAgentTurn = useCallback(async (promptText: string, reqId: number) => {
     // Flag-gated: with the tool loop on, the client runs the loop instead of the
@@ -1428,7 +1431,7 @@ export function useAgentTask() {
     } finally {
       try { reader.releaseLock(); } catch {}
     }
-  }, [agent, getCurrentTurnSdkAssistantText]);
+  }, [agent, getCurrentTurnSdkAssistantText, runToolLoopTurn]);
 
   const finalizeAssistantTurnIfMissing = useCallback((activeId: string | null, reqIdOverride?: number) => {
     const reqId = reqIdOverride ?? activeRequestIdRef.current;
@@ -1695,9 +1698,16 @@ export function useAgentTask() {
     }
   }, []);
 
-  const preparePromptWithConnectors = useCallback(async (prompt: string, taskIdOverride?: string | null) => {
+  const preparePromptWithConnectors = useCallback(async (
+    prompt: string,
+    taskIdOverride?: string | null,
+    options?: { skipConnectorToolExecution?: boolean }
+  ) => {
+    const expectedRequestId = activeRequestIdRef.current;
+    const expectedStreamRequestId = activeStreamRequestIdRef.current;
+    let timedOut = false;
     setPhase('tool-calling');
-    const activeUserId = auth?.currentUser?.uid || user?.id || 'usr_manus_default';
+    const activeUserId = getActiveUserId();
     const activeActivityTaskId = taskIdOverride || currentTaskIdRef.current || taskId;
     const simplePrompt = isSimpleConversationalPrompt(prompt);
 
@@ -1822,8 +1832,8 @@ export function useAgentTask() {
         }
       }
 
-      // 4. Client-side Autonomous Workspace Tool Intent Execution (skip for simple conversational prompts)
-      if (!simplePrompt) {
+      // 4. Client-side Autonomous Workspace Tool Intent Execution (skip for simple conversational prompts or already-executed tools)
+      if (!simplePrompt && !options?.skipConnectorToolExecution) {
         try {
           const toolIntent = detectToolIntent(cleanPromptForRetrieval);
           if (toolIntent && toolIntent.matched && !toolIntent.requiresConfirmation) {
@@ -1902,22 +1912,39 @@ export function useAgentTask() {
       }
 
       // Attach internal context strictly to the out-of-band stream context (never concatenated into the user prompt)
-      if (internalContextBlocks.length > 0) {
+      if (
+        internalContextBlocks.length > 0 &&
+        !timedOut &&
+        activeRequestIdRef.current === expectedRequestId &&
+        getActiveStreamContext()?.requestId === expectedStreamRequestId
+      ) {
         setActiveStreamInternalContext(internalContextBlocks);
       }
 
       return prompt;
     };
 
+    let raceTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       return await Promise.race([
         buildEnrichedPrompt(),
-        new Promise<string>((resolve) => setTimeout(() => resolve(prompt), 1200)),
+        new Promise<string>((resolve) => {
+          raceTimer = setTimeout(() => {
+            timedOut = true;
+            resolve(prompt);
+          }, 1200);
+        }),
       ]);
     } finally {
-      setPhase('text-generation');
+      if (raceTimer !== null) {
+        clearTimeout(raceTimer);
+        raceTimer = null;
+      }
+      if (activeRequestIdRef.current === expectedRequestId) {
+        setPhase('text-generation');
+      }
     }
-  }, [user, taskId]);
+  }, [getActiveUserId, taskId]);
 
 
   // Track tool calls and update steps dynamically without duplicate traces
@@ -2094,7 +2121,7 @@ export function useAgentTask() {
       saveMessage({
         id: userMsgId,
         conversationId: activeId,
-        userId: user?.id || 'usr_manus_default',
+        userId: getActiveUserId(),
         role: 'user',
         content,
         status: 'success'
@@ -2118,7 +2145,7 @@ export function useAgentTask() {
       try {
         if (androidAppDirect) {
           const summary = await runAndroidAppLaunchShortcut(content, {
-            userId: user?.id || 'usr_manus_default',
+            userId: getActiveUserId(),
             conversationId: activeId || undefined,
           });
           if (summary) {
@@ -2132,11 +2159,11 @@ export function useAgentTask() {
 
         // Persist explicit long-term memory requests BEFORE prompt enrichment and show
         // "Memory updated" beneath this user message ONLY after persistence succeeds.
-        const activeMemoryUserId = auth?.currentUser?.uid || user?.id || 'usr_manus_default';
+        const activeMemoryUserId = getActiveUserId();
         await captureAndAttachUserMemory({
           userId: activeMemoryUserId,
           rawPrompt: content,
-          userMsgId,
+          userMsgId: activeUserMsgIdRef.current || userMsgId,
           conversationId: activeId,
         });
 
@@ -2259,7 +2286,7 @@ export function useAgentTask() {
     };
 
     void runSendLifecycle();
-  }, [executeReliableAgentTurn, preparePromptWithConnectors, captureAndAttachUserMemory, taskId, taskStatus, user, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted]);
+  }, [executeReliableAgentTurn, preparePromptWithConnectors, captureAndAttachUserMemory, taskId, taskStatus, getActiveUserId, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted]);
 
   /**
    * Real in-place user message editing with clean conversation branching:
@@ -2364,7 +2391,7 @@ export function useAgentTask() {
         const textWithoutImagePayload = editedContent.replace(/\[IMAGE_DATA_URL:[^\]]+\]\n?/gi, '').trim();
 
         const editedSummary = await runAndroidAppLaunchShortcut(textWithoutImagePayload, {
-          userId: auth?.currentUser?.uid || user?.id || 'usr_manus_default',
+          userId: getActiveUserId(),
           conversationId: activeId || undefined,
         });
         if (editedSummary) {
@@ -2372,7 +2399,7 @@ export function useAgentTask() {
           return;
         }
 
-        const activeMemoryUserId = auth?.currentUser?.uid || user?.id || 'usr_manus_default';
+        const activeMemoryUserId = getActiveUserId();
         await captureAndAttachUserMemory({
           userId: activeMemoryUserId,
           rawPrompt: editedContent,
@@ -2454,7 +2481,7 @@ export function useAgentTask() {
     };
 
     void runEditLifecycle();
-  }, [executeReliableAgentTurn, preparePromptWithConnectors, captureAndAttachUserMemory, taskId, user, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted, clearMessages, setMessages]);
+  }, [executeReliableAgentTurn, preparePromptWithConnectors, captureAndAttachUserMemory, taskId, getActiveUserId, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted, clearMessages, setMessages]);
 
   const startTask = useCallback(async (prompt: string, options: any = {}) => {
     if (!prompt || !prompt.trim()) return null;
@@ -2600,7 +2627,7 @@ export function useAgentTask() {
             activeUser = null;
           }
         }
-        const userId = auth?.currentUser?.uid || activeUser?.id || 'usr_manus_default';
+        const userId = auth?.currentUser?.uid || activeUser?.id || getActiveUserId();
 
         try {
           await (blink.db as any).tasks.create({
@@ -2709,7 +2736,7 @@ export function useAgentTask() {
                 documentId: `upload_${newTaskId}_${(options.fileName || 'file').replace(/[^a-zA-Z0-9._-]/g, '_')}`,
                 documentTitle: options.fileName || 'Uploaded Workspace Document',
                 content: options.fileData.slice(0, 40000),
-                userId: user?.id || 'usr_manus_default',
+                userId: getActiveUserId(),
               });
             }
           } catch {}
@@ -2830,7 +2857,7 @@ export function useAgentTask() {
     try {
       if (androidAppDirect) {
         const summary = await runAndroidAppLaunchShortcut(prompt, {
-          userId: user?.id || 'usr_manus_default',
+          userId: getActiveUserId(),
           conversationId: newTaskId || undefined,
         });
         if (summary) {
@@ -2840,15 +2867,17 @@ export function useAgentTask() {
       }
       // Persist explicit long-term memory requests first so confirmation appears ONLY after
       // real persistence succeeds and the newly saved memory is available in prompt context.
-      const activeMemoryUserId = auth?.currentUser?.uid || user?.id || 'usr_manus_default';
+      const activeMemoryUserId = getActiveUserId();
       await captureAndAttachUserMemory({
         userId: activeMemoryUserId,
-        rawPrompt: prompt,
+        rawPrompt: userMessageContent,
         userMsgId,
         conversationId: newTaskId,
       });
 
-      const preparedPrompt = await preparePromptWithConnectors(enhancedPrompt, newTaskId);
+      const preparedPrompt = await preparePromptWithConnectors(enhancedPrompt, newTaskId, {
+        skipConnectorToolExecution: Boolean(toolIntent),
+      });
       if (activeRequestIdRef.current === reqId) {
         setPhase('text-generation');
         setSteps(prev => advanceWorkflowSteps(prev, 'synthesizing'));
@@ -2918,7 +2947,7 @@ export function useAgentTask() {
     }
 
     return newTaskId;
-  }, [isAuthenticated, user, taskStatus, executeReliableAgentTurn, preparePromptWithConnectors, clearMessages, setMessages, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted]);
+  }, [isAuthenticated, user, getActiveUserId, taskStatus, executeReliableAgentTurn, preparePromptWithConnectors, clearMessages, setMessages, clearStepTimers, finalizeRequestTurn, markExistingSdkMessagesCompleted]);
 
   const loadTask = useCallback(async (id: string) => {
     try {
@@ -2931,14 +2960,28 @@ export function useAgentTask() {
         return;
       }
 
+      if (id !== currentTaskIdRef.current) {
+        persistentMessagesRef.current = [];
+        setPersistentMessages([]);
+        currentTaskRef.current = null;
+        setCurrentTask(null);
+        setSteps([]);
+        setResult(null);
+        setChartData(null);
+        liveStreamTextRef.current = '';
+        setLiveStreamText('');
+        messageReactionsRef.current = {};
+        setMessageReactions({});
+        taskCreatedAtRef.current = '';
+        setTaskStatus('idle');
+        setPhase('idle');
+      }
+
       setTaskId(id);
       currentTaskIdRef.current = id;
 
       const storedMsgs = await getMessages(id);
-      if (
-        isSubmittingRef.current ||
-        (id === currentTaskIdRef.current && persistentMessagesRef.current.length > 0)
-      ) {
+      if (isSubmittingRef.current || currentTaskIdRef.current !== id) {
         return;
       }
 
@@ -2950,6 +2993,9 @@ export function useAgentTask() {
             resolvedStoredMsgs = remoteMsgs;
           }
         } catch {}
+        if (isSubmittingRef.current || currentTaskIdRef.current !== id) {
+          return;
+        }
       }
 
       let initialMsgs: any[] = [];
@@ -2981,6 +3027,9 @@ export function useAgentTask() {
       }
 
       let task = await (blink.db as any).tasks.get(id);
+      if (isSubmittingRef.current || currentTaskIdRef.current !== id) {
+        return;
+      }
       if (!task) {
         try {
           const remoteConv = await getConversationFromFirestore(id);
@@ -2998,7 +3047,7 @@ export function useAgentTask() {
           }
         } catch {}
       }
-      if (isSubmittingRef.current) {
+      if (isSubmittingRef.current || currentTaskIdRef.current !== id) {
         return;
       }
       if (task) {
@@ -3064,7 +3113,10 @@ export function useAgentTask() {
       // hydrate from the Service Worker Cache Storage snapshot written on prior visits.
       if (!task && initialMsgs.length === 0) {
         const offlineSnapshot = await getCachedTaskSession(id);
-        if (offlineSnapshot && !isSubmittingRef.current && currentTaskIdRef.current === id) {
+        if (isSubmittingRef.current || currentTaskIdRef.current !== id) {
+          return;
+        }
+        if (offlineSnapshot) {
           if (offlineSnapshot.createdAt) {
             taskCreatedAtRef.current = offlineSnapshot.createdAt;
           }
@@ -3218,7 +3270,7 @@ export function useAgentTask() {
               saveMessage({
                 id: recoveredMsgId,
                 conversationId: id,
-                userId: auth?.currentUser?.uid || user?.id || 'usr_manus_default',
+                userId: getActiveUserId(),
                 role: 'assistant',
                 content: recovered.partialContent,
                 timestamp: recovered.savedAt,
@@ -3234,7 +3286,7 @@ export function useAgentTask() {
     } catch (e) {
       console.error('Failed to load task:', e);
     }
-  }, [isAuthenticated, user]);
+  }, [isAuthenticated, getActiveUserId]);
 
   const resetTask = useCallback(() => {
     if (autoSaveControllerRef.current) {
@@ -3508,6 +3560,7 @@ export function useAgentTask() {
           void saveMessage({
             id: userEntry.id,
             conversationId: activeId,
+            userId: getActiveUserId(),
             role: 'user',
             content: cleanUser,
             timestamp: userEntry.timestamp,
@@ -3529,6 +3582,7 @@ export function useAgentTask() {
           void saveMessage({
             id: aiEntry.id,
             conversationId: activeId,
+            userId: getActiveUserId(),
             role: 'assistant',
             content: cleanAi,
             timestamp: aiEntry.timestamp,
@@ -3545,7 +3599,7 @@ export function useAgentTask() {
         });
       }
     },
-    [taskId]
+    [taskId, getActiveUserId]
   );
 
   const activities = useTaskActivities(
