@@ -240,6 +240,20 @@ export class DefaultExternalWorkerDispatcher implements ExternalWorkerDispatcher
       };
     }
 
+    let validatedWorkerUrl: URL;
+    try {
+      validatedWorkerUrl = new URL(workerUrl);
+      if (validatedWorkerUrl.protocol !== 'http:' && validatedWorkerUrl.protocol !== 'https:') {
+        throw new Error('Unsupported protocol');
+      }
+    } catch {
+      return {
+        dispatched: false,
+        provider: this.getProviderName(),
+        detail: 'Invalid BACKGROUND_WORKER_URL: must be a valid HTTP or HTTPS URL.',
+      };
+    }
+
     const payloadBody = JSON.stringify({
       event: 'background_task.queued',
       taskId: task.taskId,
@@ -252,7 +266,7 @@ export class DefaultExternalWorkerDispatcher implements ExternalWorkerDispatcher
 
     try {
       if (qstashToken) {
-        const publishTarget = `${qstashUrl}/${encodeURIComponent(workerUrl)}`;
+        const publishTarget = `${qstashUrl}/${validatedWorkerUrl.toString()}`;
         const headers: Record<string, string> = {
           Authorization: `Bearer ${qstashToken}`,
           'Content-Type': 'application/json',
@@ -491,142 +505,272 @@ export class BackgroundTaskEngine {
     }
 
     const idempotencyKey = input.idempotencyKey?.trim().slice(0, 128);
+    const buildDeduplicatedResponse = (existingTask: BackgroundTaskRecord) => {
+      const existingPayload = existingTask.payload || {};
+      const existingSuggested = Array.isArray(existingPayload.suggestedCategories)
+        ? (existingPayload.suggestedCategories as TaskCategory[])
+        : undefined;
+      const existingPrimary =
+        typeof existingPayload.primaryCategory === 'string'
+          ? (existingPayload.primaryCategory as TaskCategory)
+          : undefined;
+      const existingSource =
+        existingPayload.categorySource === 'gemini' || existingPayload.categorySource === 'fallback'
+          ? existingPayload.categorySource
+          : undefined;
+      const existingPriorityLevel =
+        normalizeTaskPriorityLevel(existingPayload.priorityLevel) ||
+        resolveBackgroundTaskPriority(existingTask.priority).priorityLevel;
+      return {
+        task: existingTask,
+        deduplicated: true,
+        suggestedCategories: existingSuggested,
+        primaryCategory: existingPrimary,
+        categorySource: existingSource,
+        priorityLevel: existingPriorityLevel,
+      };
+    };
+
+    let idemDocId: string | undefined;
+    let idemLeaseKey: string | undefined;
+    let idemLeaseOwner: string | undefined;
+    let idemLeaseAcquired = false;
+
     if (idempotencyKey) {
-      const idemDocId = `idem_${crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 32)}`;
-      const existingRef = await this.store.get<{ taskId: string }>(ctx, IDEMPOTENCY_COLLECTION, idemDocId);
+      idemDocId = `idem_${crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 32)}`;
+      const existingRef = await this.store.get<{ taskId?: string }>(ctx, IDEMPOTENCY_COLLECTION, idemDocId);
       if (existingRef?.taskId) {
         const existingTask = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, existingRef.taskId);
         if (existingTask) {
-          const existingPayload = existingTask.payload || {};
-          const existingSuggested = Array.isArray(existingPayload.suggestedCategories)
-            ? (existingPayload.suggestedCategories as TaskCategory[])
-            : undefined;
-          const existingPrimary =
-            typeof existingPayload.primaryCategory === 'string'
-              ? (existingPayload.primaryCategory as TaskCategory)
-              : undefined;
-          const existingSource =
-            existingPayload.categorySource === 'gemini' || existingPayload.categorySource === 'fallback'
-              ? existingPayload.categorySource
-              : undefined;
-          const existingPriorityLevel =
-            normalizeTaskPriorityLevel(existingPayload.priorityLevel) ||
-            resolveBackgroundTaskPriority(existingTask.priority).priorityLevel;
-          return {
-            task: existingTask,
-            deduplicated: true,
-            suggestedCategories: existingSuggested,
-            primaryCategory: existingPrimary,
-            categorySource: existingSource,
-            priorityLevel: existingPriorityLevel,
-          };
+          return buildDeduplicatedResponse(existingTask);
         }
+      }
+
+      idemLeaseKey = `task_idem:${ctx.userId}:${idemDocId}`;
+      idemLeaseOwner = `enqueue_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const idemLeaseTtlMs = Math.max(15_000, this.preTagTimeoutMs + 10_000);
+      const maxWaitMs = Math.min(5_000, this.preTagTimeoutMs + 1_000);
+      const waitDeadline = Date.now() + maxWaitMs;
+
+      while (true) {
+        const lock = await this.store.tryAcquireLease(idemLeaseKey, idemLeaseOwner, idemLeaseTtlMs);
+        if (lock.acquired) {
+          idemLeaseAcquired = true;
+          break;
+        }
+        const refDuringWait = await this.store.get<{ taskId?: string }>(ctx, IDEMPOTENCY_COLLECTION, idemDocId);
+        if (refDuringWait?.taskId) {
+          const existingTask = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, refDuringWait.taskId);
+          if (existingTask) {
+            return buildDeduplicatedResponse(existingTask);
+          }
+        }
+        if (Date.now() >= waitDeadline) {
+          throw new BackgroundTaskEngineError(
+            'A task with this idempotency key is currently being enqueued.',
+            'IDEMPOTENCY_CONFLICT',
+            409,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
     }
 
-    const { priority, priorityLevel } = resolveBackgroundTaskPriority(input.priority);
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const taskId = `task_${nowMs}_${crypto.randomBytes(5).toString('hex')}`;
+    let task: BackgroundTaskRecord;
+    let taskId: string;
+    let preStartCategorization: SessionCategorizationResult | undefined;
+    let priorityLevel: TaskPriorityLevel;
+    let reservedIdem = false;
 
-    // Automatically trigger Gemini-based category suggestion (including priority metadata) before persisting/starting the task
-    const preStartCategorization = input.skipPreTagging
-      ? undefined
-      : await this.suggestCategoriesBeforeStart({
-          sessionId: taskId,
-          title,
-          prompt,
-          priority: priorityLevel,
-        });
-
-    const basePayload = input.payload && typeof input.payload === 'object' ? { ...input.payload } : {};
-    const enrichedPayload: Record<string, unknown> = preStartCategorization
-      ? {
-          ...basePayload,
-          priorityLevel,
-          suggestedCategories: preStartCategorization.tags,
-          primaryCategory: preStartCategorization.primaryCategory,
-          categorySource: preStartCategorization.source,
-          preTaggedAt: nowIso,
+    try {
+      let staleTaskId: string | undefined;
+      if (idempotencyKey && idemDocId) {
+        const existingRef = await this.store.get<{ taskId?: string }>(ctx, IDEMPOTENCY_COLLECTION, idemDocId);
+        if (existingRef?.taskId) {
+          const existingTask = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, existingRef.taskId);
+          if (existingTask) {
+            return buildDeduplicatedResponse(existingTask);
+          }
+          staleTaskId = existingRef.taskId;
         }
-      : {
-          ...basePayload,
-          priorityLevel,
-        };
+      }
 
-    const task: BackgroundTaskRecord = {
-      taskId,
-      userId: ctx.userId,
-      type: input.type || 'general',
-      title,
-      prompt,
-      payload: enrichedPayload,
-      status: 'queued',
-      phase: 'queued',
-      priority,
-      priorityScore: PRIORITY_SCORES[priority],
-      progress: 0,
-      idempotencyKey,
-      scheduleId: input.scheduleId,
-      attempt: 0,
-      maxAttempts: Math.min(10, Math.max(1, input.maxAttempts ?? this.defaultMaxAttempts)),
-      baseBackoffMs: Math.max(50, input.baseBackoffMs ?? this.defaultBaseBackoffMs),
-      timeoutMs: Math.min(60 * 60_000, Math.max(1_000, input.timeoutMs ?? this.defaultTimeoutMs)),
-      nextAttemptAt: nowMs,
-      workerDispatchState: 'not_configured',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      history: [
-        {
-          timestamp: nowIso,
-          event: 'queued',
-          message: preStartCategorization
-            ? `Task queued with priority '${priorityLevel}' (suggested categories: ${preStartCategorization.tags.join(', ')}).`
-            : `Task queued with priority '${priorityLevel}'.`,
-          phase: 'queued',
-          metadata: {
+      const resolvedPriority = resolveBackgroundTaskPriority(input.priority);
+      const priority = resolvedPriority.priority;
+      priorityLevel = resolvedPriority.priorityLevel;
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      taskId = `task_${nowMs}_${crypto.randomBytes(5).toString('hex')}`;
+
+      if (idempotencyKey && idemDocId) {
+        const idemCas = await this.store.compareAndSwap<{
+          taskId: string;
+          idempotencyKey: string;
+          createdAt: string;
+          pending?: boolean;
+        }>(ctx, IDEMPOTENCY_COLLECTION, idemDocId, (current) => {
+          if (current?.taskId && current.taskId !== staleTaskId) {
+            return { commit: false };
+          }
+          return {
+            commit: true,
+            next: {
+              taskId,
+              idempotencyKey,
+              createdAt: nowIso,
+              pending: true,
+            },
+          };
+        });
+        if (!idemCas.committed) {
+          if (idemCas.value?.taskId) {
+            const existingTask = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, idemCas.value.taskId);
+            if (existingTask) {
+              return buildDeduplicatedResponse(existingTask);
+            }
+          }
+          throw new BackgroundTaskEngineError(
+            'Could not reserve idempotency key.',
+            'IDEMPOTENCY_CONFLICT',
+            409,
+          );
+        }
+        reservedIdem = true;
+      }
+
+      // Automatically trigger Gemini-based category suggestion (including priority metadata) before persisting/starting the task
+      preStartCategorization = input.skipPreTagging
+        ? undefined
+        : await this.suggestCategoriesBeforeStart({
+            sessionId: taskId,
+            title,
+            prompt,
+            priority: priorityLevel,
+          });
+
+      const basePayload = input.payload && typeof input.payload === 'object' ? { ...input.payload } : {};
+      const enrichedPayload: Record<string, unknown> = preStartCategorization
+        ? {
+            ...basePayload,
             priorityLevel,
-            ...(preStartCategorization
-              ? {
-                  suggestedCategories: preStartCategorization.tags,
-                  primaryCategory: preStartCategorization.primaryCategory,
-                  categorySource: preStartCategorization.source,
-                  stage: 'pre_start',
-                }
-              : {}),
-          },
-        },
-      ],
-    };
+            suggestedCategories: preStartCategorization.tags,
+            primaryCategory: preStartCategorization.primaryCategory,
+            categorySource: preStartCategorization.source,
+            preTaggedAt: nowIso,
+          }
+        : {
+            ...basePayload,
+            priorityLevel,
+          };
 
-    await this.store.put(ctx, TASKS_COLLECTION, taskId, task);
-
-    if (idempotencyKey) {
-      const idemDocId = `idem_${crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 32)}`;
-      await this.store.put(ctx, IDEMPOTENCY_COLLECTION, idemDocId, {
+      task = {
         taskId,
+        userId: ctx.userId,
+        type: input.type || 'general',
+        title,
+        prompt,
+        payload: enrichedPayload,
+        status: 'queued',
+        phase: 'queued',
+        priority,
+        priorityScore: PRIORITY_SCORES[priority],
+        progress: 0,
         idempotencyKey,
+        scheduleId: input.scheduleId,
+        attempt: 0,
+        maxAttempts: Math.min(10, Math.max(1, input.maxAttempts ?? this.defaultMaxAttempts)),
+        baseBackoffMs: Math.max(50, input.baseBackoffMs ?? this.defaultBaseBackoffMs),
+        timeoutMs: Math.min(60 * 60_000, Math.max(1_000, input.timeoutMs ?? this.defaultTimeoutMs)),
+        nextAttemptAt: nowMs,
+        workerDispatchState: 'not_configured',
         createdAt: nowIso,
-      });
+        updatedAt: nowIso,
+        history: [
+          {
+            timestamp: nowIso,
+            event: 'queued',
+            message: preStartCategorization
+              ? `Task queued with priority '${priorityLevel}' (suggested categories: ${preStartCategorization.tags.join(', ')}).`
+              : `Task queued with priority '${priorityLevel}'.`,
+            phase: 'queued',
+            metadata: {
+              priorityLevel,
+              ...(preStartCategorization
+                ? {
+                    suggestedCategories: preStartCategorization.tags,
+                    primaryCategory: preStartCategorization.primaryCategory,
+                    categorySource: preStartCategorization.source,
+                    stage: 'pre_start',
+                  }
+                : {}),
+            },
+          },
+        ],
+      };
+
+      await this.store.put(ctx, TASKS_COLLECTION, taskId, task);
+
+      if (idempotencyKey && idemDocId) {
+        await this.store.put(ctx, IDEMPOTENCY_COLLECTION, idemDocId, {
+          taskId,
+          idempotencyKey,
+          createdAt: nowIso,
+        });
+        reservedIdem = false;
+      }
+    } catch (err) {
+      if (reservedIdem && idempotencyKey && idemDocId) {
+        await this.store.delete(ctx, IDEMPOTENCY_COLLECTION, idemDocId).catch(() => {});
+      }
+      throw err;
+    } finally {
+      if (idemLeaseAcquired && idemLeaseKey && idemLeaseOwner) {
+        await this.store.releaseLease(idemLeaseKey, idemLeaseOwner).catch(() => {});
+      }
     }
 
     let dispatchResult: ExternalWorkerDispatchResult | undefined;
     if (!input.skipDispatch) {
       dispatchResult = await this.dispatcher.dispatch(task);
-      task.workerDispatchState = dispatchResult.dispatched
+      const nextDispatchState: BackgroundTaskRecord['workerDispatchState'] = dispatchResult.dispatched
         ? 'dispatched'
         : dispatchResult.provider === 'none'
           ? 'not_configured'
           : 'failed';
-      task.workerDispatchDetail = dispatchResult.detail;
-      task.updatedAt = new Date().toISOString();
-      task.history.push({
-        timestamp: task.updatedAt,
-        event: 'dispatched',
-        message: dispatchResult.detail,
-        metadata: { provider: dispatchResult.provider, dispatched: dispatchResult.dispatched },
-      });
-      await this.store.put(ctx, TASKS_COLLECTION, taskId, task);
+      const dispatchAt = new Date().toISOString();
+      const dispatchCas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+        ctx,
+        TASKS_COLLECTION,
+        taskId,
+        (current) => {
+          if (!current || current.status !== 'queued') {
+            return { commit: false };
+          }
+          return {
+            commit: true,
+            next: {
+              ...current,
+              workerDispatchState: nextDispatchState,
+              workerDispatchDetail: dispatchResult!.detail,
+              updatedAt: dispatchAt,
+              history: [
+                ...current.history,
+                {
+                  timestamp: dispatchAt,
+                  event: 'dispatched',
+                  message: dispatchResult!.detail,
+                  metadata: { provider: dispatchResult!.provider, dispatched: dispatchResult!.dispatched },
+                },
+              ],
+            },
+          };
+        },
+      );
+      if (dispatchCas.committed && dispatchCas.value) {
+        task = dispatchCas.value;
+      } else if (dispatchCas.value) {
+        task = dispatchCas.value;
+      }
     }
 
     await this.permissions.recordSecurityAuditDurable(
@@ -738,89 +882,131 @@ export class BackgroundTaskEngine {
       if (activeCount >= this.maxConcurrentPerUser) {
         continue;
       }
-
-      // Per-user concurrency gate lease prevents two workers from both exceeding the cap simultaneously
-      const userSlotKey = `task_claim_user:${candidate.userId}`;
-      const userSlotLock = await this.store.tryAcquireLease(userSlotKey, workerId, 5_000);
-      if (!userSlotLock.acquired) {
-        continue;
-      }
-
-      try {
-        // Re-check user active count under lock
-        const freshUserTasks = await this.store.list<BackgroundTaskRecord>(
-          { userId: candidate.userId },
-          TASKS_COLLECTION,
-          200,
-        );
-        const currentActive = freshUserTasks.filter(
-          (t) => (t.status === 'claimed' || t.status === 'running') && (!t.leaseExpiresAt || t.leaseExpiresAt > nowMs),
-        ).length;
-        if (currentActive >= this.maxConcurrentPerUser) {
-          continue;
-        }
-
-        const taskLeaseKey = `task_lease:${candidate.taskId}`;
-        const lease = await this.store.tryAcquireLease(taskLeaseKey, workerId, leaseMs);
-        if (!lease.acquired) {
-          continue;
-        }
-
-        const taskCtx: DurableRequestContext = { userId: candidate.userId };
-        const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(
-          taskCtx,
-          TASKS_COLLECTION,
-          candidate.taskId,
-          (current) => {
-            if (!current || current.status !== 'queued' || current.nextAttemptAt > nowMs) {
-              return { commit: false };
-            }
-            const claimedIso = new Date(nowMs).toISOString();
-            const next: BackgroundTaskRecord = {
-              ...current,
-              status: 'claimed',
-              phase: 'running',
-              attempt: current.attempt + 1,
-              leaseOwner: workerId,
-              leaseExpiresAt: nowMs + leaseMs,
-              updatedAt: claimedIso,
-              history: [
-                ...current.history,
-                {
-                  timestamp: claimedIso,
-                  event: 'claimed',
-                  message: `Claimed by worker '${workerId}' (attempt ${current.attempt + 1}/${current.maxAttempts}).`,
-                  workerId,
-                  attempt: current.attempt + 1,
-                  phase: 'running',
-                },
-              ],
-            };
-            return { commit: true, next };
-          },
-        );
-
-        if (cas.committed && cas.value) {
-          await this.syncHub.publish(taskCtx, {
-            type: 'task:claimed',
-            title: `Started: ${cas.value.title}`,
-            message: `Claimed by worker '${workerId}' (attempt ${cas.value.attempt}/${cas.value.maxAttempts}).`,
-            resourceId: cas.value.taskId,
-            taskId: cas.value.taskId,
-            scheduleId: cas.value.scheduleId,
-            severity: 'info',
-            notifyUser: false,
-            data: { status: cas.value.status, phase: cas.value.phase, workerId, attempt: cas.value.attempt },
-          });
-          return cas.value;
-        }
-        await this.store.releaseLease(taskLeaseKey, workerId);
-      } finally {
-        await this.store.releaseLease(userSlotKey, workerId);
-      }
+      const claimed = await this.tryClaimCandidate(candidate, workerId, nowMs, leaseMs);
+      if (claimed) return claimed;
     }
 
     return null;
+  }
+
+  /**
+   * Atomically claim a specific queued task by ID respecting per-user concurrency caps.
+   */
+  public async claimTaskById(
+    taskId: string,
+    workerId: string,
+    options?: { leaseMs?: number; userId?: string; nowMs?: number },
+  ): Promise<BackgroundTaskRecord | null> {
+    if (!taskId || !taskId.trim()) {
+      throw new BackgroundTaskEngineError('taskId is required to claim a task.', 'INVALID_TASK_ID', 400);
+    }
+    if (!workerId || !workerId.trim()) {
+      throw new BackgroundTaskEngineError('workerId is required to claim tasks.', 'INVALID_WORKER_ID', 400);
+    }
+    const nowMs = options?.nowMs ?? Date.now();
+    const leaseMs = Math.max(1_000, options?.leaseMs ?? this.defaultLeaseMs);
+
+    let candidate: BackgroundTaskRecord | null = null;
+    if (options?.userId) {
+      candidate = await this.store.get<BackgroundTaskRecord>({ userId: options.userId }, TASKS_COLLECTION, taskId);
+    } else {
+      const allTasks = await this.store.listAllForSystem<BackgroundTaskRecord>(TASKS_COLLECTION, 500);
+      candidate = allTasks.find((t) => t.taskId === taskId) ?? null;
+    }
+
+    if (!candidate || candidate.status !== 'queued' || candidate.nextAttemptAt > nowMs) {
+      return null;
+    }
+
+    return this.tryClaimCandidate(candidate, workerId, nowMs, leaseMs);
+  }
+
+  private async tryClaimCandidate(
+    candidate: BackgroundTaskRecord,
+    workerId: string,
+    nowMs: number,
+    leaseMs: number,
+  ): Promise<BackgroundTaskRecord | null> {
+    // Per-user concurrency gate lease prevents two workers from both exceeding the cap simultaneously
+    const userSlotKey = `task_claim_user:${candidate.userId}`;
+    const userSlotLock = await this.store.tryAcquireLease(userSlotKey, workerId, 5_000);
+    if (!userSlotLock.acquired) {
+      return null;
+    }
+
+    try {
+      // Re-check user active count under lock
+      const freshUserTasks = await this.store.list<BackgroundTaskRecord>(
+        { userId: candidate.userId },
+        TASKS_COLLECTION,
+        200,
+      );
+      const currentActive = freshUserTasks.filter(
+        (t) => (t.status === 'claimed' || t.status === 'running') && (!t.leaseExpiresAt || t.leaseExpiresAt > nowMs),
+      ).length;
+      if (currentActive >= this.maxConcurrentPerUser) {
+        return null;
+      }
+
+      const taskLeaseKey = `task_lease:${candidate.taskId}`;
+      const lease = await this.store.tryAcquireLease(taskLeaseKey, workerId, leaseMs);
+      if (!lease.acquired) {
+        return null;
+      }
+
+      const taskCtx: DurableRequestContext = { userId: candidate.userId };
+      const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+        taskCtx,
+        TASKS_COLLECTION,
+        candidate.taskId,
+        (current) => {
+          if (!current || current.status !== 'queued' || current.nextAttemptAt > nowMs) {
+            return { commit: false };
+          }
+          const claimedIso = new Date(nowMs).toISOString();
+          const next: BackgroundTaskRecord = {
+            ...current,
+            status: 'claimed',
+            phase: 'running',
+            attempt: current.attempt + 1,
+            leaseOwner: workerId,
+            leaseExpiresAt: nowMs + leaseMs,
+            updatedAt: claimedIso,
+            history: [
+              ...current.history,
+              {
+                timestamp: claimedIso,
+                event: 'claimed',
+                message: `Claimed by worker '${workerId}' (attempt ${current.attempt + 1}/${current.maxAttempts}).`,
+                workerId,
+                attempt: current.attempt + 1,
+                phase: 'running',
+              },
+            ],
+          };
+          return { commit: true, next };
+        },
+      );
+
+      if (cas.committed && cas.value) {
+        await this.syncHub.publish(taskCtx, {
+          type: 'task:claimed',
+          title: `Started: ${cas.value.title}`,
+          message: `Claimed by worker '${workerId}' (attempt ${cas.value.attempt}/${cas.value.maxAttempts}).`,
+          resourceId: cas.value.taskId,
+          taskId: cas.value.taskId,
+          scheduleId: cas.value.scheduleId,
+          severity: 'info',
+          notifyUser: false,
+          data: { status: cas.value.status, phase: cas.value.phase, workerId, attempt: cas.value.attempt },
+        });
+        return cas.value;
+      }
+      await this.store.releaseLease(taskLeaseKey, workerId);
+      return null;
+    } finally {
+      await this.store.releaseLease(userSlotKey, workerId);
+    }
   }
 
   /**
@@ -845,47 +1031,96 @@ export class BackgroundTaskEngine {
     if (existing.status === 'cancelled') {
       throw new BackgroundTaskEngineError('Task has been cancelled.', 'TASK_CANCELLED', 409);
     }
-    if (existing.leaseOwner !== params.workerId) {
+    if (
+      (existing.status !== 'claimed' && existing.status !== 'running') ||
+      !params.workerId ||
+      existing.leaseOwner !== params.workerId
+    ) {
       throw new BackgroundTaskEngineError('Worker does not hold the active lease for this task.', 'LEASE_MISMATCH', 409);
     }
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const leaseMs = Math.max(1_000, params.leaseMs ?? this.defaultLeaseMs);
-    await this.store.renewLease(`task_lease:${params.taskId}`, params.workerId, leaseMs);
-
-    const wasClaimed = existing.status === 'claimed';
-    existing.status = 'running';
-    if (!existing.startedAt) existing.startedAt = nowIso;
-    if (params.phase) existing.phase = params.phase;
-    if (typeof params.progress === 'number' && Number.isFinite(params.progress)) {
-      existing.progress = Math.min(100, Math.max(0, Math.round(params.progress)));
+    const renewed = await this.store.renewLease(`task_lease:${params.taskId}`, params.workerId, leaseMs);
+    if (!renewed) {
+      throw new BackgroundTaskEngineError(
+        'Worker lease expired or was lost; aborting task progress update.',
+        'LEASE_LOST',
+        409,
+      );
     }
-    existing.leaseExpiresAt = nowMs + leaseMs;
-    existing.updatedAt = nowIso;
-    existing.history.push({
-      timestamp: nowIso,
-      event: wasClaimed ? 'started' : 'progress',
-      message: params.message || `Task phase updated to '${existing.phase}' (${existing.progress}%).`,
-      workerId: params.workerId,
-      attempt: existing.attempt,
-      phase: existing.phase,
-      metadata: params.metadata,
-    });
 
-    await this.store.put(ctx, TASKS_COLLECTION, existing.taskId, existing);
+    const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+      ctx,
+      TASKS_COLLECTION,
+      params.taskId,
+      (current) => {
+        if (!current) return { commit: false };
+        if (current.status === 'cancelled') return { commit: false };
+        if (
+          (current.status !== 'claimed' && current.status !== 'running') ||
+          current.leaseOwner !== params.workerId
+        ) {
+          return { commit: false };
+        }
+        const wasClaimed = current.status === 'claimed';
+        const nextPhase = params.phase ?? current.phase;
+        const nextProgress =
+          typeof params.progress === 'number' && Number.isFinite(params.progress)
+            ? Math.min(100, Math.max(0, Math.round(params.progress)))
+            : current.progress;
+        const nextMessage = params.message || `Task phase updated to '${nextPhase}' (${nextProgress}%).`;
+        return {
+          commit: true,
+          next: {
+            ...current,
+            status: 'running',
+            startedAt: current.startedAt || nowIso,
+            phase: nextPhase,
+            progress: nextProgress,
+            leaseExpiresAt: nowMs + leaseMs,
+            updatedAt: nowIso,
+            history: [
+              ...current.history,
+              {
+                timestamp: nowIso,
+                event: wasClaimed ? 'started' : 'progress',
+                message: nextMessage,
+                workerId: params.workerId,
+                attempt: current.attempt,
+                phase: nextPhase,
+                metadata: params.metadata,
+              },
+            ],
+          },
+        };
+      },
+    );
+
+    if (!cas.committed || !cas.value) {
+      if (!cas.value) {
+        throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
+      }
+      if (cas.value.status === 'cancelled') {
+        throw new BackgroundTaskEngineError('Task has been cancelled.', 'TASK_CANCELLED', 409);
+      }
+      throw new BackgroundTaskEngineError('Worker does not hold the active lease for this task.', 'LEASE_MISMATCH', 409);
+    }
+
+    const updated = cas.value;
     await this.syncHub.publish(ctx, {
       type: 'task:progress',
-      title: existing.title,
-      message: params.message || `Task phase updated to '${existing.phase}' (${existing.progress}%).`,
-      resourceId: existing.taskId,
-      taskId: existing.taskId,
-      scheduleId: existing.scheduleId,
+      title: updated.title,
+      message: params.message || `Task phase updated to '${updated.phase}' (${updated.progress}%).`,
+      resourceId: updated.taskId,
+      taskId: updated.taskId,
+      scheduleId: updated.scheduleId,
       severity: 'info',
       notifyUser: false,
-      data: { status: existing.status, phase: existing.phase, progress: existing.progress },
+      data: { status: updated.status, phase: updated.phase, progress: updated.progress },
     });
-    return existing;
+    return updated;
   }
 
   /**
@@ -908,9 +1143,24 @@ export class BackgroundTaskEngine {
     const ok = await this.store.renewLease(`task_lease:${taskId}`, workerId, ttl);
     if (!ok) return { renewed: false };
     const expiresAt = Date.now() + ttl;
-    existing.leaseExpiresAt = expiresAt;
-    existing.updatedAt = new Date().toISOString();
-    await this.store.put(ctx, TASKS_COLLECTION, taskId, existing);
+    const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, taskId, (current) => {
+      if (
+        !current ||
+        current.leaseOwner !== workerId ||
+        (current.status !== 'claimed' && current.status !== 'running')
+      ) {
+        return { commit: false };
+      }
+      return {
+        commit: true,
+        next: {
+          ...current,
+          leaseExpiresAt: expiresAt,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+    if (!cas.committed) return { renewed: false };
     return { renewed: true, leaseExpiresAt: expiresAt };
   }
 
@@ -921,73 +1171,97 @@ export class BackgroundTaskEngine {
     ctx: DurableRequestContext,
     params: { taskId: string; workerId: string; result: unknown; summary?: string },
   ): Promise<BackgroundTaskRecord> {
-    const existing = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, params.taskId);
-    if (!existing) {
-      throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
-    }
-    if (existing.status === 'cancelled') {
-      throw new BackgroundTaskEngineError('Task was already cancelled.', 'TASK_CANCELLED', 409);
-    }
-    if (existing.leaseOwner && existing.leaseOwner !== params.workerId) {
+    const nowIso = new Date().toISOString();
+    const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+      ctx,
+      TASKS_COLLECTION,
+      params.taskId,
+      (current) => {
+        if (!current) return { commit: false };
+        if (current.status === 'cancelled') return { commit: false };
+        if (
+          (current.status !== 'claimed' && current.status !== 'running') ||
+          !params.workerId ||
+          current.leaseOwner !== params.workerId
+        ) {
+          return { commit: false };
+        }
+        return {
+          commit: true,
+          next: {
+            ...current,
+            status: 'completed',
+            phase: 'completed',
+            progress: 100,
+            result: params.result,
+            error: undefined,
+            completedAt: nowIso,
+            updatedAt: nowIso,
+            leaseOwner: undefined,
+            leaseExpiresAt: undefined,
+            history: [
+              ...current.history,
+              {
+                timestamp: nowIso,
+                event: 'completed',
+                message: params.summary || 'Task completed successfully.',
+                workerId: params.workerId,
+                attempt: current.attempt,
+                phase: 'completed',
+              },
+            ],
+          },
+        };
+      },
+    );
+
+    if (!cas.committed || !cas.value) {
+      if (!cas.value) {
+        throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
+      }
+      if (cas.value.status === 'cancelled') {
+        throw new BackgroundTaskEngineError('Task was already cancelled.', 'TASK_CANCELLED', 409);
+      }
       throw new BackgroundTaskEngineError('Worker does not hold the active lease for this task.', 'LEASE_MISMATCH', 409);
     }
 
-    const nowIso = new Date().toISOString();
-    existing.status = 'completed';
-    existing.phase = 'completed';
-    existing.progress = 100;
-    existing.result = params.result;
-    existing.error = undefined;
-    existing.completedAt = nowIso;
-    existing.updatedAt = nowIso;
-    existing.leaseOwner = undefined;
-    existing.leaseExpiresAt = undefined;
-    existing.history.push({
-      timestamp: nowIso,
-      event: 'completed',
-      message: params.summary || 'Task completed successfully.',
-      workerId: params.workerId,
-      attempt: existing.attempt,
-      phase: 'completed',
-    });
-
-    await this.store.put(ctx, TASKS_COLLECTION, existing.taskId, existing);
-    await this.store.releaseLease(`task_lease:${existing.taskId}`, params.workerId);
+    const completed = cas.value;
+    await this.store.releaseLease(`task_lease:${completed.taskId}`, params.workerId);
 
     await this.createNotification(ctx, {
       kind: 'task_completed',
-      title: `Completed: ${existing.title}`,
-      body: params.summary || `Background task '${existing.title}' finished successfully.`,
-      taskId: existing.taskId,
-      scheduleId: existing.scheduleId,
+      title: `Completed: ${completed.title}`,
+      body: params.summary || `Background task '${completed.title}' finished successfully.`,
+      taskId: completed.taskId,
+      scheduleId: completed.scheduleId,
     });
 
     await this.syncHub.publish(ctx, {
       type: 'task:completed',
-      title: `Completed: ${existing.title}`,
-      message: params.summary || `Background task '${existing.title}' finished successfully.`,
-      resourceId: existing.taskId,
-      taskId: existing.taskId,
-      scheduleId: existing.scheduleId,
+      title: `Completed: ${completed.title}`,
+      message: params.summary || `Background task '${completed.title}' finished successfully.`,
+      resourceId: completed.taskId,
+      taskId: completed.taskId,
+      scheduleId: completed.scheduleId,
       severity: 'success',
       notifyUser: true,
-      data: { status: existing.status, phase: existing.phase, progress: 100 },
+      data: { status: completed.status, phase: completed.phase, progress: 100 },
     });
 
     // Non-blocking outbound webhook dispatch (lazy import prevents circular dependency)
     void import('../webhooks/webhookEngine')
       .then((m) =>
         m.defaultWebhookEngine.dispatchOutboundEvent(ctx, 'task.completed', {
-          taskId: existing.taskId,
-          title: existing.title,
+          taskId: completed.taskId,
+          title: completed.title,
           summary: params.summary || 'Task completed successfully.',
-          completedAt: existing.completedAt,
-          scheduleId: existing.scheduleId || null,
+          completedAt: completed.completedAt,
+          scheduleId: completed.scheduleId || null,
         }),
       )
       .catch(() => {});
 
-    return existing;
+    return completed;
   }
 
   /**
@@ -1003,98 +1277,141 @@ export class BackgroundTaskEngine {
       nowMs?: number;
     },
   ): Promise<BackgroundTaskRecord> {
-    const existing = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, params.taskId);
-    if (!existing) {
-      throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
-    }
-    if (existing.status === 'cancelled') {
-      return existing;
-    }
-    if (params.workerId && existing.leaseOwner && existing.leaseOwner !== params.workerId) {
+    const nowMs = params.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const sanitizedError = params.error.slice(0, 2000);
+    let previousLeaseOwner: string | undefined;
+    let shouldRetry = false;
+
+    const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+      ctx,
+      TASKS_COLLECTION,
+      params.taskId,
+      (current) => {
+        if (!current) return { commit: false };
+        if (current.status === 'cancelled') return { commit: false };
+        if (
+          (current.status !== 'claimed' && current.status !== 'running') ||
+          !params.workerId ||
+          current.leaseOwner !== params.workerId
+        ) {
+          return { commit: false };
+        }
+
+        previousLeaseOwner = current.leaseOwner;
+        shouldRetry = (params.retryable ?? true) && current.attempt < current.maxAttempts;
+
+        if (shouldRetry) {
+          const backoffMs = current.baseBackoffMs * Math.pow(2, Math.max(0, current.attempt - 1));
+          const nextAttemptAt = nowMs + backoffMs;
+          return {
+            commit: true,
+            next: {
+              ...current,
+              status: 'queued',
+              phase: 'queued',
+              leaseOwner: undefined,
+              leaseExpiresAt: undefined,
+              error: sanitizedError,
+              nextAttemptAt,
+              updatedAt: nowIso,
+              history: [
+                ...current.history,
+                {
+                  timestamp: nowIso,
+                  event: 'retry_scheduled',
+                  message: `Attempt ${current.attempt}/${current.maxAttempts} failed (${sanitizedError}). Retry scheduled in ${backoffMs}ms.`,
+                  workerId: params.workerId,
+                  attempt: current.attempt,
+                  phase: 'queued',
+                  metadata: { backoffMs, nextAttemptAt },
+                },
+              ],
+            },
+          };
+        }
+
+        const nextStatus: BackgroundTaskStatus = current.attempt >= current.maxAttempts ? 'dead_letter' : 'failed';
+        return {
+          commit: true,
+          next: {
+            ...current,
+            status: nextStatus,
+            phase: 'failed',
+            leaseOwner: undefined,
+            leaseExpiresAt: undefined,
+            error: sanitizedError,
+            completedAt: nowIso,
+            updatedAt: nowIso,
+            history: [
+              ...current.history,
+              {
+                timestamp: nowIso,
+                event: nextStatus === 'dead_letter' ? 'dead_lettered' : 'failed',
+                message:
+                  nextStatus === 'dead_letter'
+                    ? `Moved to dead-letter queue after ${current.attempt} failed attempts: ${sanitizedError}`
+                    : `Task failed permanently: ${sanitizedError}`,
+                workerId: params.workerId,
+                attempt: current.attempt,
+                phase: 'failed',
+              },
+            ],
+          },
+        };
+      },
+    );
+
+    if (!cas.committed || !cas.value) {
+      if (!cas.value) {
+        throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
+      }
+      if (cas.value.status === 'cancelled') {
+        return cas.value;
+      }
       throw new BackgroundTaskEngineError('Worker does not hold the active lease for this task.', 'LEASE_MISMATCH', 409);
     }
 
-    const nowMs = params.nowMs ?? Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const shouldRetry = (params.retryable ?? true) && existing.attempt < existing.maxAttempts;
-
-    const previousLeaseOwner = existing.leaseOwner;
-    existing.leaseOwner = undefined;
-    existing.leaseExpiresAt = undefined;
-    existing.error = params.error.slice(0, 2000);
-    existing.updatedAt = nowIso;
-
-    if (shouldRetry) {
-      const backoffMs = existing.baseBackoffMs * Math.pow(2, Math.max(0, existing.attempt - 1));
-      existing.status = 'queued';
-      existing.phase = 'queued';
-      existing.nextAttemptAt = nowMs + backoffMs;
-      existing.history.push({
-        timestamp: nowIso,
-        event: 'retry_scheduled',
-        message: `Attempt ${existing.attempt}/${existing.maxAttempts} failed (${existing.error}). Retry scheduled in ${backoffMs}ms.`,
-        workerId: params.workerId,
-        attempt: existing.attempt,
-        phase: 'queued',
-        metadata: { backoffMs, nextAttemptAt: existing.nextAttemptAt },
-      });
-    } else {
-      existing.status = existing.attempt >= existing.maxAttempts ? 'dead_letter' : 'failed';
-      existing.phase = 'failed';
-      existing.completedAt = nowIso;
-      existing.history.push({
-        timestamp: nowIso,
-        event: existing.status === 'dead_letter' ? 'dead_lettered' : 'failed',
-        message:
-          existing.status === 'dead_letter'
-            ? `Moved to dead-letter queue after ${existing.attempt} failed attempts: ${existing.error}`
-            : `Task failed permanently: ${existing.error}`,
-        workerId: params.workerId,
-        attempt: existing.attempt,
-        phase: 'failed',
-      });
-
-      await this.createNotification(ctx, {
-        kind: 'task_failed',
-        title: `Failed: ${existing.title}`,
-        body: existing.error,
-        taskId: existing.taskId,
-        scheduleId: existing.scheduleId,
-      });
-    }
-
-    await this.store.put(ctx, TASKS_COLLECTION, existing.taskId, existing);
+    const updated = cas.value;
     if (previousLeaseOwner) {
-      await this.store.releaseLease(`task_lease:${existing.taskId}`, previousLeaseOwner);
+      await this.store.releaseLease(`task_lease:${updated.taskId}`, previousLeaseOwner);
     }
 
     if (!shouldRetry) {
+      await this.createNotification(ctx, {
+        kind: 'task_failed',
+        title: `Failed: ${updated.title}`,
+        body: updated.error || sanitizedError,
+        taskId: updated.taskId,
+        scheduleId: updated.scheduleId,
+      });
+
       await this.syncHub.publish(ctx, {
         type: 'task:failed',
-        title: `Failed: ${existing.title}`,
-        message: existing.error,
-        resourceId: existing.taskId,
-        taskId: existing.taskId,
-        scheduleId: existing.scheduleId,
+        title: `Failed: ${updated.title}`,
+        message: updated.error || sanitizedError,
+        resourceId: updated.taskId,
+        taskId: updated.taskId,
+        scheduleId: updated.scheduleId,
         severity: 'error',
         notifyUser: true,
-        data: { status: existing.status, phase: existing.phase, attempt: existing.attempt },
+        data: { status: updated.status, phase: updated.phase, attempt: updated.attempt },
       });
 
       void import('../webhooks/webhookEngine')
         .then((m) =>
           m.defaultWebhookEngine.dispatchOutboundEvent(ctx, 'task.failed', {
-            taskId: existing.taskId,
-            title: existing.title,
-            status: existing.status,
-            error: existing.error,
-            attempt: existing.attempt,
+            taskId: updated.taskId,
+            title: updated.title,
+            status: updated.status,
+            error: updated.error,
+            attempt: updated.attempt,
           }),
         )
         .catch(() => {});
     }
 
-    return existing;
+    return updated;
   }
 
   /**
@@ -1149,42 +1466,81 @@ export class BackgroundTaskEngine {
    * Manually retry a failed, dead_letter, or cancelled task.
    */
   public async retryTask(ctx: DurableRequestContext, taskId: string): Promise<BackgroundTaskRecord> {
-    const existing = await this.store.get<BackgroundTaskRecord>(ctx, TASKS_COLLECTION, taskId);
-    if (!existing || existing.userId !== ctx.userId) {
-      throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
-    }
-    if (existing.status === 'running' || existing.status === 'claimed' || existing.status === 'queued') {
-      return existing;
-    }
-
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    existing.status = 'queued';
-    existing.phase = 'queued';
-    existing.attempt = 0;
-    existing.progress = 0;
-    existing.error = undefined;
-    existing.completedAt = undefined;
-    existing.cancelledAt = undefined;
-    existing.nextAttemptAt = nowMs;
-    existing.updatedAt = nowIso;
-    existing.history.push({
-      timestamp: nowIso,
-      event: 'queued',
-      message: 'Manually re-queued by user.',
-      phase: 'queued',
-    });
+    const queuedCas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+      ctx,
+      TASKS_COLLECTION,
+      taskId,
+      (current) => {
+        if (!current || current.userId !== ctx.userId) return { commit: false };
+        if (current.status === 'running' || current.status === 'claimed' || current.status === 'queued') {
+          return { commit: false };
+        }
+        return {
+          commit: true,
+          next: {
+            ...current,
+            status: 'queued',
+            phase: 'queued',
+            attempt: 0,
+            progress: 0,
+            error: undefined,
+            completedAt: undefined,
+            cancelledAt: undefined,
+            leaseOwner: undefined,
+            leaseExpiresAt: undefined,
+            nextAttemptAt: nowMs,
+            updatedAt: nowIso,
+            history: [
+              ...current.history,
+              {
+                timestamp: nowIso,
+                event: 'queued',
+                message: 'Manually re-queued by user.',
+                phase: 'queued',
+              },
+            ],
+          },
+        };
+      },
+    );
 
-    await this.store.put(ctx, TASKS_COLLECTION, taskId, existing);
-    const dispatchResult = await this.dispatcher.dispatch(existing);
-    existing.workerDispatchState = dispatchResult.dispatched
+    if (!queuedCas.value || queuedCas.value.userId !== ctx.userId) {
+      throw new BackgroundTaskEngineError('Task not found.', 'TASK_NOT_FOUND', 404);
+    }
+    if (!queuedCas.committed) {
+      return queuedCas.value;
+    }
+
+    const queuedTask = queuedCas.value;
+    const dispatchResult = await this.dispatcher.dispatch(queuedTask);
+    const nextDispatchState: BackgroundTaskRecord['workerDispatchState'] = dispatchResult.dispatched
       ? 'dispatched'
       : dispatchResult.provider === 'none'
         ? 'not_configured'
         : 'failed';
-    existing.workerDispatchDetail = dispatchResult.detail;
-    await this.store.put(ctx, TASKS_COLLECTION, taskId, existing);
-    return existing;
+
+    const dispatchCas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+      ctx,
+      TASKS_COLLECTION,
+      taskId,
+      (current) => {
+        if (!current || current.status !== 'queued' || current.attempt !== 0) {
+          return { commit: false };
+        }
+        return {
+          commit: true,
+          next: {
+            ...current,
+            workerDispatchState: nextDispatchState,
+            workerDispatchDetail: dispatchResult.detail,
+          },
+        };
+      },
+    );
+
+    return dispatchCas.value ?? queuedTask;
   }
 
   /**
@@ -1207,31 +1563,148 @@ export class BackgroundTaskEngine {
 
       if (!leaseExpired && !timedOut) continue;
 
-      const reason = timedOut
-        ? `Execution exceeded timeout (${task.timeoutMs}ms).`
-        : `Worker lease expired (worker '${task.leaseOwner || 'unknown'}' stopped heartbeating).`;
+      const taskCtx: DurableRequestContext = { userId: task.userId };
+      const nowIso = new Date(nowMs).toISOString();
+      let previousLeaseOwner: string | undefined;
+      let shouldRetry = false;
+      let reason = '';
 
-      const updated = await this.failTask(
-        { userId: task.userId },
-        {
-          taskId: task.taskId,
-          error: reason,
-          retryable: !timedOut,
-          nowMs,
+      const cas = await this.store.compareAndSwap<BackgroundTaskRecord>(
+        taskCtx,
+        TASKS_COLLECTION,
+        task.taskId,
+        (current) => {
+          if (!current || (current.status !== 'claimed' && current.status !== 'running')) {
+            return { commit: false };
+          }
+          // Skip if task was re-claimed by another worker or started a newer attempt
+          if (current.leaseOwner !== task.leaseOwner || current.attempt !== task.attempt) {
+            return { commit: false };
+          }
+
+          const curLeaseExpired = typeof current.leaseExpiresAt === 'number' && current.leaseExpiresAt <= nowMs;
+          const curStartedMs = current.startedAt ? new Date(current.startedAt).getTime() : 0;
+          const curTimedOut = curStartedMs > 0 && nowMs - curStartedMs > current.timeoutMs;
+          if (!curLeaseExpired && !curTimedOut) {
+            return { commit: false };
+          }
+
+          reason = curTimedOut
+            ? `Execution exceeded timeout (${current.timeoutMs}ms).`
+            : `Worker lease expired (worker '${current.leaseOwner || 'unknown'}' stopped heartbeating).`;
+          previousLeaseOwner = current.leaseOwner;
+          shouldRetry = !curTimedOut && current.attempt < current.maxAttempts;
+
+          if (shouldRetry) {
+            const backoffMs = current.baseBackoffMs * Math.pow(2, Math.max(0, current.attempt - 1));
+            const nextAttemptAt = nowMs + backoffMs;
+            return {
+              commit: true,
+              next: {
+                ...current,
+                status: 'queued',
+                phase: 'queued',
+                leaseOwner: undefined,
+                leaseExpiresAt: undefined,
+                error: reason.slice(0, 2000),
+                nextAttemptAt,
+                updatedAt: nowIso,
+                history: [
+                  ...current.history,
+                  {
+                    timestamp: nowIso,
+                    event: 'retry_scheduled',
+                    message: `Attempt ${current.attempt}/${current.maxAttempts} failed (${reason}). Retry scheduled in ${backoffMs}ms.`,
+                    attempt: current.attempt,
+                    phase: 'queued',
+                    metadata: { backoffMs, nextAttemptAt },
+                  },
+                  {
+                    timestamp: nowIso,
+                    event: 'lease_recovered',
+                    message: 'Recovered interrupted task for automatic retry.',
+                    attempt: current.attempt,
+                    phase: 'queued',
+                  },
+                ],
+              },
+            };
+          }
+
+          const nextStatus: BackgroundTaskStatus = current.attempt >= current.maxAttempts ? 'dead_letter' : 'failed';
+          return {
+            commit: true,
+            next: {
+              ...current,
+              status: nextStatus,
+              phase: 'failed',
+              leaseOwner: undefined,
+              leaseExpiresAt: undefined,
+              error: reason.slice(0, 2000),
+              completedAt: nowIso,
+              updatedAt: nowIso,
+              history: [
+                ...current.history,
+                {
+                  timestamp: nowIso,
+                  event: nextStatus === 'dead_letter' ? 'dead_lettered' : 'failed',
+                  message:
+                    nextStatus === 'dead_letter'
+                      ? `Moved to dead-letter queue after ${current.attempt} failed attempts: ${reason}`
+                      : `Task failed permanently: ${reason}`,
+                  attempt: current.attempt,
+                  phase: 'failed',
+                },
+              ],
+            },
+          };
         },
       );
 
-      if (updated.status === 'queued') {
-        updated.history.push({
-          timestamp: new Date(nowMs).toISOString(),
-          event: 'lease_recovered',
-          message: `Recovered interrupted task for automatic retry.`,
-          attempt: updated.attempt,
-          phase: 'queued',
-        });
-        await this.store.put({ userId: task.userId }, TASKS_COLLECTION, updated.taskId, updated);
+      if (!cas.committed || !cas.value) {
+        continue;
+      }
+
+      const updated = cas.value;
+      if (previousLeaseOwner) {
+        await this.store.releaseLease(`task_lease:${updated.taskId}`, previousLeaseOwner);
+      }
+
+      if (shouldRetry) {
         recovered.push(updated.taskId);
       } else {
+        await this.createNotification(taskCtx, {
+          kind: 'task_failed',
+          title: `Failed: ${updated.title}`,
+          body: updated.error || reason,
+          taskId: updated.taskId,
+          scheduleId: updated.scheduleId,
+        });
+
+        await this.syncHub.publish(taskCtx, {
+          type: 'task:failed',
+          title: `Failed: ${updated.title}`,
+          message: updated.error || reason,
+          resourceId: updated.taskId,
+          taskId: updated.taskId,
+          scheduleId: updated.scheduleId,
+          severity: 'error',
+          notifyUser: true,
+          data: { status: updated.status, phase: updated.phase, attempt: updated.attempt },
+        });
+
+        void import('../webhooks/webhookEngine')
+          .then((m) =>
+            m.defaultWebhookEngine.dispatchOutboundEvent(taskCtx, 'task.failed', {
+              taskId: updated.taskId,
+              title: updated.title,
+              status: updated.status,
+              error: updated.error,
+              attempt: updated.attempt,
+            }),
+          )
+          .catch(() => {});
+
         deadLettered.push(updated.taskId);
       }
     }

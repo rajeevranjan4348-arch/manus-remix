@@ -175,7 +175,7 @@ export async function executeStudyCapability(
       parts.push({
         inlineData: {
           mimeType: 'application/pdf',
-          data: source.pdfBase64!.replace(/\s+/g, ''),
+          data: source.pdfBase64!.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, ''),
         },
       });
     } else if (hasImage) {
@@ -183,7 +183,7 @@ export async function executeStudyCapability(
       parts.push({
         inlineData: {
           mimeType: normalizedMime,
-          data: source.imageBase64!.replace(/\s+/g, ''),
+          data: source.imageBase64!.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, ''),
         },
       });
     }

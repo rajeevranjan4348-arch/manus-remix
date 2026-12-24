@@ -12,6 +12,7 @@ import path from 'node:path';
 import { permissionsGateway, type PermissionChallenge, type PermissionsGatewayService } from '../permissionsGateway';
 import {
   defaultDurableStore,
+  DurableStoreAccessError,
   type DurableExecutionStore,
   type DurableRequestContext,
   type PersistenceMode,
@@ -28,7 +29,7 @@ import {
   redactSensitiveExecutionText,
   resolveWorkspacePath,
   sanitizeSandboxEnv,
-  validateBrowserNavigationUrl,
+  validateBrowserNavigationUrlWithDns,
   validateFileWritePayload,
   validateSandboxCommand,
   verifyWebhookSignature,
@@ -48,6 +49,11 @@ import {
   type WorkspaceSearchMatch,
 } from './types';
 
+function hashBoundIdempotencyKey(prefix: string, rawKey: string, fingerprint: string): string {
+  const digest = crypto.createHash('sha256').update(`${prefix}\0${rawKey}\0${fingerprint}`).digest('hex');
+  return `${prefix}_${digest}`;
+}
+
 export class SandboxEngineError extends Error {
   public readonly code: string;
   public readonly statusCode: number;
@@ -65,13 +71,13 @@ export class SandboxEngineError extends Error {
 export type PreviewProbeFn = (url: string, timeoutMs: number) => Promise<{ ok: boolean; status?: number; error?: string }>;
 
 const defaultPreviewProbe: PreviewProbeFn = async (url, timeoutMs) => {
-  const urlCheck = validateBrowserNavigationUrl(url);
+  const urlCheck = await validateBrowserNavigationUrlWithDns(url);
   if (!urlCheck.valid || !urlCheck.normalizedUrl) {
     return { ok: false, error: urlCheck.error || 'Preview URL failed security validation.' };
   }
+  let res: Response | null = null;
   try {
     let currentUrl = urlCheck.normalizedUrl;
-    let res: Response | null = null;
     for (let hop = 0; hop <= 3; hop++) {
       res = await fetch(currentUrl, {
         method: 'GET',
@@ -80,8 +86,11 @@ const defaultPreviewProbe: PreviewProbeFn = async (url, timeoutMs) => {
       });
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
+        await res.body?.cancel().catch(() => {});
+        const status = res.status;
+        res = null;
         if (!location || hop === 3) {
-          return { ok: false, status: res.status, error: location ? 'Preview redirect limit exceeded.' : `Preview returned HTTP ${res.status}` };
+          return { ok: false, status, error: location ? 'Preview redirect limit exceeded.' : `Preview returned HTTP ${status}` };
         }
         let resolved: string;
         try {
@@ -89,7 +98,7 @@ const defaultPreviewProbe: PreviewProbeFn = async (url, timeoutMs) => {
         } catch {
           return { ok: false, error: 'Preview server returned an invalid redirect URL.' };
         }
-        const hopCheck = validateBrowserNavigationUrl(resolved);
+        const hopCheck = await validateBrowserNavigationUrlWithDns(resolved);
         if (!hopCheck.valid || !hopCheck.normalizedUrl) {
           return { ok: false, error: hopCheck.error || 'Preview redirect target failed security validation.' };
         }
@@ -106,6 +115,8 @@ const defaultPreviewProbe: PreviewProbeFn = async (url, timeoutMs) => {
     };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Preview server is unreachable.' };
+  } finally {
+    await res?.body?.cancel().catch(() => {});
   }
 };
 
@@ -222,7 +233,22 @@ export class SandboxExecutionEngine {
     if (!isValidResourceId(sandboxId)) {
       throw new SandboxEngineError({ code: 'INVALID_SANDBOX_ID', message: 'Invalid sandboxId format.', statusCode: 400 });
     }
-    const sandbox = await this.store.getSandbox(ctx, sandboxId);
+    let sandbox: SandboxWorkspaceRecord | null;
+    try {
+      sandbox = await this.store.getSandbox(ctx, sandboxId);
+    } catch (err) {
+      if (err instanceof DurableStoreAccessError) {
+        await this.audit(ctx, 'sandbox_access_denied', 'sandbox', sandboxId, 'denied', {
+          reason: 'Cross-user workspace access attempt blocked.',
+        });
+        throw new SandboxEngineError({
+          code: 'FORBIDDEN',
+          message: 'Access denied: you do not own this sandbox workspace.',
+          statusCode: 403,
+        });
+      }
+      throw err;
+    }
     if (!sandbox) {
       throw new SandboxEngineError({ code: 'SANDBOX_NOT_FOUND', message: 'Sandbox not found.', statusCode: 404 });
     }
@@ -308,15 +334,31 @@ export class SandboxExecutionEngine {
       throw new SandboxEngineError({ code: 'INVALID_PROJECT_ID', message: 'Invalid projectId format.', statusCode: 400 });
     }
 
-    if (input.idempotencyKey) {
-      const cached = await this.store.getIdempotency<SandboxWorkspaceRecord>(ctx, `sb_create_${input.idempotencyKey}`);
-      if (cached?.result) return cached.result;
-    }
-
     const runtime: SandboxRuntime = input.runtime && VALID_RUNTIMES.has(input.runtime) ? input.runtime : 'node';
     const limits = this.clampLimits(input.limits);
     const safeEnv = sanitizeSandboxEnv(input.env);
     const provider = this.providerResolver(input.provider);
+
+    const createIdemKey = input.idempotencyKey
+      ? hashBoundIdempotencyKey(
+          'sb_create',
+          input.idempotencyKey,
+          JSON.stringify({
+            projectId,
+            runtime,
+            image: input.image || '',
+            limits,
+            env: Object.entries(safeEnv).sort(([a], [b]) => a.localeCompare(b)),
+            persistent: Boolean(input.persistent),
+            provider: provider.id,
+          }),
+        )
+      : null;
+
+    if (createIdemKey) {
+      const cached = await this.store.getIdempotency<SandboxWorkspaceRecord>(ctx, createIdemKey);
+      if (cached?.result) return cached.result;
+    }
 
     const sandboxId = `sb_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
     const workspaceId = `ws_${projectId.slice(0, 24)}_${crypto.randomBytes(5).toString('hex')}`;
@@ -358,8 +400,8 @@ export class SandboxExecutionEngine {
     };
 
     await this.store.saveSandbox(ctx, record);
-    if (input.idempotencyKey) {
-      await this.store.saveIdempotency(ctx, `sb_create_${input.idempotencyKey}`, record, limits.timeoutSec);
+    if (createIdemKey) {
+      await this.store.saveIdempotency(ctx, createIdemKey, record, limits.timeoutSec);
     }
     await this.audit(ctx, 'sandbox_create', 'sandbox', sandboxId, 'succeeded', {
       workspaceId,
@@ -437,11 +479,6 @@ export class SandboxExecutionEngine {
   ): Promise<TerminalExecutionRecord> {
     const sandbox = await this.requireOwnedSandbox(ctx, input.sandboxId);
 
-    if (input.idempotencyKey) {
-      const cached = await this.store.getIdempotency<TerminalExecutionRecord>(ctx, `exec_${input.idempotencyKey}`);
-      if (cached?.result) return cached.result;
-    }
-
     const timeoutMs = Math.min(
       sandbox.limits.maxCommandTimeoutMs,
       Math.max(1_000, Number(input.timeoutMs) || 30_000),
@@ -467,6 +504,24 @@ export class SandboxExecutionEngine {
         message: cwdResolution.error || 'Working directory escapes workspace root.',
         statusCode: 403,
       });
+    }
+
+    const execIdemKey = input.idempotencyKey
+      ? hashBoundIdempotencyKey(
+          'exec',
+          input.idempotencyKey,
+          JSON.stringify({
+            sandboxId: sandbox.sandboxId,
+            command: cmdCheck.normalizedCommand,
+            cwd: cwdResolution.normalizedRelative || '.',
+            background: Boolean(input.background),
+          }),
+        )
+      : null;
+
+    if (execIdemKey) {
+      const cached = await this.store.getIdempotency<TerminalExecutionRecord>(ctx, execIdemKey);
+      if (cached?.result) return cached.result;
     }
 
     // Enforce explicit user approval for risky commands (package installs, network transfer, destructive ops, >60s)
@@ -572,8 +627,8 @@ export class SandboxExecutionEngine {
 
       await this.store.saveExecution(ctx, record);
       await this.touchSandbox(ctx, sandbox);
-      if (input.idempotencyKey) {
-        await this.store.saveIdempotency(ctx, `exec_${input.idempotencyKey}`, record, 3600);
+      if (execIdemKey) {
+        await this.store.saveIdempotency(ctx, execIdemKey, record, 3600);
       }
 
       await this.audit(ctx, input.toolName || 'terminal_execute', 'terminal', executionId, 'succeeded', {

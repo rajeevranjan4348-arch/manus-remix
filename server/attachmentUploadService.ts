@@ -42,7 +42,7 @@ const MAX_TEXT_EXTRACT_CHARS = 36_000;
 
 const BLOCKED_EXTENSIONS = new Set([
   'exe', 'dll', 'bat', 'cmd', 'com', 'msi', 'msp', 'scr', 'pif',
-  'vbs', 'vbe', 'jse', 'wsf', 'wsh', 'ps1', 'psm1', 'app', 'dmg',
+  'vbs', 'vbe', 'jse', 'wsf', 'wsh', 'ps1', 'psm1', 'sh', 'app', 'dmg',
   'pkg', 'deb', 'rpm', 'apk', 'ipa', 'jar', 'elf', 'so', 'dylib', 'svg',
 ]);
 
@@ -73,7 +73,7 @@ function sanitizeServerFilename(rawName: string): string {
 }
 
 function classifyServerCategory(name: string, mimeType: string): ServerAttachmentCategory {
-  const ext = (name.split('.').pop() || '').toLowerCase();
+  const ext = name.includes('.') ? (name.split('.').pop() || '').toLowerCase() : '';
   const mime = (mimeType || '').toLowerCase();
   if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext)) return 'image';
@@ -105,6 +105,7 @@ function hasValidMagicBytes(buf: Buffer, category: ServerAttachmentCategory, ext
     if (ext === 'jpg' || ext === 'jpeg') return buf[0] === 0xff && buf[1] === 0xd8;
     if (ext === 'gif') return buf.subarray(0, 4).toString('latin1').startsWith('GIF8');
     if (ext === 'webp') return buf.byteLength >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP';
+    if (ext === 'bmp') return buf.byteLength >= 2 && buf[0] === 0x42 && buf[1] === 0x4d;
   }
   return true;
 }
@@ -143,7 +144,22 @@ export function validateAndProcessUploadedAttachment(params: {
   let resolvedSize = Number(params.sizeBytes || 0);
 
   if (typeof params.base64Content === 'string' && params.base64Content.trim().length > 0) {
+    const maxRawBase64Length = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 2 * 1024 * 1024;
+    if (params.base64Content.length > maxRawBase64Length) {
+      return {
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        error: `"${safeName}" exceeds the 25 MB upload limit.`,
+      };
+    }
     const cleanB64 = params.base64Content.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (cleanB64.length > Math.ceil(MAX_UPLOAD_BYTES / 3) * 4) {
+      return {
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        error: `"${safeName}" exceeds the 25 MB upload limit.`,
+      };
+    }
     const buf = Buffer.from(cleanB64, 'base64');
     resolvedSize = buf.byteLength;
 

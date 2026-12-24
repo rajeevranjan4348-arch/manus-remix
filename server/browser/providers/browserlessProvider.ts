@@ -318,11 +318,13 @@ export class BrowserlessProvider implements BrowserProviderAdapter {
         };
       }
     `;
-    return this.runFunction<ProviderBrowserActionResult>(
+    const result = await this.runFunction<ProviderBrowserActionResult>(
       code,
       { url, selector, value, viewport: state.viewport, timeoutMs },
       timeoutMs + 8000,
     );
+    this.sessionState.set(providerSessionId, { ...state, url: result.pageState?.url || url });
+    return result;
   }
 
   public async scroll(
@@ -336,7 +338,17 @@ export class BrowserlessProvider implements BrowserProviderAdapter {
       export default async function ({ page, context }) {
         await page.setViewport(context.viewport);
         await page.goto(context.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
-        await page.evaluate((y) => window.scrollBy(0, y), context.delta);
+        await page.evaluate(({ y, selector }) => {
+          if (selector) {
+            const el = document.querySelector(selector);
+            if (el) {
+              el.scrollIntoView({ block: 'center' });
+              el.scrollBy(0, y);
+              return;
+            }
+          }
+          window.scrollBy(0, y);
+        }, { y: context.delta, selector: context.selector });
         return {
           data: {
             actionSucceeded: true,
@@ -356,7 +368,11 @@ export class BrowserlessProvider implements BrowserProviderAdapter {
         };
       }
     `;
-    return this.runFunction<ProviderBrowserActionResult>(code, { url, delta, viewport: state.viewport }, 20_000);
+    return this.runFunction<ProviderBrowserActionResult>(
+      code,
+      { url, delta, selector: options.selector, viewport: state.viewport },
+      20_000,
+    );
   }
 
   public async waitFor(
@@ -372,6 +388,13 @@ export class BrowserlessProvider implements BrowserProviderAdapter {
         await page.goto(context.url, { waitUntil: 'domcontentloaded', timeout: context.timeoutMs });
         if (context.selector) {
           await page.waitForSelector(context.selector, { timeout: context.timeoutMs });
+        }
+        if (context.urlIncludes) {
+          await page.waitForFunction(
+            (substr) => window.location.href.includes(substr),
+            { timeout: context.timeoutMs },
+            context.urlIncludes,
+          );
         }
         return {
           data: {
@@ -392,11 +415,13 @@ export class BrowserlessProvider implements BrowserProviderAdapter {
         };
       }
     `;
-    return this.runFunction<ProviderBrowserActionResult>(
+    const result = await this.runFunction<ProviderBrowserActionResult>(
       code,
-      { url, selector: options.selector, viewport: state.viewport, timeoutMs },
+      { url, selector: options.selector, urlIncludes: options.urlIncludes, viewport: state.viewport, timeoutMs },
       timeoutMs + 5000,
     );
+    this.sessionState.set(providerSessionId, { ...state, url: result.pageState?.url || url });
+    return result;
   }
 
   public async screenshot(

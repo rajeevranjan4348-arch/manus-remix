@@ -62,15 +62,50 @@ export class LiveSyncHub {
   private readonly subscribers = new Map<string, Set<LiveSyncSubscriber>>();
   private readonly ringBuffers = new Map<string, LiveSyncEvent[]>();
   private readonly seqCounters = new Map<string, number>();
+  private readonly seqHydrationPromises = new Map<string, Promise<number>>();
 
   constructor(store?: DurableCollectionStore) {
     this.store = store ?? defaultCollectionStore;
   }
 
-  private nextSequence(userId: string): number {
-    const current = this.seqCounters.get(userId) ?? 0;
-    const next = current + 1;
-    this.seqCounters.set(userId, next);
+  private async nextSequence(ctx: DurableRequestContext): Promise<number> {
+    const localCur = this.seqCounters.get(ctx.userId) ?? 0;
+    const timeFloor = Date.now();
+
+    if (this.store.increment) {
+      const floor = Math.max(localCur + 1, timeFloor);
+      const durableSeq = await this.store.increment(`sync_seq:${ctx.userId}`, floor);
+      if (typeof durableSeq === 'number' && Number.isFinite(durableSeq)) {
+        const latest = Math.max(this.seqCounters.get(ctx.userId) ?? 0, durableSeq);
+        this.seqCounters.set(ctx.userId, latest);
+        return durableSeq;
+      }
+    }
+
+    // Fallback when store.increment is unavailable (e.g., Firestore-only or InMemoryCollectionStore)
+    let initPromise = this.seqHydrationPromises.get(ctx.userId);
+    if (!initPromise) {
+      initPromise = (async () => {
+        let maxPersisted = 0;
+        try {
+          const persisted = await this.store.list<LiveSyncEvent>(ctx, SYNC_EVENTS_COLLECTION, 150);
+          for (const ev of persisted) {
+            if (ev && ev.userId === ctx.userId && typeof ev.seq === 'number' && Number.isFinite(ev.seq)) {
+              maxPersisted = Math.max(maxPersisted, ev.seq);
+            }
+          }
+        } catch {
+          // Timestamp floor still guards monotonicity if store lookup fails
+        }
+        return maxPersisted;
+      })();
+      this.seqHydrationPromises.set(ctx.userId, initPromise);
+    }
+
+    const maxPersisted = await initPromise;
+    const prev = this.seqCounters.get(ctx.userId) ?? 0;
+    const next = Math.max(prev + 1, maxPersisted + 1, Date.now());
+    this.seqCounters.set(ctx.userId, next);
     return next;
   }
 
@@ -97,7 +132,7 @@ export class LiveSyncHub {
     },
   ): Promise<LiveSyncEvent> {
     const nowIso = new Date().toISOString();
-    const seq = this.nextSequence(ctx.userId);
+    const seq = await this.nextSequence(ctx);
     const eventId = `evt_${Date.now()}_${seq}_${crypto.randomBytes(3).toString('hex')}`;
 
     const event: LiveSyncEvent = {

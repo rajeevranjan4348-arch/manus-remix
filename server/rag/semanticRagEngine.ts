@@ -33,6 +33,7 @@ export interface VectorDocumentRecord {
   embeddingModel: string;
   embeddingMode: 'gemini-embedding-2' | 'lexical-fallback';
   contentHash: string;
+  chunkIds?: string[];
   metadata?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -501,8 +502,8 @@ export class SemanticRagEngine {
       throw new SemanticRagError('Document produced no indexable text content.', 'EMPTY_DOCUMENT', 400);
     }
 
-    // Remove previous chunks for this documentId so re-indexing stays clean
-    await this.deleteDocumentChunks(ctx, rawDocId);
+    // Load previous document pointer so superseded chunks are deleted only after the new version is live
+    const previousDoc = await this.store.get<VectorDocumentRecord>(ctx, DOCS_COLLECTION, rawDocId);
 
     // Generate embeddings via server-side Gemini Embedding 2 (or explicit lexical fallback)
     const textsForEmbedding = chunks.map((c) =>
@@ -510,11 +511,13 @@ export class SemanticRagEngine {
     );
     const embRes = await this.embedder.embedTexts(textsForEmbedding);
 
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const chunkVersion = `v${nowMs}_${crypto.randomBytes(3).toString('hex')}`;
     const contentHash = crypto.createHash('sha256').update(rawContent).digest('hex').slice(0, 32);
 
     const chunkRecords: VectorChunkRecord[] = chunks.map((seg, idx) => ({
-      chunkId: `${rawDocId}_c_${idx}`,
+      chunkId: `${rawDocId}_${chunkVersion}_c_${idx}`,
       documentId: rawDocId,
       documentTitle: title,
       userId: ctx.userId,
@@ -530,44 +533,57 @@ export class SemanticRagEngine {
       createdAt: nowIso,
     }));
 
-    for (const chunk of chunkRecords) {
-      await this.store.put(ctx, CHUNKS_COLLECTION, chunk.chunkId, chunk);
+    const writtenChunkIds: string[] = [];
+    try {
+      for (const chunk of chunkRecords) {
+        await this.store.put(ctx, CHUNKS_COLLECTION, chunk.chunkId, chunk);
+        writtenChunkIds.push(chunk.chunkId);
+      }
+
+      const docRecord: VectorDocumentRecord = {
+        documentId: rawDocId,
+        userId: ctx.userId,
+        title,
+        sourceType,
+        format,
+        chunkCount: chunkRecords.length,
+        totalChars: rawContent.length,
+        embeddingModel: embRes.model,
+        embeddingMode: embRes.mode,
+        contentHash,
+        chunkIds: writtenChunkIds,
+        metadata: input.metadata,
+        createdAt: previousDoc?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+
+      await this.store.put(ctx, DOCS_COLLECTION, rawDocId, docRecord);
+
+      // Delete superseded old chunks strictly AFTER the new chunks and document pointer are persisted
+      await this.deleteDocumentChunks(ctx, rawDocId, previousDoc?.chunkIds, new Set(writtenChunkIds));
+
+      void this.syncHub.publish(ctx, {
+        type: 'rag:indexed',
+        title: `Indexed "${title}"`,
+        message: `Indexed ${chunkRecords.length} ${format} chunk(s) (${embRes.mode}).`,
+        resourceId: rawDocId,
+        severity: 'info',
+        notifyUser: false,
+        persist: false,
+        data: { documentId: rawDocId, chunkCount: chunkRecords.length, format, sourceType },
+      });
+
+      return {
+        document: docRecord,
+        chunksIndexed: chunkRecords.length,
+        embeddingMode: embRes.mode,
+      };
+    } catch (err) {
+      for (const chunkId of writtenChunkIds) {
+        await this.store.delete(ctx, CHUNKS_COLLECTION, chunkId).catch(() => {});
+      }
+      throw err;
     }
-
-    const docRecord: VectorDocumentRecord = {
-      documentId: rawDocId,
-      userId: ctx.userId,
-      title,
-      sourceType,
-      format,
-      chunkCount: chunkRecords.length,
-      totalChars: rawContent.length,
-      embeddingModel: embRes.model,
-      embeddingMode: embRes.mode,
-      contentHash,
-      metadata: input.metadata,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    await this.store.put(ctx, DOCS_COLLECTION, rawDocId, docRecord);
-
-    void this.syncHub.publish(ctx, {
-      type: 'rag:indexed',
-      title: `Indexed "${title}"`,
-      message: `Indexed ${chunkRecords.length} ${format} chunk(s) (${embRes.mode}).`,
-      resourceId: rawDocId,
-      severity: 'info',
-      notifyUser: false,
-      persist: false,
-      data: { documentId: rawDocId, chunkCount: chunkRecords.length, format, sourceType },
-    });
-
-    return {
-      document: docRecord,
-      chunksIndexed: chunkRecords.length,
-      embeddingMode: embRes.mode,
-    };
   }
 
   public async listDocuments(
@@ -582,13 +598,32 @@ export class SemanticRagEngine {
       .slice(0, limit);
   }
 
-  private async deleteDocumentChunks(ctx: DurableRequestContext, documentId: string): Promise<number> {
-    const existingChunks = await this.store.list<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, 500);
-    const matching = existingChunks.filter((c) => c.userId === ctx.userId && c.documentId === documentId);
-    for (const chunk of matching) {
-      await this.store.delete(ctx, CHUNKS_COLLECTION, chunk.chunkId);
+  private async deleteDocumentChunks(
+    ctx: DurableRequestContext,
+    documentId: string,
+    knownChunkIds?: string[],
+    excludeChunkIds?: Set<string>,
+  ): Promise<number> {
+    const toDelete = new Set<string>();
+    if (Array.isArray(knownChunkIds) && knownChunkIds.length > 0) {
+      for (const id of knownChunkIds) {
+        if (!excludeChunkIds?.has(id)) {
+          toDelete.add(id);
+        }
+      }
+    } else {
+      // Fallback scan for legacy documents stored without an explicit chunkIds index
+      const existingChunks = await this.store.list<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, 2000);
+      for (const chunk of existingChunks) {
+        if (chunk.userId === ctx.userId && chunk.documentId === documentId && !excludeChunkIds?.has(chunk.chunkId)) {
+          toDelete.add(chunk.chunkId);
+        }
+      }
     }
-    return matching.length;
+    for (const chunkId of toDelete) {
+      await this.store.delete(ctx, CHUNKS_COLLECTION, chunkId);
+    }
+    return toDelete.size;
   }
 
   public async deleteDocument(
@@ -596,7 +631,7 @@ export class SemanticRagEngine {
     documentId: string,
   ): Promise<{ deleted: boolean; chunksRemoved: number }> {
     const existing = await this.store.get<VectorDocumentRecord>(ctx, DOCS_COLLECTION, documentId);
-    const chunksRemoved = await this.deleteDocumentChunks(ctx, documentId);
+    const chunksRemoved = await this.deleteDocumentChunks(ctx, documentId, existing?.chunkIds);
     if (!existing || existing.userId !== ctx.userId) {
       return { deleted: chunksRemoved > 0, chunksRemoved };
     }
@@ -641,15 +676,63 @@ export class SemanticRagEngine {
       return { hits: [], embeddingMode: 'lexical-fallback', totalChunksEvaluated: 0 };
     }
 
-    const allUserChunks = await this.store.list<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, 500);
-    const candidates = allUserChunks.filter((c) => {
-      if (c.userId !== ctx.userId) return false;
-      if (input.documentId && c.documentId !== input.documentId) return false;
+    const candidates: VectorChunkRecord[] = [];
+    const seenChunkIds = new Set<string>();
+    const addCandidate = (c: VectorChunkRecord | null | undefined) => {
+      if (!c || c.userId !== ctx.userId || seenChunkIds.has(c.chunkId)) return;
+      if (input.documentId && c.documentId !== input.documentId) return;
       if (input.sourceTypes && input.sourceTypes.length > 0 && !input.sourceTypes.includes(c.sourceType)) {
-        return false;
+        return;
       }
-      return true;
-    });
+      seenChunkIds.add(c.chunkId);
+      candidates.push(c);
+    };
+
+    if (input.documentId) {
+      const targetDoc = await this.store.get<VectorDocumentRecord>(ctx, DOCS_COLLECTION, input.documentId);
+      if (targetDoc && targetDoc.userId === ctx.userId && Array.isArray(targetDoc.chunkIds)) {
+        const fetched = await Promise.all(
+          targetDoc.chunkIds.map((cid) => this.store.get<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, cid)),
+        );
+        for (const ch of fetched) addCandidate(ch);
+      } else {
+        const scanned = await this.store.list<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, 2000);
+        for (const ch of scanned) addCandidate(ch);
+      }
+    } else {
+      const docs = await this.store.list<VectorDocumentRecord>(ctx, DOCS_COLLECTION, 200);
+      let hasLegacyDocsWithoutIndex = docs.length === 0;
+      const chunkIdList: string[] = [];
+      for (const doc of docs) {
+        if (doc.userId !== ctx.userId) continue;
+        if (input.sourceTypes && input.sourceTypes.length > 0 && !input.sourceTypes.includes(doc.sourceType)) {
+          continue;
+        }
+        if (Array.isArray(doc.chunkIds)) {
+          chunkIdList.push(...doc.chunkIds);
+        } else {
+          hasLegacyDocsWithoutIndex = true;
+        }
+      }
+      for (let i = 0; i < chunkIdList.length; i += 50) {
+        const batch = chunkIdList.slice(i, i + 50);
+        const fetched = await Promise.all(
+          batch.map((cid) => this.store.get<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, cid)),
+        );
+        for (const ch of fetched) addCandidate(ch);
+      }
+      if (hasLegacyDocsWithoutIndex) {
+        const legacyDocsWithoutIndex = new Set(
+          docs.filter((d) => d.userId === ctx.userId && !Array.isArray(d.chunkIds)).map((d) => d.documentId),
+        );
+        const scanned = await this.store.list<VectorChunkRecord>(ctx, CHUNKS_COLLECTION, 2000);
+        for (const ch of scanned) {
+          if (docs.length === 0 || legacyDocsWithoutIndex.has(ch.documentId)) {
+            addCandidate(ch);
+          }
+        }
+      }
+    }
 
     if (candidates.length === 0) {
       return {
@@ -684,17 +767,39 @@ export class SemanticRagEngine {
       }
     }
 
-    // 2. Compute BM25 lexical scores with IDF + title/heading boost + bigram boost
-    const rawTerms = query
-      .toLowerCase()
-      .replace(/[^a-z0-9_\s]/g, ' ')
-      .split(/\s+/)
-      .filter((t) => t.length > 1 && !RAG_STOP_WORDS.has(t));
+    // 2. Compute BM25 lexical scores using word-tokenized terms (IDF + title/heading boost + bigram boost)
+    const tokenize = (text: string): string[] =>
+      text
+        .toLowerCase()
+        .replace(/[^a-z0-9_\s]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+
+    const rawTerms = tokenize(query).filter((t) => t.length > 1 && !RAG_STOP_WORDS.has(t));
     const uniqueTerms = Array.from(new Set(rawTerms));
     const bigrams: string[] = [];
     for (let i = 0; i < rawTerms.length - 1; i++) {
       bigrams.push(`${rawTerms[i]} ${rawTerms[i + 1]}`);
     }
+
+    const tokenizedChunks = candidates.map((chunk) => {
+      const contentTokens = tokenize(chunk.content);
+      const titleTokens = tokenize(`${chunk.documentTitle} ${chunk.heading || ''}`);
+      const contentCounts = new Map<string, number>();
+      for (const tok of contentTokens) {
+        contentCounts.set(tok, (contentCounts.get(tok) || 0) + 1);
+      }
+      const titleSet = new Set(titleTokens);
+      const combinedSet = new Set<string>([...titleSet, ...contentCounts.keys()]);
+      return {
+        chunk,
+        contentCounts,
+        titleSet,
+        combinedSet,
+        paddedContent: ` ${contentTokens.join(' ')} `,
+        paddedTitle: ` ${titleTokens.join(' ')} `,
+      };
+    });
 
     const avgLen = Math.max(
       120,
@@ -705,34 +810,33 @@ export class SemanticRagEngine {
     const dfMap = new Map<string, number>();
     for (const term of uniqueTerms) {
       let df = 0;
-      for (const c of candidates) {
-        const hay = `${c.documentTitle} ${c.heading || ''} ${c.content}`.toLowerCase();
-        if (hay.includes(term)) df += 1;
+      for (const entry of tokenizedChunks) {
+        if (entry.combinedSet.has(term)) df += 1;
       }
       dfMap.set(term, df);
     }
 
     const lexicalScores = new Map<string, number>();
-    for (const chunk of candidates) {
-      const lowerContent = chunk.content.toLowerCase();
-      const lowerTitle = `${chunk.documentTitle} ${chunk.heading || ''}`.toLowerCase();
+    for (const entry of tokenizedChunks) {
+      const { chunk, contentCounts, titleSet, paddedContent, paddedTitle } = entry;
       const lenNorm = 1 - b + b * (chunk.content.length / avgLen);
       let bm25 = 0;
 
       for (const term of uniqueTerms) {
         const df = dfMap.get(term) || 0;
         const idf = Math.log(1 + (candidates.length - df + 0.5) / (df + 0.5));
-        if (lowerTitle.includes(term)) {
+        if (titleSet.has(term)) {
           bm25 += 2.8 * Math.max(0.9, idf);
         }
-        const tf = lowerContent.split(term).length - 1;
+        const tf = contentCounts.get(term) || 0;
         if (tf > 0) {
           bm25 += ((tf * (k1 + 1)) / (tf + k1 * lenNorm)) * Math.max(0.7, idf);
         }
       }
       for (const bg of bigrams) {
-        if (lowerTitle.includes(bg)) bm25 += 3.2;
-        else if (lowerContent.includes(bg)) bm25 += 1.8;
+        const phrase = ` ${bg} `;
+        if (paddedTitle.includes(phrase)) bm25 += 3.2;
+        else if (paddedContent.includes(phrase)) bm25 += 1.8;
       }
       if (bm25 > 0) {
         lexicalScores.set(chunk.chunkId, bm25);

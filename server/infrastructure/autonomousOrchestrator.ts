@@ -151,8 +151,13 @@ export class AutonomousInfrastructureOrchestrator {
       skipDispatch: true,
     });
 
-    const claimed = await this.taskEngine.claimNextTask(workerId, { userId: ctx.userId });
-    const activeTaskId = claimed?.taskId || queuedTask.taskId;
+    const claimed = await this.taskEngine.claimTaskById(queuedTask.taskId, workerId, { userId: ctx.userId });
+    if (!claimed) {
+      throw new Error(`Failed to claim queued task '${queuedTask.taskId}'.`);
+    }
+    const activeTaskId = claimed.taskId;
+    let createdSandboxId: string | undefined;
+    let pipelineCompleted = false;
 
     try {
       // 2. Feature 04: Select & execute installed coding skill (auto-install verified built-in if absent)
@@ -217,6 +222,7 @@ export class AutonomousInfrastructureOrchestrator {
         projectId: input.projectId,
         runtime: input.runtime || 'node',
       });
+      createdSandboxId = sandboxRec.sandboxId;
 
       const filesWritten: string[] = [];
       for (const file of input.filesToWrite) {
@@ -299,6 +305,7 @@ export class AutonomousInfrastructureOrchestrator {
         },
       });
 
+      pipelineCompleted = true;
       return {
         task: completedTask,
         skillExecution,
@@ -320,6 +327,10 @@ export class AutonomousInfrastructureOrchestrator {
         })
         .catch(() => {});
       throw err;
+    } finally {
+      if (!pipelineCompleted && createdSandboxId) {
+        await this.sandbox.cleanupSandbox(ctx, createdSandboxId).catch(() => {});
+      }
     }
   }
 
@@ -366,8 +377,14 @@ export class AutonomousInfrastructureOrchestrator {
     }
 
     // 2. Feature 01: Claim durable background task
-    const claimed = await this.taskEngine.claimNextTask(workerId, { userId: ctx.userId, nowMs: nowMs + 1000 });
-    const activeTaskId = claimed?.taskId || scheduleRun.taskId;
+    const claimed = await this.taskEngine.claimTaskById(scheduleRun.taskId, workerId, {
+      userId: ctx.userId,
+      nowMs: nowMs + 1000,
+    });
+    if (!claimed) {
+      throw new Error(`Failed to claim scheduled task '${scheduleRun.taskId}'.`);
+    }
+    const activeTaskId = claimed.taskId;
 
     try {
       // 3. Feature 04: Ensure verified research skill is installed & executed

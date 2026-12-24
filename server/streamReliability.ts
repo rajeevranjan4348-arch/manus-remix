@@ -398,11 +398,25 @@ export async function* iterateStreamWithTimeouts<T>(
   };
 
   const startMs = Date.now();
-  const streamIterable = await raceWithTimeout(
-    iterableFactory(),
-    firstTokenTimeoutMs,
-    'First-token timeout connecting to Gemini stream'
-  );
+  const factoryPromise = iterableFactory();
+  let streamIterable: AsyncIterable<T>;
+  try {
+    streamIterable = await raceWithTimeout(
+      factoryPromise,
+      firstTokenTimeoutMs,
+      'First-token timeout connecting to Gemini stream'
+    );
+  } catch (err) {
+    void factoryPromise
+      .then((lateIterable) => {
+        const lateIterator = lateIterable?.[Symbol.asyncIterator]?.();
+        if (typeof lateIterator?.return === 'function') {
+          return Promise.resolve(lateIterator.return()).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    throw err;
+  }
 
   const iterator = streamIterable[Symbol.asyncIterator]();
   let receivedFirstMeaningfulChunk = false;
@@ -414,7 +428,13 @@ export async function* iterateStreamWithTimeouts<T>(
       }
 
       const elapsedBeforeFirst = Date.now() - startMs;
-      const remainingFirstTokenMs = Math.max(500, firstTokenTimeoutMs - elapsedBeforeFirst);
+      const remainingFirstTokenMs = firstTokenTimeoutMs - elapsedBeforeFirst;
+      if (!receivedFirstMeaningfulChunk && remainingFirstTokenMs <= 0) {
+        throw new DOMException(
+          `First-token timeout waiting for initial Gemini token (${firstTokenTimeoutMs}ms)`,
+          'TimeoutError'
+        );
+      }
       const waitBudgetMs = receivedFirstMeaningfulChunk ? chunkIdleTimeoutMs : remainingFirstTokenMs;
       const timeoutLabel = receivedFirstMeaningfulChunk
         ? 'Chunk-idle timeout waiting for next Gemini token'
@@ -438,7 +458,7 @@ export async function* iterateStreamWithTimeouts<T>(
   } finally {
     if (typeof iterator.return === 'function') {
       try {
-        void iterator.return();
+        void Promise.resolve(iterator.return()).catch(() => {});
       } catch {}
     }
   }

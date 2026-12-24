@@ -36,7 +36,8 @@ function getConfig(): BridgeConfig {
 }
 
 function endpoint(base: URL, path: string): URL {
-  const url = new URL(path, base.toString().endsWith("/") ? base : new URL(base.toString() + "/"));
+  const normalizedPath = path.replace(/^\/+/, "");
+  const url = new URL(normalizedPath, base.toString().endsWith("/") ? base : new URL(base.toString() + "/"));
   if (url.origin !== base.origin) throw new Error("Invalid bridge endpoint.");
   return url;
 }
@@ -56,6 +57,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     cache: "no-store",
   });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     // Avoid returning upstream response bodies, which could contain sensitive data.
     throw new Error(`Android control bridge request failed (${response.status}).`);
   }

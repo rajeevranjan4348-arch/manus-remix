@@ -193,10 +193,15 @@ export class DaytonaSandboxProvider implements SandboxProviderAdapter {
   }
 
   public async destroySandbox(providerSandboxId: string): Promise<void> {
-    await this.requestJson(`/sandbox/${encodeURIComponent(providerSandboxId)}`, {
-      method: 'DELETE',
-      timeoutMs: 10_000,
-    });
+    try {
+      await this.requestJson(`/sandbox/${encodeURIComponent(providerSandboxId)}`, {
+        method: 'DELETE',
+        timeoutMs: 10_000,
+      });
+    } catch (err: any) {
+      if (err instanceof SandboxProviderError && err.statusCode === 404) return;
+      throw err;
+    }
   }
 
   public async executeCommand(input: ProviderCommandInput): Promise<ProviderCommandResult> {
@@ -221,7 +226,7 @@ export class DaytonaSandboxProvider implements SandboxProviderAdapter {
 
     const stdout = typeof data.stdout === 'string' ? data.stdout : typeof data.result === 'string' ? data.result : '';
     const stderr = typeof data.stderr === 'string' ? data.stderr : '';
-    const exitCode = typeof data.exitCode === 'number' ? data.exitCode : 0;
+    const exitCode = typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : null;
 
     if (input.onEvent) {
       const ts = new Date().toISOString();
@@ -231,7 +236,7 @@ export class DaytonaSandboxProvider implements SandboxProviderAdapter {
         type: 'exit',
         executionId: data.executionId || '',
         exitCode,
-        status: data.timedOut ? 'timed_out' : exitCode === 0 ? 'completed' : 'failed',
+        status: data.timedOut ? 'timed_out' : exitCode === 0 || (input.background && exitCode === null) ? 'completed' : 'failed',
         timestamp: ts,
       });
     }

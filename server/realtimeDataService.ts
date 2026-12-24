@@ -210,6 +210,12 @@ export function buildRealtimeTemporalSystemBlock(now: Date = new Date()): string
 /**
  * Extract weather city from natural language query
  */
+const NON_WEATHER_MODIFIER_RE =
+  /\b(?:cpu|gpu|ram|ssd|nvme|battery|server|laptop|phone|pc|chip|hardware|system|body|fever|skin|water|oil|engine|oven|baking|fridge|room|color|colour|kelvin|model|llm|sampling|softmax|revenue|sales|market|stock|crypto|bitcoin|earnings|growth|demand|traffic|budget|financial|economic|gdp|price|profit|inflation|business|political|investment|workplace|company|cultural|electoral|hiring)\b/i;
+
+const EXPLICIT_WEATHER_SIGNAL_RE =
+  /\b(?:weather|humidity|wind\s+speed|air\s+quality|aqi|pm2\.?5|rain|raining|snowing|hot\s+or\s+cold|sunny|thunderstorm|monsoon|drizzle|celsius|fahrenheit)\b/i;
+
 export function detectWeatherCity(query: string): { wantsWeather: boolean; city?: string } {
   const clean = query.replace(/[?.!,;]+$/g, '').trim();
   const hasWeatherKeyword =
@@ -218,11 +224,20 @@ export function detectWeatherCity(query: string): { wantsWeather: boolean; city?
     );
   if (!hasWeatherKeyword) return { wantsWeather: false };
 
+  // Avoid false positives like "CPU temperature", "revenue forecast", "color temperature", or "business climate"
+  if (!EXPLICIT_WEATHER_SIGNAL_RE.test(clean) && NON_WEATHER_MODIFIER_RE.test(clean)) {
+    return { wantsWeather: false };
+  }
+
   const inMatch = clean.match(
     /(?:weather|temperature|forecast|humidity|air\s+quality|aqi|climate|rain)\s+(?:in|for|at|of|around|near)\s+([A-Za-z][A-Za-z\s,.-]{1,40}?)(?:\s+(?:right\s+now|today|now|currently|tomorrow|this\s+week))?$/i
   );
   if (inMatch?.[1]) {
-    return { wantsWeather: true, city: inMatch[1].trim() };
+    const cityCandidate = inMatch[1].trim();
+    if (!NON_WEATHER_MODIFIER_RE.test(cityCandidate)) {
+      return { wantsWeather: true, city: cityCandidate };
+    }
+    return { wantsWeather: false };
   }
 
   const prefixMatch = clean.match(
@@ -232,12 +247,20 @@ export function detectWeatherCity(query: string): { wantsWeather: boolean; city?
     const candidate = prefixMatch[1]
       .replace(/^(?:current|live|today's|todays|the|in|at|for|tell\s+me|check)\s+/i, '')
       .trim();
+    if (candidate && NON_WEATHER_MODIFIER_RE.test(candidate)) {
+      return { wantsWeather: false };
+    }
     if (
       candidate &&
       !/^(what|how|is|the|current|live|today|tomorrow|weather|temperature|forecast|local|outside|my|here)$/i.test(candidate)
     ) {
       return { wantsWeather: true, city: candidate };
     }
+  }
+
+  // Only default to New Delhi when the query explicitly asks about weather/forecast/conditions
+  if (!/\b(?:weather|aqi|air\s+quality|humidity|rain|raining|snowing|sunny|wind\s+speed|pm2\.?5)\b/i.test(clean)) {
+    return { wantsWeather: false };
   }
 
   return { wantsWeather: true, city: 'New Delhi' };
@@ -351,10 +374,10 @@ export function detectCurrencyQuery(query: string): {
 } {
   const lower = query.toLowerCase();
   const pairMatch = lower.match(
-    /(?:(\d+(?:\.\d+)?)\s*)?\b(usd|inr|eur|gbp|jpy|aud|cad|sgd|chf|cny|aed|dollars?|rupees?|euros?|pounds?|yen|dirhams?)\b\s*(?:to|in|into|vs|\/)\s*\b(usd|inr|eur|gbp|jpy|aud|cad|sgd|chf|cny|aed|dollars?|rupees?|euros?|pounds?|yen|dirhams?)\b/i
+    /(?:(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*)?\b(usd|inr|eur|gbp|jpy|aud|cad|sgd|chf|cny|aed|dollars?|rupees?|euros?|pounds?|yen|dirhams?)\b\s*(?:to|in|into|vs|\/)\s*\b(usd|inr|eur|gbp|jpy|aud|cad|sgd|chf|cny|aed|dollars?|rupees?|euros?|pounds?|yen|dirhams?)\b/i
   );
   if (pairMatch) {
-    const amount = pairMatch[1] ? Number(pairMatch[1]) : 1;
+    const amount = pairMatch[1] ? Number(pairMatch[1].replace(/,/g, '')) : 1;
     const base = CURRENCY_ALIASES[pairMatch[2].toLowerCase()] || 'USD';
     const target = CURRENCY_ALIASES[pairMatch[3].toLowerCase()] || (base === 'USD' ? 'INR' : 'USD');
     return { wantsCurrency: true, base, target, amount: Number.isFinite(amount) && amount > 0 ? amount : 1 };
@@ -513,7 +536,11 @@ export async function fetchLiveCryptoPrices(): Promise<LiveCryptoItem[]> {
 }
 
 export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<LiveNewsOrFactItem[]> {
-  const results: LiveNewsOrFactItem[] = [];
+  const usgsResults: LiveNewsOrFactItem[] = [];
+  const spaceflightResults: LiveNewsOrFactItem[] = [];
+  const hnResults: LiveNewsOrFactItem[] = [];
+  const wikiResults: LiveNewsOrFactItem[] = [];
+  const ddgResults: LiveNewsOrFactItem[] = [];
   const lower = query.toLowerCase();
   const isTechOrGeneralNews = /\b(news|headlines|top\s+stories|tech\s+news|breaking|world\s+news|latest\s+events|what's\s+happening|whats\s+happening)\b/i.test(
     lower
@@ -538,7 +565,7 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
               const props = f?.properties;
               if (props?.title && props?.url) {
                 const timeIso = props.time ? new Date(props.time).toISOString() : undefined;
-                results.push({
+                usgsResults.push({
                   title: String(props.title),
                   url: String(props.url),
                   snippet: `Magnitude ${props.mag} seismic event at ${props.place}${timeIso ? ` (${timeIso})` : ''}.`,
@@ -565,7 +592,7 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
             const articles = Array.isArray(sfData?.results) ? sfData.results : [];
             for (const art of articles) {
               if (art?.title && art?.url) {
-                results.push({
+                spaceflightResults.push({
                   title: String(art.title),
                   url: String(art.url),
                   snippet: String(art.summary || '').slice(0, 400),
@@ -606,7 +633,7 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
               for (const st of stories) {
                 if (st?.title) {
                   const url = st.url || `https://news.ycombinator.com/item?id=${st.id}`;
-                  results.push({
+                  hnResults.push({
                     title: String(st.title),
                     url: String(url),
                     snippet: `Live top technology story (${st.score || 0} points, ${st.descendants || 0} comments).`,
@@ -672,7 +699,7 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
                 .replace(/&amp;/g, '&')
                 .trim();
               if (pageTitle && cleanExcerpt) {
-                results.push({
+                wikiResults.push({
                   title: pageTitle,
                   url,
                   snippet: cleanExcerpt.slice(0, 500),
@@ -695,7 +722,7 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
           if (ddgRes.ok) {
             const ddg: any = await ddgRes.json();
             if (ddg?.AbstractText && ddg?.AbstractURL) {
-              results.push({
+              ddgResults.push({
                 title: String(ddg.Heading || cleanSearchQuery),
                 url: String(ddg.AbstractURL),
                 snippet: String(ddg.AbstractText).slice(0, 600),
@@ -709,7 +736,27 @@ export async function fetchLiveNewsAndFacts(query: string, limit = 5): Promise<L
   }
 
   await Promise.all(jobs);
-  return results.slice(0, limit);
+
+  const orderedBuckets = isEarthquakeQuery
+    ? [usgsResults, ddgResults, wikiResults, hnResults, spaceflightResults]
+    : isSpaceQuery
+      ? [spaceflightResults, ddgResults, wikiResults, hnResults, usgsResults]
+      : isTechOrGeneralNews
+        ? [hnResults, spaceflightResults, ddgResults, wikiResults, usgsResults]
+        : [ddgResults, wikiResults, hnResults, spaceflightResults, usgsResults];
+
+  const merged: LiveNewsOrFactItem[] = [];
+  const seenUrls = new Set<string>();
+  for (const bucket of orderedBuckets) {
+    for (const item of bucket) {
+      const key = item.url.trim().toLowerCase();
+      if (!key || seenUrls.has(key)) continue;
+      seenUrls.add(key);
+      merged.push(item);
+      if (merged.length >= limit) return merged;
+    }
+  }
+  return merged;
 }
 
 /**
@@ -800,7 +847,12 @@ export async function enrichQueryWithRealtimeData(query: string): Promise<Realti
     );
   }
 
-  if (wantsLiveSearch && !isTimeOrDateOnly && !weatherDetect.wantsWeather && !currencyDetect.wantsCurrency) {
+  if (
+    wantsLiveSearch &&
+    !isTimeOrDateOnly &&
+    !(weatherDetect.wantsWeather && weatherDetect.city) &&
+    !currencyDetect.wantsCurrency
+  ) {
     tasks.push(
       fetchLiveNewsAndFacts(clean, 5).then((items) => {
         newsAndFacts = items;

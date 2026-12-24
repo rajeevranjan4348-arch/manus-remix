@@ -20,7 +20,7 @@ export class KnowledgeCacheService {
   public normalizeKey(query: string, category?: string): string {
     const clean = String(query || '')
       .toLowerCase()
-      .replace(/[^\w\s/-]/g, '')
+      .replace(/[^\p{L}\p{N}\s/-]/gu, '')
       .replace(/\s+/g, ' ')
       .trim();
     return `${category || 'any'}:${computeContentHash(clean)}`;
@@ -94,9 +94,25 @@ export class KnowledgeCacheService {
   ): { allowed: boolean; remaining: number; resetInMs: number } {
     const key = clientId || 'anonymous';
     const windowMs = 60 * 1000;
+    const maxBuckets = 1000;
+
+    if (this.rateLimitBuckets.size >= maxBuckets) {
+      for (const [k, b] of this.rateLimitBuckets.entries()) {
+        if (nowMs - b.windowStartMs >= windowMs) {
+          this.rateLimitBuckets.delete(k);
+        }
+      }
+      while (this.rateLimitBuckets.size >= maxBuckets) {
+        const oldestKey = this.rateLimitBuckets.keys().next().value;
+        if (!oldestKey) break;
+        this.rateLimitBuckets.delete(oldestKey);
+      }
+    }
+
     const bucket = this.rateLimitBuckets.get(key);
 
     if (!bucket || nowMs - bucket.windowStartMs >= windowMs) {
+      this.rateLimitBuckets.delete(key);
       this.rateLimitBuckets.set(key, { count: 1, windowStartMs: nowMs });
       return { allowed: true, remaining: maxRequestsPerMinute - 1, resetInMs: windowMs };
     }

@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { permissionsGateway, type PermissionChallenge, type PermissionsGatewayService } from '../permissionsGateway';
 import {
   defaultDurableStore,
+  DurableStoreAccessError,
   type DurableExecutionStore,
   type DurableRequestContext,
   type PersistenceMode,
@@ -18,7 +19,6 @@ import {
   isValidResourceId,
   redactSensitiveExecutionText,
   requiresApprovalForBrowserAction,
-  validateBrowserNavigationUrl,
   validateBrowserNavigationUrlWithDns,
 } from '../sandbox/security';
 import type {
@@ -126,7 +126,22 @@ export class BrowserExecutionEngine {
     if (!isValidResourceId(sessionId)) {
       throw new BrowserEngineError({ code: 'INVALID_SESSION_ID', message: 'Invalid browser sessionId.', statusCode: 400 });
     }
-    const session = await this.store.getBrowserSession(ctx, sessionId);
+    let session: BrowserSessionRecord | null;
+    try {
+      session = await this.store.getBrowserSession(ctx, sessionId);
+    } catch (err) {
+      if (err instanceof DurableStoreAccessError) {
+        await this.audit(ctx, 'browser_access_denied', sessionId, 'denied', {
+          reason: 'Cross-user browser session access blocked.',
+        });
+        throw new BrowserEngineError({
+          code: 'FORBIDDEN',
+          message: 'Access denied: you do not own this browser session.',
+          statusCode: 403,
+        });
+      }
+      throw err;
+    }
     if (!session) {
       throw new BrowserEngineError({ code: 'SESSION_NOT_FOUND', message: 'Browser session not found.', statusCode: 404 });
     }
@@ -263,7 +278,10 @@ export class BrowserExecutionEngine {
 
     // Post-redirect URL verification to catch open redirects into internal/private networks
     if (rawPage.url) {
-      const postRedirect = validateBrowserNavigationUrl(rawPage.url, { allowedHosts: input.allowedHosts });
+      const postRedirect = await validateBrowserNavigationUrlWithDns(rawPage.url, {
+        allowedHosts: input.allowedHosts,
+        skipDnsLookup: this.skipDnsLookup,
+      });
       if (!postRedirect.valid) {
         await this.audit(ctx, 'browser_navigate', session.sessionId, 'denied', {
           redirectUrl: rawPage.url,
@@ -281,6 +299,9 @@ export class BrowserExecutionEngine {
     const now = new Date().toISOString();
     session.currentUrl = page.url || urlCheck.normalizedUrl;
     session.currentTitle = page.title;
+    if (input.allowedHosts && input.allowedHosts.length > 0) {
+      session.allowedHosts = input.allowedHosts;
+    }
     session.lastActiveAt = now;
     session.updatedAt = now;
     await this.store.saveBrowserSession(ctx, session);
@@ -320,6 +341,7 @@ export class BrowserExecutionEngine {
       label?: string;
       timeoutMs?: number;
       approvalToken?: string;
+      allowedHosts?: string[];
     },
   ): Promise<{ session: BrowserSessionRecord; page: BrowserPageState; actionSucceeded: boolean }> {
     const session = await this.requireOwnedSession(ctx, input.sessionId);
@@ -366,6 +388,26 @@ export class BrowserExecutionEngine {
       Math.min(30_000, Math.max(1_000, Number(input.timeoutMs) || 15_000)),
     );
 
+    const allowedHosts = input.allowedHosts ?? session.allowedHosts;
+    if (res.pageState?.url) {
+      const postAction = await validateBrowserNavigationUrlWithDns(res.pageState.url, {
+        allowedHosts,
+        skipDnsLookup: this.skipDnsLookup,
+      });
+      if (!postAction.valid) {
+        await this.audit(ctx, 'browser_click', session.sessionId, 'denied', {
+          selector,
+          redirectUrl: res.pageState.url,
+          reason: postAction.error,
+        });
+        throw new BrowserEngineError({
+          code: 'BLOCKED_REDIRECT_TARGET',
+          message: `Click navigated to a forbidden address: ${postAction.error}`,
+          statusCode: 403,
+        });
+      }
+    }
+
     const page = this.sanitizePageState(res.pageState);
     const now = new Date().toISOString();
     session.currentUrl = page.url || session.currentUrl;
@@ -390,6 +432,7 @@ export class BrowserExecutionEngine {
       value: string;
       timeoutMs?: number;
       approvalToken?: string;
+      allowedHosts?: string[];
     },
   ): Promise<{ session: BrowserSessionRecord; page: BrowserPageState; actionSucceeded: boolean }> {
     const session = await this.requireOwnedSession(ctx, input.sessionId);
@@ -432,8 +475,30 @@ export class BrowserExecutionEngine {
       Math.min(30_000, Math.max(1_000, Number(input.timeoutMs) || 15_000)),
     );
 
+    const allowedHosts = input.allowedHosts ?? session.allowedHosts;
+    if (res.pageState?.url) {
+      const postAction = await validateBrowserNavigationUrlWithDns(res.pageState.url, {
+        allowedHosts,
+        skipDnsLookup: this.skipDnsLookup,
+      });
+      if (!postAction.valid) {
+        await this.audit(ctx, 'browser_fill', session.sessionId, 'denied', {
+          selector,
+          redirectUrl: res.pageState.url,
+          reason: postAction.error,
+        });
+        throw new BrowserEngineError({
+          code: 'BLOCKED_REDIRECT_TARGET',
+          message: `Form action navigated to a forbidden address: ${postAction.error}`,
+          statusCode: 403,
+        });
+      }
+    }
+
     const page = this.sanitizePageState(res.pageState);
     const now = new Date().toISOString();
+    session.currentUrl = page.url || session.currentUrl;
+    session.currentTitle = page.title || session.currentTitle;
     session.lastActiveAt = now;
     session.updatedAt = now;
     await this.store.saveBrowserSession(ctx, session);

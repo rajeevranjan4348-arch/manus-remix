@@ -86,6 +86,65 @@ interface JsonRpcResponse {
   error?: { code?: number; message?: string; data?: unknown };
 }
 
+const MAX_MCP_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_MCP_ERROR_BYTES = 8 * 1024;
+
+/**
+ * Read a fetch Response body as UTF-8 text while enforcing a strict maximum byte limit.
+ */
+async function readResponseTextWithLimit(res: Response, maxBytes: number): Promise<string> {
+  const contentLengthHeader = res.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new McpClientError(
+        `MCP response exceeded maximum allowed size (${maxBytes} bytes).`,
+        'MCP_RESPONSE_TOO_LARGE',
+        502,
+      );
+    }
+  }
+
+  if (!res.body) {
+    const fallbackText = await res.text();
+    if (Buffer.byteLength(fallbackText, 'utf8') > maxBytes) {
+      throw new McpClientError(
+        `MCP response exceeded maximum allowed size (${maxBytes} bytes).`,
+        'MCP_RESPONSE_TOO_LARGE',
+        502,
+      );
+    }
+    return fallbackText;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new McpClientError(
+          `MCP response exceeded maximum allowed size (${maxBytes} bytes).`,
+          'MCP_RESPONSE_TOO_LARGE',
+          502,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, totalBytes).toString('utf8');
+}
+
 /**
  * Extracts JSON-RPC response payloads from either plain JSON or Server-Sent Events (SSE) streams.
  */
@@ -93,7 +152,6 @@ function parseMcpResponseBody(rawText: string, contentType: string, expectedId: 
   const lowerCt = (contentType || '').toLowerCase();
   if (lowerCt.includes('text/event-stream') || rawText.trimStart().startsWith('event:') || rawText.trimStart().startsWith('data:')) {
     const frames = rawText.split(/\r?\n\r?\n/);
-    let lastValid: JsonRpcResponse | null = null;
     for (const frame of frames) {
       const dataLines = frame
         .split(/\r?\n/)
@@ -104,16 +162,18 @@ function parseMcpResponseBody(rawText: string, contentType: string, expectedId: 
       const joined = dataLines.join('\n');
       try {
         const parsed = JSON.parse(joined) as JsonRpcResponse;
-        lastValid = parsed;
-        if (parsed.id === expectedId || parsed.result !== undefined || parsed.error !== undefined) {
+        if (parsed.id === expectedId) {
           return parsed;
         }
       } catch {
         // Skip non-JSON SSE comments or keep-alives
       }
     }
-    if (lastValid) return lastValid;
-    throw new McpClientError('MCP SSE response contained no valid JSON-RPC payload.', 'MCP_INVALID_SSE', 502);
+    throw new McpClientError(
+      `MCP SSE response contained no JSON-RPC payload matching request id ${expectedId}.`,
+      'MCP_INVALID_SSE',
+      502,
+    );
   }
 
   try {
@@ -207,7 +267,8 @@ export class McpHttpClient {
     }
 
     if (!res.ok) {
-      const errSnippet = redactSensitiveExecutionText((await res.text().catch(() => '')).slice(0, 300));
+      const errText = await readResponseTextWithLimit(res, MAX_MCP_ERROR_BYTES).catch(() => '');
+      const errSnippet = redactSensitiveExecutionText(errText.slice(0, 300));
       throw new McpClientError(
         `MCP server returned HTTP ${res.status}${errSnippet ? `: ${errSnippet}` : ''}`,
         'MCP_HTTP_ERROR',
@@ -215,7 +276,7 @@ export class McpHttpClient {
       );
     }
 
-    const rawText = await res.text();
+    const rawText = await readResponseTextWithLimit(res, MAX_MCP_RESPONSE_BYTES);
     const parsed = parseMcpResponseBody(rawText, res.headers.get('content-type') || '', id);
     if (parsed.error) {
       throw new McpClientError(
@@ -230,7 +291,7 @@ export class McpHttpClient {
   private async notify(method: string, params?: Record<string, unknown>): Promise<void> {
     try {
       const targetUrl = await this.ensureSafeEndpoint();
-      await this.fetchImpl(targetUrl, {
+      const res = await this.fetchImpl(targetUrl, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify({
@@ -241,6 +302,7 @@ export class McpHttpClient {
         redirect: 'error',
         signal: AbortSignal.timeout(Math.min(5000, this.timeoutMs)),
       });
+      await res.body?.cancel().catch(() => {});
     } catch {
       // Notifications are best-effort per JSON-RPC 2.0 spec
     }

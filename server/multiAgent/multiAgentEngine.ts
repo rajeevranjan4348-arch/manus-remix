@@ -169,9 +169,11 @@ const RUNS_COLLECTION = 'multi_agent_runs';
 const MODEL_PRICING_PER_MILLION: Record<string, { input: number; output: number }> = {
   'gemini-4-hydrogen': { input: 0.3, output: 1.2 },
   'gemini-4-neon': { input: 1.5, output: 6.0 },
+  'google/gemini-2.5-flash': { input: 0.3, output: 2.5 },
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
   'gpt-4o': { input: 2.5, output: 10.0 },
   'claude-3-5-sonnet-latest': { input: 3.0, output: 15.0 },
+  'anthropic/claude-3.5-sonnet': { input: 3.0, output: 15.0 },
   default: { input: 0.5, output: 2.0 },
 };
 
@@ -322,18 +324,44 @@ export class GeminiModelProvider implements ModelProviderAdapter {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    if (request.signal?.aborted) {
+    const signal = request.signal;
+    if (signal?.aborted) {
       throw new MultiAgentEngineError('Agent execution aborted.', 'AGENT_CANCELLED', 499);
     }
 
-    const response = await ai.models.generateContent({
-      model,
-      contents: request.userPrompt,
-      config: {
-        systemInstruction: request.systemPrompt,
-        maxOutputTokens: request.maxOutputTokens,
-      },
-    });
+    let onAbort: (() => void) | undefined;
+    const response = await (signal
+      ? Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: request.userPrompt,
+            config: {
+              systemInstruction: request.systemPrompt,
+              maxOutputTokens: request.maxOutputTokens,
+              abortSignal: signal,
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            onAbort = () => reject(new MultiAgentEngineError('Agent execution aborted.', 'AGENT_CANCELLED', 499));
+            if (signal.aborted) {
+              onAbort();
+              return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+          }),
+        ]).finally(() => {
+          if (onAbort) {
+            signal.removeEventListener('abort', onAbort);
+          }
+        })
+      : ai.models.generateContent({
+          model,
+          contents: request.userPrompt,
+          config: {
+            systemInstruction: request.systemPrompt,
+            maxOutputTokens: request.maxOutputTokens,
+          },
+        }));
 
     const text = (response.text || '').trim();
     const promptTokens = response.usageMetadata?.promptTokenCount ?? 0;
@@ -766,9 +794,9 @@ export class MultiAgentRuntimeEngine {
 
     const maxConcurrency = Math.min(8, Math.max(1, input.maxConcurrency ?? this.defaultMaxConcurrency));
     const maxRecursionDepth = Math.min(10, Math.max(1, input.maxRecursionDepth ?? this.defaultMaxRecursionDepth));
-    const maxTotalTokens = Math.max(100, input.maxTotalTokens ?? this.defaultMaxTotalTokens);
-    const maxCostUsd = Math.max(0.0001, input.maxCostUsd ?? this.defaultMaxCostUsd);
-    const timeoutMs = Math.max(500, input.timeoutMs ?? this.defaultTimeoutMs);
+    const maxTotalTokens = Math.min(500_000, Math.max(100, input.maxTotalTokens ?? this.defaultMaxTotalTokens));
+    const maxCostUsd = Math.min(25, Math.max(0.0001, input.maxCostUsd ?? this.defaultMaxCostUsd));
+    const timeoutMs = Math.min(10 * 60_000, Math.max(500, input.timeoutMs ?? this.defaultTimeoutMs));
     const maxCorrectionRounds = Math.min(3, Math.max(0, input.maxCorrectionRounds ?? 1));
     const enableQaReview = input.enableQaReview ?? true;
 
@@ -798,10 +826,15 @@ export class MultiAgentRuntimeEngine {
 
     const abortController = new AbortController();
     this.activeAbortControllers.set(runId, abortController);
+    let abortedByCallerOrTimeout = false;
 
-    const externalAbortHandler = () => abortController.abort(new Error('Cancelled by caller'));
+    const externalAbortHandler = () => {
+      abortedByCallerOrTimeout = true;
+      abortController.abort(new Error('Cancelled by caller'));
+    };
     if (input.signal) {
       if (input.signal.aborted) {
+        abortedByCallerOrTimeout = true;
         abortController.abort(new Error('Cancelled by caller'));
       } else {
         input.signal.addEventListener('abort', externalAbortHandler, { once: true });
@@ -809,6 +842,7 @@ export class MultiAgentRuntimeEngine {
     }
 
     const timeoutHandle = setTimeout(() => {
+      abortedByCallerOrTimeout = true;
       abortController.abort(new Error(`Multi-agent run exceeded timeout (${timeoutMs}ms).`));
     }, timeoutMs);
 
@@ -953,6 +987,8 @@ export class MultiAgentRuntimeEngine {
 
       let finalOutput = '';
       let correctionAttempts = 0;
+      let passedValidation = false;
+      let lastMissingKeywords: string[] = [];
 
       for (let attempt = 0; attempt <= maxCorrectionRounds; attempt++) {
         checkBudgetOrThrow();
@@ -982,11 +1018,12 @@ export class MultiAgentRuntimeEngine {
         checkBudgetOrThrow();
 
         finalOutput = gen.text;
-        const missingKeywords = (node.requiredKeywords || []).filter(
+        lastMissingKeywords = (node.requiredKeywords || []).filter(
           (kw) => !finalOutput.toLowerCase().includes(kw.toLowerCase()),
         );
-        const valid = finalOutput.trim().length >= 10 && missingKeywords.length === 0;
+        const valid = finalOutput.trim().length >= 10 && lastMissingKeywords.length === 0;
         if (valid) {
+          passedValidation = true;
           break;
         }
         if (attempt < maxCorrectionRounds) {
@@ -995,13 +1032,19 @@ export class MultiAgentRuntimeEngine {
       }
 
       const completedMs = Date.now();
+      const validationError = passedValidation
+        ? undefined
+        : lastMissingKeywords.length > 0
+          ? `Node output failed final validation: missing required keyword(s): ${lastMissingKeywords.join(', ')}.`
+          : 'Node output failed final validation: response was too short.';
       return {
         nodeId: node.id,
         role: node.role,
         title: node.title,
-        status: 'completed',
+        status: passedValidation ? 'completed' : 'failed',
         dependsOn: node.dependsOn || [],
         output: finalOutput,
+        ...(validationError ? { error: validationError } : {}),
         correctionAttempts,
         toolInvocations,
         usage: accumulatedUsage,
@@ -1031,10 +1074,21 @@ export class MultiAgentRuntimeEngine {
         const wave = readyNodes.slice(0, maxConcurrency);
         for (const n of wave) inFlight.add(n.id);
 
-        const waveResults = await Promise.all(
+        let firstWaveError: unknown = null;
+        let hasWaveError = false;
+        const settledWave = await Promise.allSettled(
           wave.map(async (node) => {
             try {
               return await executeSingleNode(node);
+            } catch (err) {
+              if (!hasWaveError) {
+                hasWaveError = true;
+                firstWaveError = err;
+              }
+              if (!abortController.signal.aborted) {
+                abortController.abort(err instanceof Error ? err : new Error(String(err)));
+              }
+              throw err;
             } finally {
               inFlight.delete(node.id);
               pending.delete(node.id);
@@ -1042,20 +1096,31 @@ export class MultiAgentRuntimeEngine {
           }),
         );
 
+        const waveResults: AgentNodeExecutionResult[] = [];
+        for (const outcome of settledWave) {
+          if (outcome.status === 'fulfilled') {
+            waveResults.push(outcome.value);
+          } else if (!hasWaveError) {
+            hasWaveError = true;
+            firstWaveError = outcome.reason;
+          }
+        }
+
         for (const res of waveResults) {
           completedOutputs.set(res.nodeId, res);
           record.nodes.push(res);
           await this.syncHub.publish(ctx, {
             type: 'multi_agent:milestone',
             title: `Agent Milestone: ${res.title}`,
-            message: `${AGENT_ROLE_CATALOG[res.role]?.displayName || res.role} completed node '${res.nodeId}' (${record.nodes.length}/${planNodes.length}).`,
+            message: `${AGENT_ROLE_CATALOG[res.role]?.displayName || res.role} ${res.status} node '${res.nodeId}' (${record.nodes.length}/${planNodes.length}).`,
             resourceId: runId,
             runId,
-            severity: 'info',
+            severity: res.status === 'failed' ? 'warning' : 'info',
             notifyUser: false,
             data: {
               nodeId: res.nodeId,
               role: res.role,
+              status: res.status,
               completedCount: record.nodes.length,
               totalNodes: planNodes.length,
             },
@@ -1063,7 +1128,14 @@ export class MultiAgentRuntimeEngine {
         }
 
         record.updatedAt = new Date().toISOString();
-        await this.store.put(ctx, RUNS_COLLECTION, runId, record);
+        await this.store.compareAndSwap<MultiAgentRunRecord>(ctx, RUNS_COLLECTION, runId, (current) => {
+          if (!current || current.status !== 'running') return { commit: false };
+          return { commit: true, next: record };
+        });
+
+        if (hasWaveError) {
+          throw firstWaveError;
+        }
       }
 
       // Final QA Reviewer consolidation pass
@@ -1104,7 +1176,20 @@ export class MultiAgentRuntimeEngine {
       record.status = 'completed';
       record.updatedAt = doneIso;
       record.completedAt = doneIso;
-      await this.store.put(ctx, RUNS_COLLECTION, runId, record);
+      const terminalCas = await this.store.compareAndSwap<MultiAgentRunRecord>(
+        ctx,
+        RUNS_COLLECTION,
+        runId,
+        (current) => {
+          if (!current || current.status !== 'running') {
+            return { commit: false };
+          }
+          return { commit: true, next: record };
+        },
+      );
+      if (!terminalCas.committed) {
+        return terminalCas.value ?? record;
+      }
 
       await this.permissions.recordSecurityAuditDurable(
         ctx,
@@ -1154,20 +1239,33 @@ export class MultiAgentRuntimeEngine {
       return record;
     } catch (err) {
       const doneIso = new Date().toISOString();
-      const isCancelled = abortController.signal.aborted;
+      const isCancelled = abortedByCallerOrTimeout || (abortController.signal.aborted && err instanceof MultiAgentEngineError && err.code === 'RUN_ABORTED');
       record.status = isCancelled ? 'cancelled' : 'failed';
       record.error = err instanceof Error ? err.message : 'Multi-agent execution failed.';
       record.updatedAt = doneIso;
       record.completedAt = doneIso;
-      await this.store.put(ctx, RUNS_COLLECTION, runId, record);
+      const failCas = await this.store.compareAndSwap<MultiAgentRunRecord>(
+        ctx,
+        RUNS_COLLECTION,
+        runId,
+        (current) => {
+          if (!current || current.status !== 'running') {
+            return { commit: false };
+          }
+          return { commit: true, next: record };
+        },
+      );
+      if (failCas.value && !failCas.committed) {
+        record.status = failCas.value.status;
+      }
 
       await this.syncHub.publish(ctx, {
         type: 'multi_agent:failed',
-        title: isCancelled ? 'Multi-Agent Run Cancelled' : 'Multi-Agent Run Failed',
+        title: record.status === 'cancelled' ? 'Multi-Agent Run Cancelled' : 'Multi-Agent Run Failed',
         message: record.error,
         resourceId: runId,
         runId,
-        severity: isCancelled ? 'warning' : 'error',
+        severity: record.status === 'cancelled' ? 'warning' : 'error',
         notifyUser: true,
         data: { status: record.status },
       });
@@ -1213,16 +1311,24 @@ export class MultiAgentRuntimeEngine {
     if (controller) {
       controller.abort(new Error('Cancelled by user request.'));
     }
-    const existing = await this.getRun(ctx, runId);
-    if (!existing) return null;
-    if (existing.status === 'running') {
-      existing.status = 'cancelled';
-      existing.error = 'Cancelled by user request.';
-      existing.updatedAt = new Date().toISOString();
-      existing.completedAt = existing.updatedAt;
-      await this.store.put(ctx, RUNS_COLLECTION, runId, existing);
-    }
-    return existing;
+    const nowIso = new Date().toISOString();
+    const cas = await this.store.compareAndSwap<MultiAgentRunRecord>(ctx, RUNS_COLLECTION, runId, (current) => {
+      if (!current || current.userId !== ctx.userId || current.status !== 'running') {
+        return { commit: false };
+      }
+      return {
+        commit: true,
+        next: {
+          ...current,
+          status: 'cancelled',
+          error: 'Cancelled by user request.',
+          updatedAt: nowIso,
+          completedAt: nowIso,
+        },
+      };
+    });
+    if (!cas.value || cas.value.userId !== ctx.userId) return null;
+    return cas.value;
   }
 }
 

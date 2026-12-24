@@ -74,6 +74,8 @@ export interface DurableCollectionStore {
     docId: string,
     updater: (current: T | null) => { commit: boolean; next?: T },
   ): Promise<{ committed: boolean; value: T | null }>;
+  /** Optional atomic monotonic counter increment (backed by Redis Lua when available) */
+  increment?(key: string, minValue?: number): Promise<number | null>;
 }
 
 /**
@@ -271,11 +273,10 @@ export class CompositeCollectionStore implements DurableCollectionStore {
     if (this.redis) {
       const ids = await this.redis.listSet(`manus:idx:${collection}:${ctx.userId}`);
       if (ids.length > 0) {
-        const docs = await Promise.all(
-          ids.slice(0, limit).map((id) => this.redis!.getJson<T>(`manus:col:${collection}:${ctx.userId}:${id}`)),
+        const docs = await this.fetchBatchFromRedis<T>(
+          ids.map((id) => `manus:col:${collection}:${ctx.userId}:${id}`),
         );
-        const valid = docs.filter((d): d is NonNullable<typeof d> => Boolean(d)) as T[];
-        if (valid.length > 0) return valid;
+        if (docs.length > 0) return this.sortAndSliceDocs(docs, limit);
       }
     }
     if (this.firestore && ctx.authToken) {
@@ -289,14 +290,41 @@ export class CompositeCollectionStore implements DurableCollectionStore {
     if (this.redis) {
       const keys = await this.redis.listSet(`manus:sysidx:${collection}`);
       if (keys.length > 0) {
-        const docs = await Promise.all(
-          keys.slice(0, limit).map((composite) => this.redis!.getJson<T>(`manus:col:${collection}:${composite}`)),
+        const docs = await this.fetchBatchFromRedis<T>(
+          keys.map((composite) => `manus:col:${collection}:${composite}`),
         );
-        const valid = docs.filter((d): d is NonNullable<typeof d> => Boolean(d)) as T[];
-        if (valid.length > 0) return valid;
+        if (docs.length > 0) return this.sortAndSliceDocs(docs, limit);
       }
     }
     return this.memory.listAllForSystem<T>(collection, limit);
+  }
+
+  private async fetchBatchFromRedis<T>(keys: string[]): Promise<T[]> {
+    const MAX_SCAN = 2000;
+    const CHUNK = 50;
+    const targetKeys = keys.slice(0, MAX_SCAN);
+    const out: T[] = [];
+    for (let i = 0; i < targetKeys.length; i += CHUNK) {
+      const batch = targetKeys.slice(i, i + CHUNK);
+      const docs = await Promise.all(batch.map((k) => this.redis!.getJson<T>(k)));
+      for (const d of docs) {
+        if (d != null) out.push(d);
+      }
+    }
+    return out;
+  }
+
+  private sortAndSliceDocs<T>(docs: T[], limit: number): T[] {
+    const getTs = (d: any): number => {
+      const raw = d?.updatedAt || d?.createdAt || d?.startedAt || d?.executedAt || d?.timestamp;
+      if (typeof raw === 'string') {
+        const ms = Date.parse(raw);
+        if (Number.isFinite(ms)) return ms;
+      }
+      if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+      return 0;
+    };
+    return docs.sort((a, b) => getTs(b) - getTs(a)).slice(0, limit);
   }
 
   public async delete(ctx: DurableRequestContext, collection: string, docId: string): Promise<void> {
@@ -306,27 +334,39 @@ export class CompositeCollectionStore implements DurableCollectionStore {
       await this.redisRaw(['SREM', `manus:idx:${collection}:${ctx.userId}`, docId]);
       await this.redisRaw(['SREM', `manus:sysidx:${collection}`, `${ctx.userId}:${docId}`]);
     }
+    if (this.firestore && ctx.authToken) {
+      await this.firestore.delete(ctx, collection, docId);
+    }
+  }
+
+  public async increment(key: string, minValue = 0): Promise<number | null> {
+    if (!this.redis) return null;
+    const lua =
+      "local cur = tonumber(redis.call('GET', KEYS[1]) or '0') " +
+      "local minv = tonumber(ARGV[1] or '0') " +
+      'local nxt = cur + 1 ' +
+      'if nxt < minv then nxt = minv end ' +
+      "redis.call('SET', KEYS[1], tostring(nxt)) " +
+      'return nxt';
+    const res = await this.redisRaw<number>(['EVAL', lua, 1, `manus:seq:${key}`, Math.floor(minValue)]);
+    return typeof res === 'number' && Number.isFinite(res) ? res : null;
   }
 
   public async tryAcquireLease(leaseKey: string, ownerId: string, ttlMs: number): Promise<DurableLeaseResult> {
     const safeTtlMs = Math.max(1000, ttlMs);
     if (this.redis) {
-      const result = await this.redisRaw<string>([
-        'SET',
-        `manus:lease:${leaseKey}`,
-        ownerId,
-        'PX',
-        safeTtlMs,
-        'NX',
-      ]);
-      if (result === 'OK') {
+      const lua =
+        "local cur = redis.call('GET', KEYS[1]) " +
+        'if (not cur) or (cur == ARGV[1]) then ' +
+        "redis.call('SET', KEYS[1], ARGV[1], 'PX', tonumber(ARGV[2])) " +
+        'return 1 ' +
+        'end ' +
+        'return 0';
+      const acquired = await this.redisRaw<number>(['EVAL', lua, 1, `manus:lease:${leaseKey}`, ownerId, safeTtlMs]);
+      if (acquired === 1) {
         return { acquired: true, ownerId, expiresAtMs: Date.now() + safeTtlMs };
       }
-      const holder = await this.redisRaw<string>(['GET', `manus:lease:${leaseKey}`]);
-      if (holder === ownerId) {
-        await this.redisRaw(['PEXPIRE', `manus:lease:${leaseKey}`, safeTtlMs]);
-        return { acquired: true, ownerId, expiresAtMs: Date.now() + safeTtlMs };
-      }
+      const holder = acquired === 0 ? await this.redisRaw<string>(['GET', `manus:lease:${leaseKey}`]) : null;
       return { acquired: false, ownerId: holder || undefined };
     }
     return this.memory.tryAcquireLease(leaseKey, ownerId, safeTtlMs);
@@ -335,9 +375,12 @@ export class CompositeCollectionStore implements DurableCollectionStore {
   public async renewLease(leaseKey: string, ownerId: string, ttlMs: number): Promise<boolean> {
     const safeTtlMs = Math.max(1000, ttlMs);
     if (this.redis) {
-      const holder = await this.redisRaw<string>(['GET', `manus:lease:${leaseKey}`]);
-      if (holder !== ownerId) return false;
-      const res = await this.redisRaw<number>(['PEXPIRE', `manus:lease:${leaseKey}`, safeTtlMs]);
+      const lua =
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+        "return redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2])) " +
+        'end ' +
+        'return 0';
+      const res = await this.redisRaw<number>(['EVAL', lua, 1, `manus:lease:${leaseKey}`, ownerId, safeTtlMs]);
       return res === 1;
     }
     return this.memory.renewLease(leaseKey, ownerId, safeTtlMs);
@@ -345,10 +388,12 @@ export class CompositeCollectionStore implements DurableCollectionStore {
 
   public async releaseLease(leaseKey: string, ownerId: string): Promise<void> {
     if (this.redis) {
-      const holder = await this.redisRaw<string>(['GET', `manus:lease:${leaseKey}`]);
-      if (holder === ownerId) {
-        await this.redisRaw(['DEL', `manus:lease:${leaseKey}`]);
-      }
+      const lua =
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+        "return redis.call('DEL', KEYS[1]) " +
+        'end ' +
+        'return 0';
+      await this.redisRaw<number>(['EVAL', lua, 1, `manus:lease:${leaseKey}`, ownerId]);
       return;
     }
     await this.memory.releaseLease(leaseKey, ownerId);

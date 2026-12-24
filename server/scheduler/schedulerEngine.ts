@@ -415,8 +415,8 @@ export function computeNextRunAt(
       const p = getZonedParts(dt, tz);
 
       if (!parsed.months.has(p.month) || !parsed.daysOfMonth.has(p.day) || !parsed.daysOfWeek.has(p.dayOfWeek)) {
-        // Jump ahead by 1 hour until date changes
-        cursorMs += 60 * 60_000;
+        // Snap ahead to the top of the next hour until date changes
+        cursorMs += (60 - p.minute) * 60_000;
         continue;
       }
       if (!parsed.hours.has(p.hour)) {
@@ -535,6 +535,9 @@ export class PersistentSchedulerEngine {
 
     let kind: ScheduleKind = input.kind || 'once';
     let runAt = input.runAt;
+    let timeOfDay = input.timeOfDay;
+    let dayOfWeek = input.dayOfWeek;
+    let dayOfMonth = input.dayOfMonth;
     let name = (input.name || '').trim();
     let taskTitle = (input.taskTitle || '').trim();
     let taskPrompt = (input.taskPrompt || '').trim();
@@ -556,6 +559,17 @@ export class PersistentSchedulerEngine {
       if (!name) name = parsed.title;
       if (!taskTitle) taskTitle = parsed.title;
       if (!taskPrompt) taskPrompt = parsed.message;
+
+      const dueParts = getZonedParts(new Date(parsed.dueAt), parsed.timeZone || tz);
+      if (!timeOfDay && (kind === 'daily' || kind === 'weekly' || kind === 'monthly')) {
+        timeOfDay = `${String(dueParts.hour).padStart(2, '0')}:${String(dueParts.minute).padStart(2, '0')}`;
+      }
+      if (dayOfWeek === undefined && kind === 'weekly') {
+        dayOfWeek = dueParts.dayOfWeek;
+      }
+      if (dayOfMonth === undefined && kind === 'monthly') {
+        dayOfMonth = Math.min(28, Math.max(1, dueParts.day));
+      }
     }
 
     if (!name) name = taskTitle || 'Scheduled Automation';
@@ -573,9 +587,9 @@ export class PersistentSchedulerEngine {
       timeZone: tz,
       runAt,
       intervalMinutes: input.intervalMinutes,
-      timeOfDay: input.timeOfDay,
-      dayOfWeek: input.dayOfWeek,
-      dayOfMonth: input.dayOfMonth,
+      timeOfDay,
+      dayOfWeek,
+      dayOfMonth,
       cronExpression: input.cronExpression,
     };
 
@@ -769,9 +783,12 @@ export class PersistentSchedulerEngine {
       if (actualVal === undefined) {
         return { passed: false, reason: `Condition variable '${key}' is missing in evaluation context.` };
       }
-      const actualNum = Number(actualVal);
-      const expectedNum = Number(expectedRaw);
-      const bothNumeric = Number.isFinite(actualNum) && Number.isFinite(expectedNum) && expectedRaw !== '';
+      const isNumericValue = (v: unknown): boolean =>
+        (typeof v === 'number' && Number.isFinite(v)) ||
+        (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+      const bothNumeric = isNumericValue(actualVal) && isNumericValue(expectedRaw);
+      const actualNum = bothNumeric ? Number(actualVal) : NaN;
+      const expectedNum = bothNumeric ? Number(expectedRaw) : NaN;
 
       let passed = false;
       if (op === '==') passed = String(actualVal) === expectedRaw;
@@ -808,6 +825,7 @@ export class PersistentSchedulerEngine {
           redirect: 'error',
           signal: AbortSignal.timeout(5000),
         });
+        await res.body?.cancel().catch(() => {});
         const passed = res.status === expectedStatus;
         return {
           passed,
@@ -870,7 +888,8 @@ export class PersistentSchedulerEngine {
       // Atomic per-schedule dispatch lease prevents overlapping cron ticks from double-dispatching
       const leaseOwner = `sched_tick_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
       const leaseKey = `sched_dispatch:${sched.scheduleId}`;
-      const lease = await this.store.tryAcquireLease(leaseKey, leaseOwner, 10_000);
+      const leaseTtlMs = 30_000;
+      const lease = await this.store.tryAcquireLease(leaseKey, leaseOwner, leaseTtlMs);
       if (!lease.acquired) continue;
 
       try {
@@ -882,18 +901,36 @@ export class PersistentSchedulerEngine {
         if (options?.forceRunNow) {
           dueTimestamps.push(nowIso);
         } else if (fresh.nextRunAt) {
-          // Determine all missed slots between fresh.nextRunAt and nowMs
+          // Determine missed slots between fresh.nextRunAt and nowMs
           const missedSlots: string[] = [];
-          let cursorIso: string | null = fresh.nextRunAt;
-          let guard = 0;
-          while (cursorIso && new Date(cursorIso).getTime() <= nowMs && guard < 50) {
-            missedSlots.push(cursorIso);
-            guard += 1;
-            if (fresh.kind === 'once') break;
-            cursorIso = computeNextRunAt(fresh, new Date(cursorIso).getTime(), false);
+          let totalMissedCount = 0;
+          let firstMissedIso = fresh.nextRunAt;
+
+          if (fresh.kind === 'interval') {
+            const mins = Math.max(1, fresh.intervalMinutes ?? 60);
+            const intervalMs = mins * 60_000;
+            const firstMissedMs = new Date(fresh.nextRunAt).getTime();
+            if (Number.isFinite(firstMissedMs) && firstMissedMs <= nowMs) {
+              totalMissedCount = Math.floor((nowMs - firstMissedMs) / intervalMs) + 1;
+              const keepCount = Math.min(totalMissedCount, Math.max(1, fresh.maxCatchUpRuns));
+              const startIdx = Math.max(0, totalMissedCount - keepCount);
+              for (let i = startIdx; i < totalMissedCount; i++) {
+                missedSlots.push(new Date(firstMissedMs + i * intervalMs).toISOString());
+              }
+            }
+          } else {
+            let cursorIso: string | null = fresh.nextRunAt;
+            let guard = 0;
+            while (cursorIso && new Date(cursorIso).getTime() <= nowMs && guard < 50) {
+              missedSlots.push(cursorIso);
+              guard += 1;
+              if (fresh.kind === 'once') break;
+              cursorIso = computeNextRunAt(fresh, new Date(cursorIso).getTime(), false);
+            }
+            totalMissedCount = missedSlots.length;
           }
 
-          const isMissedBacklog = missedSlots.length > 1;
+          const isMissedBacklog = totalMissedCount > 1;
           if (isMissedBacklog) {
             if (fresh.missedJobPolicy === 'skip') {
               // Skip all overdue slots and jump cleanly to next future run
@@ -905,10 +942,10 @@ export class PersistentSchedulerEngine {
                 runId: `srun_${nowMs}_${crypto.randomBytes(4).toString('hex')}`,
                 scheduleId: fresh.scheduleId,
                 userId: fresh.userId,
-                scheduledFor: missedSlots[0],
+                scheduledFor: firstMissedIso,
                 executedAt: nowIso,
                 status: 'skipped_condition',
-                reason: `Missed ${missedSlots.length} overdue slot(s); skipped per missedJobPolicy='skip'.`,
+                reason: `Missed ${totalMissedCount} overdue slot(s); skipped per missedJobPolicy='skip'.`,
               };
               await this.store.put(ctx, SCHEDULE_RUNS_COLLECTION, skipRec.runId, skipRec);
               skipped.push(skipRec);
@@ -924,7 +961,14 @@ export class PersistentSchedulerEngine {
           }
         }
 
+        let leaseLost = false;
         for (const dueIso of dueTimestamps) {
+          const renewed = await this.store.renewLease(leaseKey, leaseOwner, leaseTtlMs);
+          if (!renewed) {
+            leaseLost = true;
+            break;
+          }
+
           const cond = await this.evaluateCondition(fresh.condition, options?.conditionContext);
           const runId = `srun_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
@@ -1016,6 +1060,8 @@ export class PersistentSchedulerEngine {
 
           dispatched.push(runRecord);
         }
+
+        if (leaseLost) continue;
 
         // Advance nextRunAt for future ticks
         if (!options?.forceRunNow) {

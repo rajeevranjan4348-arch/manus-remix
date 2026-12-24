@@ -153,6 +153,7 @@ export function sanitizeActivityEvent(event: AgentActivityEvent): AgentActivityE
 
 interface TaskActivityState {
   taskId: string;
+  ownerUserId?: string;
   seq: number;
   updatedAt: number;
   eventsById: Map<string, AgentActivityEvent>;
@@ -164,8 +165,24 @@ interface TaskActivityState {
 export class AgentActivityHub {
   private tasks = new Map<string, TaskActivityState>();
 
-  private getOrCreateTask(taskId: string): TaskActivityState {
-    const cleanTaskId = String(taskId || 'default').trim().slice(0, 120) || 'default';
+  private normalizeTaskId(taskId: string): string {
+    return String(taskId || 'default').trim().slice(0, 120) || 'default';
+  }
+
+  public setTaskOwner(taskId: string, ownerUserId?: string): void {
+    if (!ownerUserId) return;
+    const state = this.getOrCreateTask(taskId);
+    if (!state.ownerUserId) {
+      state.ownerUserId = String(ownerUserId).trim().slice(0, 128) || undefined;
+    }
+  }
+
+  public getTaskOwner(taskId: string): string | undefined {
+    return this.tasks.get(this.normalizeTaskId(taskId))?.ownerUserId;
+  }
+
+  private getOrCreateTask(taskId: string, ownerUserId?: string): TaskActivityState {
+    const cleanTaskId = this.normalizeTaskId(taskId);
     let state = this.tasks.get(cleanTaskId);
     if (!state) {
       if (this.tasks.size >= MAX_TASKS) {
@@ -183,6 +200,7 @@ export class AgentActivityHub {
       }
       state = {
         taskId: cleanTaskId,
+        ownerUserId: ownerUserId ? String(ownerUserId).trim().slice(0, 128) || undefined : undefined,
         seq: 0,
         updatedAt: Date.now(),
         eventsById: new Map(),
@@ -191,6 +209,8 @@ export class AgentActivityHub {
         listeners: new Set(),
       };
       this.tasks.set(cleanTaskId, state);
+    } else if (ownerUserId && !state.ownerUserId) {
+      state.ownerUserId = String(ownerUserId).trim().slice(0, 128) || undefined;
     }
     state.updatedAt = Date.now();
     return state;
@@ -347,7 +367,7 @@ export class AgentActivityHub {
   }
 
   public getEventById(taskId: string, eventId: string): AgentActivityEvent | undefined {
-    const state = this.tasks.get(taskId);
+    const state = this.tasks.get(this.normalizeTaskId(taskId));
     return state?.eventsById.get(eventId);
   }
 
@@ -357,7 +377,7 @@ export class AgentActivityHub {
    * so reconnecting SSE clients resume safely without duplicates.
    */
   public getEvents(taskId: string, sinceSeq?: number): AgentActivityEvent[] {
-    const state = this.tasks.get(taskId);
+    const state = this.tasks.get(this.normalizeTaskId(taskId));
     if (!state) return [];
     const ordered = state.eventOrder
       .map((id) => state.eventsById.get(id))
@@ -370,18 +390,19 @@ export class AgentActivityHub {
   }
 
   public getLatestSeq(taskId: string): number {
-    return this.tasks.get(taskId)?.seq || 0;
+    return this.tasks.get(this.normalizeTaskId(taskId))?.seq || 0;
   }
 
   public cancelActiveActivities(taskId: string, reason = 'Cancelled by user'): AgentActivityEvent[] {
-    const state = this.tasks.get(taskId);
+    const cleanTaskId = this.normalizeTaskId(taskId);
+    const state = this.tasks.get(cleanTaskId);
     if (!state) return [];
     const cancelled: AgentActivityEvent[] = [];
     for (const id of state.eventOrder) {
       const existing = state.eventsById.get(id);
       if (existing && (existing.status === 'QUEUED' || existing.status === 'RUNNING')) {
         const updated = this.emit({
-          taskId,
+          taskId: cleanTaskId,
           eventId: existing.eventId,
           title: existing.title,
           description: existing.description,
@@ -407,7 +428,7 @@ export class AgentActivityHub {
   }
 
   public clearTask(taskId: string): void {
-    this.tasks.delete(taskId);
+    this.tasks.delete(this.normalizeTaskId(taskId));
   }
 }
 

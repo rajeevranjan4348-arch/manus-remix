@@ -31,6 +31,7 @@ import {
   defaultSandboxEngine,
   type SandboxExecutionEngine,
 } from '../sandbox/sandboxEngine';
+import { resolveWorkspacePath } from '../sandbox/security';
 
 export type SkillExecutionType = 'declarative' | 'tool_workflow' | 'sandbox_code';
 export type SkillTrustTier = 'verified_builtin' | 'third_party';
@@ -360,6 +361,9 @@ export class SkillsEcosystemEngine {
       }
     }
     if (manifest.compatibility?.maxPlatformVersion) {
+      if (!SEMVER_REGEX.test(manifest.compatibility.maxPlatformVersion)) {
+        throw new SkillsEngineError('Invalid compatibility.maxPlatformVersion.', 'INVALID_COMPATIBILITY', 400);
+      }
       if (compareSemver(PLATFORM_VERSION, manifest.compatibility.maxPlatformVersion) > 0) {
         throw new SkillsEngineError(
           `Skill supports platform <= ${manifest.compatibility.maxPlatformVersion}, current platform is ${PLATFORM_VERSION}.`,
@@ -403,9 +407,10 @@ export class SkillsEcosystemEngine {
         );
       }
       for (const relPath of Object.keys(manifest.sandboxScript.files)) {
-        if (relPath.includes('..') || relPath.startsWith('/')) {
+        const resolved = resolveWorkspacePath(relPath);
+        if (!resolved.valid || relPath.startsWith('/') || resolved.normalizedRelative === '.') {
           throw new SkillsEngineError(
-            `Invalid sandbox script file path '${relPath}'.`,
+            resolved.error || `Invalid sandbox script file path '${relPath}'.`,
             'PATH_TRAVERSAL_BLOCKED',
             403,
           );
@@ -634,6 +639,8 @@ export class SkillsEcosystemEngine {
       );
     }
 
+    await this.validateDependencies(ctx, existing.skillId, snapshot.dependencies || []);
+
     existing.version = snapshot.version;
     existing.description = snapshot.description;
     existing.instructions = snapshot.instructions;
@@ -812,10 +819,12 @@ export class SkillsEcosystemEngine {
     const startedMs = Date.now();
     const startedAt = new Date(startedMs).toISOString();
     const executionId = `skexec_${startedMs}_${crypto.randomBytes(4).toString('hex')}`;
+    let sandboxId: string | undefined;
 
     try {
       let output: unknown;
-      let sandboxId: string | undefined;
+      let executionStatus: SkillExecutionRecord['status'] = 'succeeded';
+      let executionError: string | undefined;
 
       if (skill.executionType === 'sandbox_code') {
         const permEval = await this.permissions.evaluateActionDurable(
@@ -844,24 +853,40 @@ export class SkillsEcosystemEngine {
         });
         sandboxId = sandbox.sandboxId;
 
-        for (const [relPath, content] of Object.entries(script.files)) {
-          await this.sandboxEngine.writeFile(ctx, sandbox.sandboxId, relPath, content);
+        try {
+          for (const [relPath, content] of Object.entries(script.files)) {
+            await this.sandboxEngine.writeFile(ctx, sandbox.sandboxId, relPath, content);
+          }
+
+          const execResult = await this.sandboxEngine.executeTerminal(ctx, {
+            sandboxId: sandbox.sandboxId,
+            command: script.entryCommand,
+            timeoutMs: 30_000,
+            approvalToken: input.sandboxApprovalToken,
+          });
+
+          const execSucceeded =
+            execResult.status !== 'failed' &&
+            execResult.status !== 'timed_out' &&
+            execResult.status !== 'cancelled' &&
+            (execResult.exitCode === 0 || (execResult.exitCode === null && execResult.status === 'completed'));
+          if (!execSucceeded) {
+            executionStatus = 'failed';
+            executionError =
+              execResult.stderr?.trim() ||
+              `Sandbox execution ended with status '${execResult.status}' (exitCode=${String(execResult.exitCode)}).`;
+          }
+
+          output = {
+            sandboxId: sandbox.sandboxId,
+            exitCode: execResult.exitCode,
+            stdout: execResult.stdout,
+            stderr: execResult.stderr,
+            status: execResult.status,
+          };
+        } finally {
+          await this.sandboxEngine.cleanupSandbox(ctx, sandboxId).catch(() => {});
         }
-
-        const execResult = await this.sandboxEngine.executeTerminal(ctx, {
-          sandboxId: sandbox.sandboxId,
-          command: script.entryCommand,
-          timeoutMs: 30_000,
-          approvalToken: input.sandboxApprovalToken,
-        });
-
-        output = {
-          sandboxId: sandbox.sandboxId,
-          exitCode: execResult.exitCode,
-          stdout: execResult.stdout,
-          stderr: execResult.stderr,
-          status: execResult.status,
-        };
       } else {
         output = {
           mode: skill.executionType,
@@ -881,10 +906,11 @@ export class SkillsEcosystemEngine {
         skillId: skill.skillId,
         skillVersion: skill.version,
         executionType: skill.executionType,
-        status: 'succeeded',
+        status: executionStatus,
         inputSummary: input.taskInput.slice(0, 300),
         output,
         sandboxId,
+        ...(executionError ? { error: executionError } : {}),
         startedAt,
         completedAt: new Date(completedMs).toISOString(),
         durationMs: Math.max(0, completedMs - startedMs),
@@ -898,7 +924,7 @@ export class SkillsEcosystemEngine {
           action: 'skill_execute',
           category: 'skill_execution',
           resourceId: executionId,
-          status: 'succeeded',
+          status: executionStatus,
           details: { skillId: skill.skillId, version: skill.version, executionType: skill.executionType, sandboxId },
         },
         this.auditStore,
@@ -915,6 +941,7 @@ export class SkillsEcosystemEngine {
         executionType: skill.executionType,
         status: err instanceof SkillsEngineError && err.code === 'APPROVAL_REQUIRED' ? 'denied' : 'failed',
         inputSummary: input.taskInput.slice(0, 300),
+        ...(sandboxId ? { sandboxId } : {}),
         error: err instanceof Error ? err.message : 'Skill execution failed.',
         startedAt,
         completedAt: new Date(completedMs).toISOString(),

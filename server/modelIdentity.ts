@@ -76,6 +76,9 @@ export function inferCanonicalProvider(
     return hint && hint !== 'unavailable' ? hint : 'unavailable';
   }
 
+  if (normalized.startsWith('openrouter/')) {
+    return 'openrouter';
+  }
   if (
     normalized.startsWith('google/') ||
     normalized.includes('gemini') ||
@@ -96,9 +99,6 @@ export function inferCanonicalProvider(
     /^o[134](-|$)/.test(normalized)
   ) {
     return 'openai';
-  }
-  if (normalized.startsWith('openrouter/')) {
-    return 'openrouter';
   }
 
   if (hint && hint !== 'unavailable') {
@@ -206,6 +206,15 @@ export function resolveRequestedModelRoute(
     };
   }
 
+  if (lower.startsWith('openrouter/')) {
+    return {
+      requestedRaw: raw,
+      targetProvider: 'openrouter',
+      targetModelId: raw,
+      isAutoSelected: false,
+    };
+  }
+
   if (lower.startsWith('anthropic/') || lower.includes('claude')) {
     const cleanId = raw.replace(/^anthropic\//i, '');
     const mappedClaude =
@@ -230,15 +239,6 @@ export function resolveRequestedModelRoute(
       requestedRaw: raw,
       targetProvider: 'openai',
       targetModelId: raw.replace(/^openai\//i, ''),
-      isAutoSelected: false,
-    };
-  }
-
-  if (lower.startsWith('openrouter/')) {
-    return {
-      requestedRaw: raw,
-      targetProvider: 'openrouter',
-      targetModelId: raw,
       isAutoSelected: false,
     };
   }
@@ -656,10 +656,26 @@ export function createLeadingIntroStreamFilter(
       if (!checkedLeadingThink) {
         thinkPrefixBuffer += chunk;
         const trimmed = thinkPrefixBuffer.replace(/^\s+/, '');
-        if (!trimmed) return '';
+        if (!trimmed) {
+          if (thinkPrefixBuffer.length >= MAX_BUFFER_CHARS) {
+            checkedLeadingThink = true;
+            passthrough = true;
+            const out = thinkPrefixBuffer;
+            thinkPrefixBuffer = '';
+            return out;
+          }
+          return '';
+        }
         const lower = trimmed.toLowerCase();
         if (!insideLeadingThink) {
           if ('<think>'.startsWith(lower)) {
+            if (thinkPrefixBuffer.length >= MAX_BUFFER_CHARS) {
+              checkedLeadingThink = true;
+              passthrough = true;
+              const out = thinkPrefixBuffer;
+              thinkPrefixBuffer = '';
+              return out;
+            }
             return '';
           }
           if (lower.startsWith('<think>')) {
@@ -674,6 +690,14 @@ export function createLeadingIntroStreamFilter(
         if (insideLeadingThink) {
           const closeIdx = thinkPrefixBuffer.toLowerCase().indexOf('</think>');
           if (closeIdx === -1) {
+            if (thinkPrefixBuffer.length >= MAX_BUFFER_CHARS) {
+              const out = thinkPrefixBuffer;
+              thinkPrefixBuffer = '';
+              insideLeadingThink = false;
+              checkedLeadingThink = true;
+              passthrough = true;
+              return out;
+            }
             return '';
           }
           const endOfThink = closeIdx + '</think>'.length;

@@ -186,10 +186,15 @@ export class HttpRuntimeSandboxProvider implements SandboxProviderAdapter {
   }
 
   public async destroySandbox(providerSandboxId: string): Promise<void> {
-    await this.requestJson(`/sandboxes/${encodeURIComponent(providerSandboxId)}`, {
-      method: 'DELETE',
-      timeoutMs: 10_000,
-    });
+    try {
+      await this.requestJson(`/sandboxes/${encodeURIComponent(providerSandboxId)}`, {
+        method: 'DELETE',
+        timeoutMs: 10_000,
+      });
+    } catch (err: any) {
+      if (err instanceof SandboxProviderError && err.statusCode === 404) return;
+      throw err;
+    }
   }
 
   public async executeCommand(input: ProviderCommandInput): Promise<ProviderCommandResult> {
@@ -216,7 +221,7 @@ export class HttpRuntimeSandboxProvider implements SandboxProviderAdapter {
 
     const stdout = typeof data.stdout === 'string' ? data.stdout : '';
     const stderr = typeof data.stderr === 'string' ? data.stderr : '';
-    const exitCode = typeof data.exitCode === 'number' ? data.exitCode : input.background ? null : 0;
+    const exitCode = typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : null;
 
     if (input.onEvent) {
       if (Array.isArray(data.chunks) && data.chunks.length > 0) {
@@ -254,7 +259,7 @@ export class HttpRuntimeSandboxProvider implements SandboxProviderAdapter {
           ? 'cancelled'
           : data.timedOut
             ? 'timed_out'
-            : exitCode === 0 || exitCode === null
+            : exitCode === 0 || (input.background && exitCode === null)
               ? 'completed'
               : 'failed',
         timestamp: new Date().toISOString(),

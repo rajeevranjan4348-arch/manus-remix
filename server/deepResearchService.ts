@@ -159,14 +159,29 @@ export function buildFallbackSubQuestions(query: string, year: number): string[]
 }
 
 export function countVerifiedInlineCitations(markdown: string): number {
-  const matches = markdown.match(/\[[^\]]+\]\((https?:\/\/[^\s)]+)\)/g);
-  if (!matches) return 0;
   const uniqueLinks = new Set<string>();
-  for (const match of matches) {
-    const urlMatch = match.match(/\((https?:\/\/[^\s)]+)\)$/);
-    const url = urlMatch?.[1];
-    if (url && isSafeExternalUrl(url)) {
-      uniqueLinks.add(normalizeSourceUrlKey(url));
+  const linkStartRegex = /\[[^\]]+\]\((https?:\/\/)/g;
+  let match: RegExpExecArray | null;
+  while ((match = linkStartRegex.exec(markdown)) !== null) {
+    const urlStart = match.index + match[0].length - match[1].length;
+    let depth = 0;
+    let end = urlStart;
+    while (end < markdown.length) {
+      const ch = markdown[end];
+      if (/\s/.test(ch)) break;
+      if (ch === '(') {
+        depth += 1;
+      } else if (ch === ')') {
+        if (depth === 0) break;
+        depth -= 1;
+      }
+      end += 1;
+    }
+    if (markdown[end] === ')' && depth === 0) {
+      const url = markdown.slice(urlStart, end);
+      if (url && isSafeExternalUrl(url)) {
+        uniqueLinks.add(normalizeSourceUrlKey(url));
+      }
     }
   }
   return uniqueLinks.size;
@@ -436,8 +451,9 @@ export async function executeDeepResearchCapability(
       });
     }
 
-    // Append clickable references section if not already appended
-    const hasSourcesHeading = /#{2,3}\s*(?:Sources|References)/i.test(synthesizedBody);
+    // Append clickable references section if not already appended outside fenced code blocks
+    const bodyWithoutFences = synthesizedBody.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, '');
+    const hasSourcesHeading = /^#{2,3}\s*(?:Sources|References)\s*$/im.test(bodyWithoutFences);
     const citationsSection =
       !hasSourcesHeading && combinedSources.length > 0
         ? '\n\n' +

@@ -66,13 +66,14 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
 
   const images: ServerVisualImage[] = [];
   const seen = new Set<string>();
+  let activeProfile = entityProfile;
 
   const addVerified = (
     img: Omit<ServerVisualImage, 'sourceVerified' | 'relevanceScore'>
   ) => {
     if (!isValidPhotoUrl(img.url) || !isValidPhotoUrl(img.thumbnailUrl)) return;
     if (img.width && img.height && (img.width < 120 || img.height < 120)) return;
-    const score = scoreImageRelevanceToEntity(img, entityProfile);
+    const score = scoreImageRelevanceToEntity(img, activeProfile);
     if (score < MIN_IMAGE_RELEVANCE_SCORE) return;
     const key = canonicalImageKey(img.url);
     if (seen.has(key)) return;
@@ -121,7 +122,6 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
           .filter(Boolean)
       );
 
-      let activeProfile = entityProfile;
       if (entityProfile.isRelationalLookup && pages.length > 0) {
         const strippedBase = normalizePageKey(
           entityProfile.canonicalName.replace(/\b(wife|husband|spouse|mother|father|son|daughter)\b/gi, '')
@@ -188,8 +188,8 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
         if (thumbUrl && isValidPhotoUrl(thumbUrl)) {
           const verifiedSource = resolveVerifiedImageSource(probeImg.sourceUrl, probeImg.sourceName);
           const key = canonicalImageKey(thumbUrl);
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
+          if (!seen.has(key)) {
+            seen.add(key);
             images.push({
               ...probeImg,
               url: thumbUrl,
@@ -244,15 +244,15 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
               caption: (captionText || itemTitle).slice(0, 140),
               sourceUrl: sourceMeta.sourceUrl,
               sourceName: sourceMeta.sourceName,
-              subject: subjectLabel,
-              franchise: entityProfile.franchise,
+              subject: activeProfile.displayName || subjectLabel,
+              franchise: activeProfile.franchise,
             };
 
             const minMediaScore =
-              entityProfile.category === 'person' || entityProfile.category === 'character'
+              activeProfile.category === 'person' || activeProfile.category === 'character'
                 ? 78
                 : MIN_IMAGE_RELEVANCE_SCORE;
-            if (scoreImageRelevanceToEntity(mediaCandidate, entityProfile) < minMediaScore) {
+            if (scoreImageRelevanceToEntity(mediaCandidate, activeProfile) < minMediaScore) {
               continue;
             }
 
@@ -262,7 +262,11 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    if ((err as any)?.name !== 'AbortError') {
+      console.warn('[VisualSearch] Wikipedia lookup failed:', err instanceof Error ? err.message : err);
+    }
+  }
 
   if (images.length < 3) {
     try {
@@ -305,15 +309,19 @@ async function queryWikipediaAndCommonsForVerifiedEntity(
             caption: (rawDesc || cleanTitle).slice(0, 140),
             sourceUrl: descUrl,
             sourceName: descUrl ? 'Wikimedia Commons' : '',
-            subject: subjectLabel,
-            franchise: entityProfile.franchise,
+            subject: activeProfile.displayName || subjectLabel,
+            franchise: activeProfile.franchise,
             width: info?.thumbwidth || info?.width,
             height: info?.thumbheight || info?.height,
           });
           if (images.length >= 3) break;
         }
       }
-    } catch {}
+    } catch (err) {
+      if ((err as any)?.name !== 'AbortError') {
+        console.warn('[VisualSearch] Wikimedia Commons lookup failed:', err instanceof Error ? err.message : err);
+      }
+    }
   }
 
   return images.sort((a, b) => b.relevanceScore - a.relevanceScore);
@@ -379,7 +387,7 @@ export async function searchVerifiedEntityImages(
 
   if (queries.length === 0) return [];
 
-  const cacheKey = `${entityProfile.canonicalName.toLowerCase()}::${(entityProfile.franchise || '').toLowerCase()}::${queries.join('|').toLowerCase()}::${Boolean(params.isComparison)}`;
+  const cacheKey = `${entityProfile.canonicalName.toLowerCase()}::${(entityProfile.franchise || '').toLowerCase()}::${(params.category || 'person').toLowerCase()}::${subjects.map((s) => s.toLowerCase()).join('|')}::${queries.join('|').toLowerCase()}::${Boolean(params.isComparison)}::${limit}`;
   const cachedEntry = serverVisualCache.get(cacheKey);
   if (cachedEntry && Date.now() - cachedEntry.timestamp < SERVER_CACHE_TTL_MS) {
     return cachedEntry.images.slice(0, limit);

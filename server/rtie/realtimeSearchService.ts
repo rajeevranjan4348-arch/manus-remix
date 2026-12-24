@@ -156,15 +156,18 @@ export async function fetchSoftwarePackageAdapter(
       return [];
     }
 
-    // Default: npm registry
-    const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(cleanPkg)}/latest`, {
+    // Default: npm registry (fetch package metadata so scoped packages like @scope/pkg work)
+    const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(cleanPkg)}`, {
       signal: activeSignal,
     });
     if (res.ok) {
       const data: any = await res.json();
-      const version = String(data?.version || '');
-      const description = String(data?.description || '');
-      const homepage = typeof data?.homepage === 'string' && /^https?:\/\//i.test(data.homepage) ? data.homepage : '';
+      const latestTag = String(data?.['dist-tags']?.latest || '');
+      const latest = (latestTag && data?.versions?.[latestTag]) || data;
+      const version = String(latest?.version || latestTag || '');
+      const description = String(latest?.description || data?.description || '');
+      const homepageRaw = latest?.homepage ?? data?.homepage;
+      const homepage = typeof homepageRaw === 'string' && /^https?:\/\//i.test(homepageRaw) ? homepageRaw : '';
       const results: RawSearchResult[] = [
         {
           title: `${cleanPkg} v${version} — Official npm Registry`,
