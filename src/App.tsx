@@ -1,5 +1,6 @@
 import React, { useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import { toast } from 'sonner';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
@@ -925,21 +926,23 @@ export default function App() {
       title="Application Error"
       description="The app could not render this view. Your account and saved conversations have not been reset. Reload to try again."
     >
-      <ThemeProvider>
-        <FirebaseProvider>
-          <BlinkProvider
-            projectId={PROJECT_ID}
-            publishableKey={PUBLISHABLE_KEY}
-          >
-            <BlinkAuthProvider>
-              <BrowserRouter>
-                <AppContent />
-                <Toaster />
-              </BrowserRouter>
-            </BlinkAuthProvider>
-          </BlinkProvider>
-        </FirebaseProvider>
-      </ThemeProvider>
+      <MotionConfig reducedMotion="user">
+        <ThemeProvider>
+          <FirebaseProvider>
+            <BlinkProvider
+              projectId={PROJECT_ID}
+              publishableKey={PUBLISHABLE_KEY}
+            >
+              <BlinkAuthProvider>
+                <BrowserRouter>
+                  <AppContent />
+                  <Toaster />
+                </BrowserRouter>
+              </BlinkAuthProvider>
+            </BlinkProvider>
+          </FirebaseProvider>
+        </ThemeProvider>
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

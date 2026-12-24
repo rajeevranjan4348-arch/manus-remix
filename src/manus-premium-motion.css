@@ -9,10 +9,31 @@
   --manus-premium-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --manus-premium-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --manus-premium-soft: cubic-bezier(0.33, 1, 0.68, 1);
+
+  /* Motion-graphics choreography tokens (compositor-only, zero layout shift) */
+  --manus-mg-dur-micro: 120ms;
+  --manus-mg-dur-snappy: 180ms;
+  --manus-mg-dur-smooth: 260ms;
+  --manus-mg-dur-enter: 300ms;
+  --manus-mg-dur-exit: 150ms;
+  --manus-mg-ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --manus-mg-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --manus-mg-ease-spring: cubic-bezier(0.22, 1.24, 0.36, 1);
+  --manus-mg-ease-spring-soft: cubic-bezier(0.22, 1.1, 0.36, 1);
+}
+
+/* Pause continuous ambient animations when the tab is hidden to save GPU/battery */
+html[data-page-hidden="true"] [class*="animate-"],
+html[data-page-hidden="true"] [data-premium-enter],
+html[data-page-hidden="true"] .manus-transition-enter,
+html[data-page-hidden="true"] .manus-input-container,
+html[data-page-hidden="true"] .manus-input-container::before,
+html[data-page-hidden="true"] .manus-input-container::after {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Cards, menus, dialogs — shadow/color only */
+  /* Cards, menus, dialogs — shadow/color/opacity/transform only */
   :where(
     .rounded-xl,
     .rounded-2xl,
@@ -59,9 +80,10 @@
   [data-testid="chat-composer"],
   .chat-composer {
     transition:
-      box-shadow var(--manus-premium-slow) var(--manus-premium-ease-out),
+      box-shadow var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo),
       border-color var(--manus-premium-base) var(--manus-premium-ease),
-      background-color var(--manus-premium-base) var(--manus-premium-ease);
+      background-color var(--manus-premium-base) var(--manus-premium-ease),
+      transform var(--manus-mg-dur-snappy) var(--manus-mg-ease-expo);
   }
 
   img,
@@ -73,7 +95,168 @@
     transition:
       background-color var(--manus-premium-base) var(--manus-premium-ease),
       color var(--manus-premium-fast) var(--manus-premium-ease),
-      box-shadow var(--manus-premium-base) var(--manus-premium-ease);
+      box-shadow var(--manus-premium-base) var(--manus-premium-ease),
+      transform var(--manus-mg-dur-micro) var(--manus-mg-ease-expo);
+  }
+
+  [role="tab"]:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  /* Smooth tabpanel content cross-fade + gentle lift */
+  [role="tabpanel"][data-state="active"] {
+    animation: manus-mg-panel-enter var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo) both;
+  }
+
+  /* Switch thumb — damped spring slide + width-agnostic tactile press */
+  [role="switch"] {
+    transition:
+      background-color var(--manus-mg-dur-snappy) var(--manus-mg-ease-expo),
+      border-color var(--manus-mg-dur-snappy) var(--manus-mg-ease-expo),
+      box-shadow var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo),
+      transform var(--manus-mg-dur-micro) var(--manus-mg-ease-spring);
+  }
+
+  [role="switch"]:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+
+  [role="switch"] > span {
+    transition:
+      transform var(--manus-mg-dur-smooth) var(--manus-mg-ease-spring),
+      box-shadow var(--manus-mg-dur-snappy) var(--manus-mg-ease-expo);
+  }
+
+  /* Checkbox — crisp spring pop & icon reveal */
+  [role="checkbox"] {
+    transition:
+      background-color var(--manus-mg-dur-micro) var(--manus-mg-ease-expo),
+      border-color var(--manus-mg-dur-micro) var(--manus-mg-ease-expo),
+      box-shadow var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo),
+      transform var(--manus-mg-dur-micro) var(--manus-mg-ease-spring);
+  }
+
+  [role="checkbox"]:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+
+  [role="checkbox"][data-state="checked"] > span,
+  [role="checkbox"][data-state="checked"] svg {
+    animation: manus-mg-check-pop var(--manus-mg-dur-snappy) var(--manus-mg-ease-spring) both;
+  }
+
+  /* Radio button dot — damped scale-in */
+  [role="radio"] {
+    transition:
+      border-color var(--manus-mg-dur-micro) var(--manus-mg-ease-expo),
+      box-shadow var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo),
+      transform var(--manus-mg-dur-micro) var(--manus-mg-ease-spring);
+  }
+
+  [role="radio"][data-state="checked"] > span {
+    animation: manus-mg-radio-pop var(--manus-mg-dur-snappy) var(--manus-mg-ease-spring) both;
+  }
+
+  /* Progress bars — fluid deceleration glide */
+  [role="progressbar"] > div {
+    transition: transform 340ms var(--manus-mg-ease-expo);
+    will-change: transform;
+  }
+
+  /* Accordion chevron + panel reveal */
+  [data-radix-accordion-trigger] svg,
+  [data-orientation="vertical"] > h3 > button > svg {
+    transition: transform var(--manus-mg-dur-smooth) var(--manus-mg-ease-spring-soft);
+  }
+
+  [data-state="open"][role="region"] {
+    animation: manus-mg-region-in var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo) both;
+  }
+
+  /* Radix menus, popovers, selects, tooltips, context menus, hover cards — spring timing without overriding positioning */
+  [data-radix-menu-content],
+  [data-radix-dropdown-menu-content],
+  [data-radix-popover-content],
+  [data-radix-select-content],
+  [data-radix-context-menu-content],
+  [data-radix-hover-card-content],
+  [data-radix-tooltip-content] {
+    transition:
+      opacity var(--manus-premium-base) var(--manus-premium-ease-out),
+      transform var(--manus-premium-base) var(--manus-premium-ease-out),
+      box-shadow var(--manus-premium-slow) var(--manus-premium-ease);
+  }
+
+  :where(
+    [data-radix-menu-content],
+    [data-radix-dropdown-menu-content],
+    [data-radix-popover-content],
+    [data-radix-select-content],
+    [data-radix-context-menu-content],
+    [data-radix-hover-card-content],
+    [data-radix-tooltip-content]
+  )[data-state="open"] {
+    animation-duration: var(--manus-mg-dur-snappy);
+    animation-timing-function: var(--manus-mg-ease-spring-soft);
+  }
+
+  :where(
+    [data-radix-menu-content],
+    [data-radix-dropdown-menu-content],
+    [data-radix-popover-content],
+    [data-radix-select-content],
+    [data-radix-context-menu-content],
+    [data-radix-hover-card-content],
+    [data-radix-tooltip-content]
+  )[data-state="closed"] {
+    animation-duration: var(--manus-mg-dur-exit);
+    animation-timing-function: var(--manus-mg-ease-exit);
+  }
+
+  /* Dialog / modal backdrop fade smoothness */
+  [data-radix-dialog-overlay][data-state="open"] {
+    animation-duration: var(--manus-mg-dur-snappy);
+    animation-timing-function: var(--manus-mg-ease-expo);
+  }
+
+  [data-radix-dialog-overlay][data-state="closed"] {
+    animation-duration: var(--manus-mg-dur-exit);
+    animation-timing-function: var(--manus-mg-ease-exit);
+  }
+
+  /* Menu/listbox item highlight glide */
+  :where([role="menuitem"], [role="option"], [role="menuitemcheckbox"], [role="menuitemradio"]) {
+    transition:
+      background-color var(--manus-mg-dur-micro) var(--manus-mg-ease-expo),
+      color var(--manus-mg-dur-micro) var(--manus-mg-ease-expo),
+      transform var(--manus-mg-dur-micro) var(--manus-mg-ease-expo);
+  }
+
+  /* Sonner toasts — fluid spring slide & settle (preserves theme colors & position) */
+  [data-sonner-toast] {
+    transition-timing-function: var(--manus-mg-ease-expo) !important;
+    transition-duration: 280ms !important;
+  }
+
+  /* Subtle liquid-shimmer motion graphic for Skeleton placeholders (zero color/layout change) */
+  div.animate-pulse.rounded-md.bg-primary\/10 {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.22) 50%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    animation: manus-mg-skeleton-shimmer 1.6s var(--manus-premium-soft) infinite;
+  }
+
+  .dark div.animate-pulse.rounded-md.bg-primary\/10 {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.08) 50%,
+      transparent 100%
+    );
   }
 
   .chat-typing-status,
@@ -95,6 +278,15 @@
     animation: manus-premium-view-rise var(--manus-premium-slow) var(--manus-premium-ease-out) both;
   }
 
+  [data-premium-enter="wipe"] {
+    animation: manus-mg-wipe-in var(--manus-mg-dur-enter) var(--manus-mg-ease-expo) both;
+  }
+
+  /* Existing route enter class — refined silky rise + fade */
+  .manus-transition-enter {
+    animation: manus-mg-route-enter var(--manus-mg-dur-smooth) var(--manus-mg-ease-expo) both;
+  }
+
   @keyframes manus-premium-view-enter {
     from { opacity: 0; }
     to { opacity: 1; }
@@ -111,21 +303,85 @@
     }
   }
 
-  /* Slightly softer open for Radix menus/popovers when not already spring-driven */
-  [data-radix-menu-content],
-  [data-radix-dropdown-menu-content],
-  [data-radix-popover-content],
-  [data-radix-select-content] {
-    transition:
-      opacity var(--manus-premium-base) var(--manus-premium-ease-out),
-      transform var(--manus-premium-base) var(--manus-premium-ease-out),
-      box-shadow var(--manus-premium-slow) var(--manus-premium-ease);
+  @keyframes manus-mg-route-enter {
+    from {
+      opacity: 0.01;
+      transform: translate3d(0, 6px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
   }
 
-  /* Existing route enter class — extend duration slightly for premium feel */
-  .manus-transition-enter {
-    animation-duration: var(--manus-premium-slow);
-    animation-timing-function: var(--manus-premium-ease-out);
+  @keyframes manus-mg-panel-enter {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes manus-mg-region-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, -3px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes manus-mg-check-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.55);
+    }
+    65% {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes manus-mg-radio-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes manus-mg-skeleton-shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  @keyframes manus-mg-wipe-in {
+    from {
+      opacity: 0;
+      clip-path: inset(0 0 12% 0);
+      transform: translate3d(0, 6px, 0);
+    }
+    to {
+      opacity: 1;
+      clip-path: inset(0 0 0 0);
+      transform: translate3d(0, 0, 0);
+    }
   }
 }
 
@@ -137,13 +393,27 @@
     [data-slot="card"],
     [role="menu"],
     [role="dialog"],
+    [role="switch"],
+    [role="switch"] > span,
+    [role="checkbox"],
+    [role="checkbox"] > span,
+    [role="checkbox"] svg,
+    [role="radio"],
+    [role="radio"] > span,
+    [role="tab"],
+    [role="tabpanel"],
+    [role="progressbar"] > div,
+    [role="menuitem"],
+    [role="option"],
+    [data-sonner-toast],
     input,
     textarea,
     select,
     header,
     .manus-input-container,
     img,
-    video
+    video,
+    div.animate-pulse.rounded-md.bg-primary\/10
   ) {
     transition: none !important;
     animation: none !important;
@@ -151,26 +421,47 @@
 
   [data-premium-enter],
   .premium-view-enter,
-  .premium-view-rise {
+  .premium-view-rise,
+  .manus-transition-enter {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
+    clip-path: none !important;
   }
 }
 
+/* Saver mode trims continuous shimmer while keeping crisp micro-transitions */
+[data-perf-mode="saver"] div.animate-pulse.rounded-md.bg-primary\/10 {
+  background-image: none !important;
+  animation-duration: 2.2s !important;
+}
+
+/* Ultra-lite (2GB RAM Android target): disable animations, shimmers, and expensive transitions */
 [data-perf-mode="ultra-lite"] :where(
   .rounded-xl,
   .rounded-2xl,
   [data-slot="card"],
+  [role="switch"],
+  [role="switch"] > span,
+  [role="checkbox"],
+  [role="radio"],
+  [role="tabpanel"],
+  [role="progressbar"] > div,
+  [data-sonner-toast],
   header,
-  .manus-input-container
+  .manus-input-container,
+  div.animate-pulse.rounded-md.bg-primary\/10
 ) {
   transition-duration: 1ms !important;
   animation: none !important;
+  background-image: none !important;
+  will-change: auto !important;
 }
 
 [data-perf-mode="ultra-lite"] [data-premium-enter],
 [data-perf-mode="ultra-lite"] .premium-view-enter,
-[data-perf-mode="ultra-lite"] .premium-view-rise {
+[data-perf-mode="ultra-lite"] .premium-view-rise,
+[data-perf-mode="ultra-lite"] .manus-transition-enter {
   animation: none !important;
+  clip-path: none !important;
 }
