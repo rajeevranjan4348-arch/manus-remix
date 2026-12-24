@@ -8,6 +8,7 @@
  * 3. Ephemeral in-memory fallback (explicitly tagged 'ephemeral-dev' for local dev & unit tests)
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PermissionChallenge } from '../permissionsGateway';
@@ -19,6 +20,20 @@ import type {
 } from './types';
 
 export type PersistenceMode = 'upstash-redis' | 'firestore-rest' | 'hybrid' | 'ephemeral-dev';
+
+export class DurableStoreAccessError extends Error {
+  public readonly code = 'FORBIDDEN';
+  public readonly statusCode = 403;
+
+  constructor(message = 'Access denied: resource belongs to another user.') {
+    super(message);
+    this.name = 'DurableStoreAccessError';
+  }
+}
+
+function hashIdempotencyKey(key: string): string {
+  return `k_${crypto.createHash('sha256').update(key).digest('hex')}`;
+}
 
 export interface DurableRequestContext {
   userId: string;
@@ -279,6 +294,26 @@ export class FirestoreUserRestStore {
       return [];
     }
   }
+
+  public async delete(
+    ctx: DurableRequestContext,
+    collection: string,
+    docId: string,
+  ): Promise<boolean> {
+    if (!ctx.authToken || !ctx.userId) return false;
+    try {
+      const res = await fetch(this.docUrl(ctx.userId, collection, docId), {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${ctx.authToken}`,
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      return res.ok || res.status === 404;
+    } catch {
+      return false;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -384,9 +419,13 @@ export class InMemoryDurableStore implements DurableExecutionStore {
     }
   }
 
-  public async getSandbox(_ctx: DurableRequestContext, sandboxId: string): Promise<SandboxWorkspaceRecord | null> {
+  public async getSandbox(ctx: DurableRequestContext, sandboxId: string): Promise<SandboxWorkspaceRecord | null> {
     const found = this.sandboxes.get(sandboxId);
-    return found ? structuredClone(found) : null;
+    if (!found) return null;
+    if (found.userId !== ctx.userId) {
+      throw new DurableStoreAccessError('Access denied: you do not own this sandbox workspace.');
+    }
+    return structuredClone(found);
   }
 
   public async listSandboxes(ctx: DurableRequestContext): Promise<SandboxWorkspaceRecord[]> {
@@ -406,9 +445,10 @@ export class InMemoryDurableStore implements DurableExecutionStore {
     this.executions.set(record.executionId, structuredClone(record));
   }
 
-  public async getExecution(_ctx: DurableRequestContext, executionId: string): Promise<TerminalExecutionRecord | null> {
+  public async getExecution(ctx: DurableRequestContext, executionId: string): Promise<TerminalExecutionRecord | null> {
     const found = this.executions.get(executionId);
-    return found ? structuredClone(found) : null;
+    if (!found || found.userId !== ctx.userId) return null;
+    return structuredClone(found);
   }
 
   public async listExecutions(ctx: DurableRequestContext, sandboxId?: string): Promise<TerminalExecutionRecord[]> {
@@ -421,9 +461,13 @@ export class InMemoryDurableStore implements DurableExecutionStore {
     this.browserSessions.set(record.sessionId, structuredClone(record));
   }
 
-  public async getBrowserSession(_ctx: DurableRequestContext, sessionId: string): Promise<BrowserSessionRecord | null> {
+  public async getBrowserSession(ctx: DurableRequestContext, sessionId: string): Promise<BrowserSessionRecord | null> {
     const found = this.browserSessions.get(sessionId);
-    return found ? structuredClone(found) : null;
+    if (!found) return null;
+    if (found.userId !== ctx.userId) {
+      throw new DurableStoreAccessError('Access denied: you do not own this browser session.');
+    }
+    return structuredClone(found);
   }
 
   public async listBrowserSessions(ctx: DurableRequestContext): Promise<BrowserSessionRecord[]> {
@@ -439,16 +483,18 @@ export class InMemoryDurableStore implements DurableExecutionStore {
     }
   }
 
-  public async getApproval(_ctx: DurableRequestContext, challengeId: string): Promise<PermissionChallenge | null> {
+  public async getApproval(ctx: DurableRequestContext, challengeId: string): Promise<PermissionChallenge | null> {
     const found = this.approvals.get(challengeId);
-    return found ? structuredClone(found) : null;
+    if (!found || found.userId !== ctx.userId) return null;
+    return structuredClone(found);
   }
 
-  public async findApprovalByToken(_ctx: DurableRequestContext, token: string): Promise<PermissionChallenge | null> {
+  public async findApprovalByToken(ctx: DurableRequestContext, token: string): Promise<PermissionChallenge | null> {
     const challengeId = this.approvalByToken.get(token);
     if (!challengeId) return null;
     const found = this.approvals.get(challengeId);
-    return found ? structuredClone(found) : null;
+    if (!found || found.userId !== ctx.userId) return null;
+    return structuredClone(found);
   }
 
   public async appendAudit(_ctx: DurableRequestContext, entry: EngineActionAuditEntry): Promise<void> {
@@ -470,7 +516,8 @@ export class InMemoryDurableStore implements DurableExecutionStore {
     ctx: DurableRequestContext,
     key: string,
   ): Promise<IdempotencyRecord<T> | null> {
-    const composite = `${ctx.userId}:${key}`;
+    const safeKey = hashIdempotencyKey(key);
+    const composite = `${ctx.userId}:${safeKey}`;
     const entry = this.idempotency.get(composite);
     if (!entry) return null;
     if (Date.now() > Date.parse(entry.expiresAt)) {
@@ -486,10 +533,11 @@ export class InMemoryDurableStore implements DurableExecutionStore {
     result: T,
     ttlSec = 3600,
   ): Promise<void> {
-    const composite = `${ctx.userId}:${key}`;
+    const safeKey = hashIdempotencyKey(key);
+    const composite = `${ctx.userId}:${safeKey}`;
     const now = Date.now();
     this.idempotency.set(composite, {
-      key,
+      key: safeKey,
       userId: ctx.userId,
       result: structuredClone(result),
       createdAt: new Date(now).toISOString(),
@@ -542,11 +590,21 @@ export class CompositeDurableStore implements DurableExecutionStore {
   public async getSandbox(ctx: DurableRequestContext, sandboxId: string): Promise<SandboxWorkspaceRecord | null> {
     if (this.redis) {
       const fromRedis = await this.redis.getJson<SandboxWorkspaceRecord>(`manus:sb:${sandboxId}`);
-      if (fromRedis) return fromRedis;
+      if (fromRedis) {
+        if (fromRedis.userId !== ctx.userId) {
+          throw new DurableStoreAccessError('Access denied: you do not own this sandbox workspace.');
+        }
+        return fromRedis;
+      }
     }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.get<SandboxWorkspaceRecord>(ctx, 'sandboxes', sandboxId);
-      if (fromFs) return fromFs;
+      if (fromFs) {
+        if (fromFs.userId !== ctx.userId) {
+          throw new DurableStoreAccessError('Access denied: you do not own this sandbox workspace.');
+        }
+        return fromFs;
+      }
     }
     return this.memory.getSandbox(ctx, sandboxId);
   }
@@ -562,7 +620,7 @@ export class CompositeDurableStore implements DurableExecutionStore {
     }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.list<SandboxWorkspaceRecord>(ctx, 'sandboxes');
-      if (fromFs.length > 0) return fromFs;
+      if (fromFs.length > 0) return fromFs.filter((s) => s.userId === ctx.userId);
     }
     return this.memory.listSandboxes(ctx);
   }
@@ -592,20 +650,33 @@ export class CompositeDurableStore implements DurableExecutionStore {
   public async getExecution(ctx: DurableRequestContext, executionId: string): Promise<TerminalExecutionRecord | null> {
     if (this.redis) {
       const fromRedis = await this.redis.getJson<TerminalExecutionRecord>(`manus:exec:${executionId}`);
-      if (fromRedis) return fromRedis;
+      if (fromRedis) return fromRedis.userId === ctx.userId ? fromRedis : null;
     }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.get<TerminalExecutionRecord>(ctx, 'executions', executionId);
-      if (fromFs) return fromFs;
+      if (fromFs) return fromFs.userId === ctx.userId ? fromFs : null;
     }
     return this.memory.getExecution(ctx, executionId);
   }
 
   public async listExecutions(ctx: DurableRequestContext, sandboxId?: string): Promise<TerminalExecutionRecord[]> {
+    if (this.redis) {
+      const ids = await this.redis.listSet(`manus:u:${ctx.userId}:executions`);
+      if (ids.length > 0) {
+        const items = await Promise.all(
+          ids.map((id) => this.redis!.getJson<TerminalExecutionRecord>(`manus:exec:${id}`)),
+        );
+        const valid = items.filter(
+          (e): e is TerminalExecutionRecord =>
+            Boolean(e && e.userId === ctx.userId && (!sandboxId || e.sandboxId === sandboxId)),
+        );
+        if (valid.length > 0) return valid;
+      }
+    }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.list<TerminalExecutionRecord>(ctx, 'executions');
       if (fromFs.length > 0) {
-        return sandboxId ? fromFs.filter((e) => e.sandboxId === sandboxId) : fromFs;
+        return fromFs.filter((e) => e.userId === ctx.userId && (!sandboxId || e.sandboxId === sandboxId));
       }
     }
     return this.memory.listExecutions(ctx, sandboxId);
@@ -625,19 +696,39 @@ export class CompositeDurableStore implements DurableExecutionStore {
   public async getBrowserSession(ctx: DurableRequestContext, sessionId: string): Promise<BrowserSessionRecord | null> {
     if (this.redis) {
       const fromRedis = await this.redis.getJson<BrowserSessionRecord>(`manus:bs:${sessionId}`);
-      if (fromRedis) return fromRedis;
+      if (fromRedis) {
+        if (fromRedis.userId !== ctx.userId) {
+          throw new DurableStoreAccessError('Access denied: you do not own this browser session.');
+        }
+        return fromRedis;
+      }
     }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.get<BrowserSessionRecord>(ctx, 'browser_sessions', sessionId);
-      if (fromFs) return fromFs;
+      if (fromFs) {
+        if (fromFs.userId !== ctx.userId) {
+          throw new DurableStoreAccessError('Access denied: you do not own this browser session.');
+        }
+        return fromFs;
+      }
     }
     return this.memory.getBrowserSession(ctx, sessionId);
   }
 
   public async listBrowserSessions(ctx: DurableRequestContext): Promise<BrowserSessionRecord[]> {
+    if (this.redis) {
+      const ids = await this.redis.listSet(`manus:u:${ctx.userId}:browser_sessions`);
+      if (ids.length > 0) {
+        const items = await Promise.all(
+          ids.map((id) => this.redis!.getJson<BrowserSessionRecord>(`manus:bs:${id}`)),
+        );
+        const valid = items.filter((s): s is BrowserSessionRecord => Boolean(s && s.userId === ctx.userId));
+        if (valid.length > 0) return valid;
+      }
+    }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.list<BrowserSessionRecord>(ctx, 'browser_sessions');
-      if (fromFs.length > 0) return fromFs;
+      if (fromFs.length > 0) return fromFs.filter((s) => s.userId === ctx.userId);
     }
     return this.memory.listBrowserSessions(ctx);
   }
@@ -658,11 +749,11 @@ export class CompositeDurableStore implements DurableExecutionStore {
   public async getApproval(ctx: DurableRequestContext, challengeId: string): Promise<PermissionChallenge | null> {
     if (this.redis) {
       const fromRedis = await this.redis.getJson<PermissionChallenge>(`manus:appr:${challengeId}`);
-      if (fromRedis) return fromRedis;
+      if (fromRedis) return fromRedis.userId === ctx.userId ? fromRedis : null;
     }
     if (this.firestore && ctx.authToken) {
       const fromFs = await this.firestore.get<PermissionChallenge>(ctx, 'approvals', challengeId);
-      if (fromFs) return fromFs;
+      if (fromFs) return fromFs.userId === ctx.userId ? fromFs : null;
     }
     return this.memory.getApproval(ctx, challengeId);
   }
@@ -672,12 +763,12 @@ export class CompositeDurableStore implements DurableExecutionStore {
       const challengeId = await this.redis.getJson<string>(`manus:appr_tok:${token}`);
       if (challengeId) {
         const challenge = await this.redis.getJson<PermissionChallenge>(`manus:appr:${challengeId}`);
-        if (challenge) return challenge;
+        if (challenge) return challenge.userId === ctx.userId ? challenge : null;
       }
     }
     if (this.firestore && ctx.authToken) {
       const list = await this.firestore.list<PermissionChallenge>(ctx, 'approvals', 100);
-      const matched = list.find((c) => c.approvalToken === token);
+      const matched = list.find((c) => c.approvalToken === token && c.userId === ctx.userId);
       if (matched) return matched;
     }
     return this.memory.findApprovalByToken(ctx, token);
@@ -711,7 +802,7 @@ export class CompositeDurableStore implements DurableExecutionStore {
     ctx: DurableRequestContext,
     key: string,
   ): Promise<IdempotencyRecord<T> | null> {
-    const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96);
+    const safeKey = hashIdempotencyKey(key);
     if (this.redis) {
       const fromRedis = await this.redis.getJson<IdempotencyRecord<T>>(`manus:idem:${ctx.userId}:${safeKey}`);
       if (fromRedis) return fromRedis;
@@ -720,7 +811,7 @@ export class CompositeDurableStore implements DurableExecutionStore {
       const fromFs = await this.firestore.get<IdempotencyRecord<T>>(ctx, 'idempotency', safeKey);
       if (fromFs && Date.now() <= Date.parse(fromFs.expiresAt)) return fromFs;
     }
-    return this.memory.getIdempotency<T>(ctx, safeKey);
+    return this.memory.getIdempotency<T>(ctx, key);
   }
 
   public async saveIdempotency<T = unknown>(
@@ -729,8 +820,8 @@ export class CompositeDurableStore implements DurableExecutionStore {
     result: T,
     ttlSec = 3600,
   ): Promise<void> {
-    const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96);
-    await this.memory.saveIdempotency(ctx, safeKey, result, ttlSec);
+    const safeKey = hashIdempotencyKey(key);
+    await this.memory.saveIdempotency(ctx, key, result, ttlSec);
     const now = Date.now();
     const record: IdempotencyRecord<T> = {
       key: safeKey,

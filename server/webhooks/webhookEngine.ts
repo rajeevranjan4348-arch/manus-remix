@@ -137,9 +137,11 @@ export class WebhookEngineError extends Error {
 }
 
 const INBOUND_COLLECTION = 'webhooks';
+const INBOUND_INDEX_COLLECTION = 'webhook_owner_index';
 const OUTBOUND_COLLECTION = 'outbound_webhooks';
 const DELIVERIES_COLLECTION = 'webhook_deliveries';
 const INBOUND_DEDUP_COLLECTION = 'webhook_dedup';
+const SYSTEM_INDEX_CTX: DurableRequestContext = { userId: '__system__' };
 
 const IS_PRODUCTION =
   process.env.NODE_ENV === 'production' ||
@@ -245,22 +247,26 @@ export function verifyInboundSignature(params: {
     if (!sigHeader) {
       return { valid: false, reason: 'Missing stripe-signature header.' };
     }
-    const parts = Object.fromEntries(
-      sigHeader.split(',').map((kv) => {
-        const [k, v] = kv.trim().split('=');
-        return [k, v];
-      }),
-    );
-    const ts = Number(parts.t);
-    const v1 = parts.v1 || '';
-    if (!Number.isFinite(ts) || !v1) {
+    let tsRaw = '';
+    const v1Signatures: string[] = [];
+    for (const kv of sigHeader.split(',')) {
+      const eqIdx = kv.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const k = kv.slice(0, eqIdx).trim();
+      const v = kv.slice(eqIdx + 1).trim();
+      if (k === 't' && !tsRaw) tsRaw = v;
+      else if (k === 'v1' && v) v1Signatures.push(v);
+    }
+    const ts = Number(tsRaw);
+    if (!/^\d+$/.test(tsRaw) || !Number.isFinite(ts) || v1Signatures.length === 0) {
       return { valid: false, reason: 'Malformed stripe-signature header.' };
     }
     if (Math.abs(nowSec - ts) > 300) {
       return { valid: false, reason: 'Stripe webhook timestamp outside 5-minute replay tolerance.' };
     }
-    const expected = crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`, 'utf8').digest('hex');
-    return timingSafeHexEquals(v1, expected)
+    const expected = crypto.createHmac('sha256', secret).update(`${tsRaw}.${rawBody}`, 'utf8').digest('hex');
+    const matched = v1Signatures.some((candidate) => timingSafeHexEquals(candidate, expected));
+    return matched
       ? { valid: true, reason: 'Stripe webhook signature verified.' }
       : { valid: false, reason: 'Invalid Stripe webhook signature.' };
   }
@@ -522,6 +528,10 @@ export class WebhookEngine {
     };
 
     await this.store.put(ctx, INBOUND_COLLECTION, webhookId, record);
+    await this.store.put(SYSTEM_INDEX_CTX, INBOUND_INDEX_COLLECTION, webhookId, {
+      webhookId,
+      userId: ctx.userId,
+    });
 
     await this.permissions.recordSecurityAuditDurable(
       ctx,
@@ -586,6 +596,7 @@ export class WebhookEngine {
     const existing = await this.store.get<InboundWebhookRecord>(ctx, INBOUND_COLLECTION, webhookId);
     if (!existing || existing.userId !== ctx.userId) return false;
     await this.store.delete(ctx, INBOUND_COLLECTION, webhookId);
+    await this.store.delete(SYSTEM_INDEX_CTX, INBOUND_INDEX_COLLECTION, webhookId);
     return true;
   }
 
@@ -606,8 +617,30 @@ export class WebhookEngine {
     eventType: string;
     reason: string;
   }> {
-    const allInbound = await this.store.listAllForSystem<InboundWebhookRecord>(INBOUND_COLLECTION, 500);
-    const trigger = allInbound.find((w) => w.webhookId === params.webhookId);
+    let trigger: InboundWebhookRecord | null = null;
+    const ownerIndex = await this.store.get<{ userId?: string }>(
+      SYSTEM_INDEX_CTX,
+      INBOUND_INDEX_COLLECTION,
+      params.webhookId,
+    );
+    if (ownerIndex?.userId) {
+      trigger = await this.store.get<InboundWebhookRecord>(
+        { userId: ownerIndex.userId },
+        INBOUND_COLLECTION,
+        params.webhookId,
+      );
+    }
+    if (!trigger && !ownerIndex?.userId) {
+      // One-time legacy fallback for webhooks created before the owner index was introduced
+      const allInbound = await this.store.listAllForSystem<InboundWebhookRecord>(INBOUND_COLLECTION, 500);
+      trigger = allInbound.find((w) => w.webhookId === params.webhookId) ?? null;
+      if (trigger) {
+        await this.store.put(SYSTEM_INDEX_CTX, INBOUND_INDEX_COLLECTION, trigger.webhookId, {
+          webhookId: trigger.webhookId,
+          userId: trigger.userId,
+        });
+      }
+    }
     if (!trigger) {
       throw new WebhookEngineError('Webhook trigger not found.', 'WEBHOOK_NOT_FOUND', 404);
     }
@@ -667,35 +700,7 @@ export class WebhookEngine {
     const ownerCtx: DurableRequestContext = { userId: trigger.userId };
     const deliveryId = `whdel_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
-    // Deduplicate repeated deliveries with the same external delivery ID
-    if (externalDeliveryId) {
-      const dedupKey = `in_${trigger.webhookId}_${crypto.createHash('sha256').update(externalDeliveryId).digest('hex').slice(0, 24)}`;
-      const seen = await this.store.get<{ taskId?: string }>(ownerCtx, INBOUND_DEDUP_COLLECTION, dedupKey);
-      if (seen) {
-        const rec: WebhookDeliveryRecord = {
-          deliveryId,
-          userId: trigger.userId,
-          direction: 'inbound',
-          webhookId: trigger.webhookId,
-          eventType,
-          status: 'deduplicated',
-          attempts: 1,
-          taskId: seen.taskId,
-          createdAt: new Date().toISOString(),
-        };
-        await this.store.put(ownerCtx, DELIVERIES_COLLECTION, deliveryId, rec);
-        return {
-          accepted: true,
-          status: 'deduplicated',
-          taskId: seen.taskId,
-          deliveryId,
-          eventType,
-          reason: `Duplicate delivery '${externalDeliveryId}' ignored.`,
-        };
-      }
-    }
-
-    // Event allowlist check
+    // Event allowlist check before reserving dedup slot
     if (trigger.allowedEvents.length > 0 && !trigger.allowedEvents.includes('*') && !trigger.allowedEvents.includes(eventType)) {
       const rec: WebhookDeliveryRecord = {
         deliveryId,
@@ -717,6 +722,47 @@ export class WebhookEngine {
       };
     }
 
+    // Atomically reserve external delivery ID via CAS to prevent duplicate task creation on concurrent deliveries
+    const dedupKey = externalDeliveryId
+      ? `in_${trigger.webhookId}_${crypto.createHash('sha256').update(externalDeliveryId).digest('hex').slice(0, 24)}`
+      : undefined;
+    if (dedupKey) {
+      const dedupCas = await this.store.compareAndSwap<{
+        taskId?: string;
+        status?: 'in_progress' | 'done';
+        createdAt: string;
+      }>(ownerCtx, INBOUND_DEDUP_COLLECTION, dedupKey, (current) => {
+        if (current) return { commit: false };
+        return {
+          commit: true,
+          next: { status: 'in_progress', createdAt: new Date().toISOString() },
+        };
+      });
+      if (!dedupCas.committed) {
+        const existingTaskId = dedupCas.value?.taskId;
+        const rec: WebhookDeliveryRecord = {
+          deliveryId,
+          userId: trigger.userId,
+          direction: 'inbound',
+          webhookId: trigger.webhookId,
+          eventType,
+          status: 'deduplicated',
+          attempts: 1,
+          taskId: existingTaskId,
+          createdAt: new Date().toISOString(),
+        };
+        await this.store.put(ownerCtx, DELIVERIES_COLLECTION, deliveryId, rec);
+        return {
+          accepted: true,
+          status: 'deduplicated',
+          taskId: existingTaskId,
+          deliveryId,
+          eventType,
+          reason: `Duplicate delivery '${externalDeliveryId}' ignored.`,
+        };
+      }
+    }
+
     const renderedTitle = renderWebhookTemplate(trigger.taskTemplate.titleTemplate, {
       event: eventType,
       provider: trigger.provider,
@@ -730,34 +776,62 @@ export class WebhookEngine {
     }).slice(0, 18_000);
 
     const idempotencyKey = externalDeliveryId ? `wh_${trigger.webhookId}_${externalDeliveryId}` : undefined;
-    const enqueued = await this.taskEngine.enqueueTask(ownerCtx, {
-      title: renderedTitle || `${trigger.name} (${eventType})`,
-      prompt: renderedPrompt,
-      type: trigger.taskTemplate.type,
-      priority: trigger.taskTemplate.priority,
-      maxAttempts: trigger.taskTemplate.maxAttempts,
-      idempotencyKey,
-      payload: {
-        webhookId: trigger.webhookId,
-        provider: trigger.provider,
-        eventType,
-        deliveryId: externalDeliveryId || deliveryId,
-        webhookPayload: payload,
-      },
-    });
-
-    if (externalDeliveryId) {
-      const dedupKey = `in_${trigger.webhookId}_${crypto.createHash('sha256').update(externalDeliveryId).digest('hex').slice(0, 24)}`;
-      await this.store.put(ownerCtx, INBOUND_DEDUP_COLLECTION, dedupKey, {
-        taskId: enqueued.task.taskId,
-        createdAt: new Date().toISOString(),
-      }, 86400 * 7);
+    let enqueued: Awaited<ReturnType<BackgroundTaskEngine['enqueueTask']>>;
+    try {
+      enqueued = await this.taskEngine.enqueueTask(ownerCtx, {
+        title: renderedTitle || `${trigger.name} (${eventType})`,
+        prompt: renderedPrompt,
+        type: trigger.taskTemplate.type,
+        priority: trigger.taskTemplate.priority,
+        maxAttempts: trigger.taskTemplate.maxAttempts,
+        idempotencyKey,
+        payload: {
+          webhookId: trigger.webhookId,
+          provider: trigger.provider,
+          eventType,
+          deliveryId: externalDeliveryId || deliveryId,
+          webhookPayload: payload,
+        },
+      });
+    } catch (err) {
+      if (dedupKey) {
+        await this.store.delete(ownerCtx, INBOUND_DEDUP_COLLECTION, dedupKey).catch(() => {});
+      }
+      throw err;
     }
 
-    trigger.triggerCount += 1;
-    trigger.lastTriggeredAt = new Date().toISOString();
-    trigger.updatedAt = trigger.lastTriggeredAt;
-    await this.store.put(ownerCtx, INBOUND_COLLECTION, trigger.webhookId, trigger);
+    if (dedupKey) {
+      await this.store.put(
+        ownerCtx,
+        INBOUND_DEDUP_COLLECTION,
+        dedupKey,
+        {
+          taskId: enqueued.task.taskId,
+          status: 'done',
+          createdAt: new Date().toISOString(),
+        },
+        86400 * 7,
+      );
+    }
+
+    const triggeredAt = new Date().toISOString();
+    await this.store.compareAndSwap<InboundWebhookRecord>(
+      ownerCtx,
+      INBOUND_COLLECTION,
+      trigger.webhookId,
+      (current) => {
+        if (!current) return { commit: false };
+        return {
+          commit: true,
+          next: {
+            ...current,
+            triggerCount: current.triggerCount + 1,
+            lastTriggeredAt: triggeredAt,
+            updatedAt: triggeredAt,
+          },
+        };
+      },
+    );
 
     const deliveryRec: WebhookDeliveryRecord = {
       deliveryId,
@@ -1005,6 +1079,7 @@ export class WebhookEngine {
             signal: AbortSignal.timeout(8000),
           });
           lastHttpStatus = res.status;
+          await res.body?.cancel().catch(() => {});
           if (res.ok) {
             succeeded = true;
             lastError = undefined;
@@ -1026,11 +1101,24 @@ export class WebhookEngine {
       }
 
       const nowIso = new Date().toISOString();
-      sub.deliveryCount += 1;
-      sub.lastDeliveredAt = nowIso;
-      sub.lastStatus = succeeded ? 'succeeded' : 'failed';
-      sub.updatedAt = nowIso;
-      await this.store.put(ctx, OUTBOUND_COLLECTION, sub.subscriptionId, sub);
+      await this.store.compareAndSwap<OutboundWebhookRecord>(
+        ctx,
+        OUTBOUND_COLLECTION,
+        sub.subscriptionId,
+        (current) => {
+          if (!current) return { commit: false };
+          return {
+            commit: true,
+            next: {
+              ...current,
+              deliveryCount: current.deliveryCount + 1,
+              lastDeliveredAt: nowIso,
+              lastStatus: succeeded ? 'succeeded' : 'failed',
+              updatedAt: nowIso,
+            },
+          };
+        },
+      );
 
       const rec: WebhookDeliveryRecord = {
         deliveryId,

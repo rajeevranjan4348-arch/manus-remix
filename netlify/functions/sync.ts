@@ -9,6 +9,7 @@
  */
 
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import {
   defaultBackgroundTaskEngine,
   type BackgroundTaskEngine,
@@ -37,8 +38,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) } });
 }
 
 function extractBearerToken(req: Request): string | undefined {
@@ -78,8 +79,15 @@ export async function handleSyncRequest(
   }
 
   const rl = await checkSharedRateLimit(`sync:${decoded.uid}`, 120, 60);
+  if (rl.unavailable) {
+    return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Live sync API temporarily unavailable.' }, 503);
+  }
   if (!rl.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for live sync API.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for live sync API.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSeconds) },
+    );
   }
 
   const ctx: DurableRequestContext = {
@@ -135,18 +143,14 @@ export async function handleSyncRequest(
     }
 
     if (req.method === 'POST' && subPath === '/ack') {
-      const raw = await req.text();
-      if (Buffer.byteLength(raw, 'utf8') > 32 * 1024) {
-        return jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Ack payload too large.' }, 413);
+      const parsed = await parseJsonBodyLimited(req, 32 * 1024);
+      if (!parsed.ok) {
+        return jsonResponse({ ok: false, code: parsed.code, error: parsed.error }, parsed.status);
       }
-      let body: Record<string, any> = {};
-      if (raw.trim()) {
-        try {
-          body = JSON.parse(raw);
-        } catch {
-          return jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Malformed JSON body.' }, 400);
-        }
+      if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+        return jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400);
       }
+      const body = parsed.value as Record<string, any>;
 
       const ids: string[] = [];
       if (typeof body.notificationId === 'string' && body.notificationId.trim()) {

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { db } from './index';
 import { conversations, messages, projects, users } from './schema';
 import { getOrCreateUser } from './users';
@@ -75,14 +75,16 @@ export async function upsertConversationInSql(params: {
 
 export async function deleteConversationInSql(uid: string, conversationId: string) {
   try {
-    await db
-      .delete(messages)
-      .where(and(eq(messages.conversationId, conversationId), eq(messages.userId, uid)));
-    const deleted = await db
-      .delete(conversations)
-      .where(and(eq(conversations.id, conversationId), eq(conversations.userId, uid)))
-      .returning();
-    return deleted.length > 0;
+    return await db.transaction(async (tx) => {
+      await tx
+        .delete(messages)
+        .where(and(eq(messages.conversationId, conversationId), eq(messages.userId, uid)));
+      const deleted = await tx
+        .delete(conversations)
+        .where(and(eq(conversations.id, conversationId), eq(conversations.userId, uid)))
+        .returning();
+      return deleted.length > 0;
+    });
   } catch (error) {
     console.error('Database query failed in deleteConversationInSql:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
@@ -109,7 +111,8 @@ export async function listConversationMessagesFromSql(uid: string, conversationI
         eq(conversations.id, conversationId),
         eq(conversations.userId, uid),
         eq(messages.userId, uid),
-      ));
+      ))
+      .orderBy(asc(messages.createdAt));
 
     return rows;
   } catch (error) {
@@ -253,11 +256,17 @@ export async function upsertProjectInSql(params: {
 
 export async function deleteProjectInSql(uid: string, projectId: string) {
   try {
-    const deleted = await db
-      .delete(projects)
-      .where(and(eq(projects.id, projectId), eq(projects.userId, uid)))
-      .returning();
-    return deleted.length > 0;
+    return await db.transaction(async (tx) => {
+      await tx
+        .update(conversations)
+        .set({ projectId: null })
+        .where(and(eq(conversations.projectId, projectId), eq(conversations.userId, uid)));
+      const deleted = await tx
+        .delete(projects)
+        .where(and(eq(projects.id, projectId), eq(projects.userId, uid)))
+        .returning();
+      return deleted.length > 0;
+    });
   } catch (error) {
     console.error('Database query failed in deleteProjectInSql:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });

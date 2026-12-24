@@ -168,65 +168,59 @@ export class BrowserbaseProvider implements BrowserProviderAdapter {
     });
   }
 
-  private async runSessionAction<T>(providerSessionId: string, action: string, payload: Record<string, unknown>): Promise<T> {
-    return this.requestJson<T>(`/sessions/${encodeURIComponent(providerSessionId)}/${action}`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
+  private unsupportedActionError(action: string): BrowserProviderError {
+    return new BrowserProviderError({
+      code: 'BROWSER_ACTION_UNSUPPORTED',
+      message: `Browserbase v1 REST API does not support direct HTTP "${action}" actions without a CDP/Playwright client connected to the session connectUrl. Configure BROWSERLESS_URL+BROWSERLESS_TOKEN or BROWSER_RUNTIME_URL+BROWSER_RUNTIME_API_KEY instead.`,
+      statusCode: 501,
+      retryable: false,
+      provider: this.id,
     });
   }
 
   public async navigate(
-    providerSessionId: string,
-    url: string,
-    options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeoutMs?: number },
+    _providerSessionId: string,
+    _url: string,
+    _options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeoutMs?: number },
   ): Promise<BrowserPageState> {
-    const state = await this.runSessionAction<BrowserPageState>(providerSessionId, 'navigate', {
-      url,
-      waitUntil: options?.waitUntil || 'domcontentloaded',
-      timeoutMs: options?.timeoutMs || 20_000,
-    });
-    return { ...state, untrustedData: true };
+    throw this.unsupportedActionError('navigate');
   }
 
-  public async inspect(providerSessionId: string, selector?: string): Promise<BrowserPageState> {
-    const state = await this.runSessionAction<BrowserPageState>(providerSessionId, 'inspect', { selector });
-    return { ...state, untrustedData: true };
+  public async inspect(_providerSessionId: string, _selector?: string): Promise<BrowserPageState> {
+    throw this.unsupportedActionError('inspect');
   }
 
-  public async click(providerSessionId: string, selector: string, timeoutMs = 15_000): Promise<ProviderBrowserActionResult> {
-    return this.runSessionAction<ProviderBrowserActionResult>(providerSessionId, 'click', { selector, timeoutMs });
+  public async click(_providerSessionId: string, _selector: string, _timeoutMs = 15_000): Promise<ProviderBrowserActionResult> {
+    throw this.unsupportedActionError('click');
   }
 
   public async fill(
-    providerSessionId: string,
-    selector: string,
-    value: string,
-    timeoutMs = 15_000,
+    _providerSessionId: string,
+    _selector: string,
+    _value: string,
+    _timeoutMs = 15_000,
   ): Promise<ProviderBrowserActionResult> {
-    return this.runSessionAction<ProviderBrowserActionResult>(providerSessionId, 'fill', { selector, value, timeoutMs });
+    throw this.unsupportedActionError('fill');
   }
 
   public async scroll(
-    providerSessionId: string,
-    options: { direction?: 'down' | 'up'; pixels?: number; selector?: string },
+    _providerSessionId: string,
+    _options: { direction?: 'down' | 'up'; pixels?: number; selector?: string },
   ): Promise<ProviderBrowserActionResult> {
-    return this.runSessionAction<ProviderBrowserActionResult>(providerSessionId, 'scroll', options);
+    throw this.unsupportedActionError('scroll');
   }
 
   public async waitFor(
-    providerSessionId: string,
-    options: { selector?: string; urlIncludes?: string; timeoutMs?: number },
+    _providerSessionId: string,
+    _options: { selector?: string; urlIncludes?: string; timeoutMs?: number },
   ): Promise<ProviderBrowserActionResult> {
-    return this.runSessionAction<ProviderBrowserActionResult>(providerSessionId, 'wait', options);
+    throw this.unsupportedActionError('wait');
   }
 
   public async screenshot(
-    providerSessionId: string,
-    options?: { fullPage?: boolean; format?: 'png' | 'jpeg' },
+    _providerSessionId: string,
+    _options?: { fullPage?: boolean; format?: 'png' | 'jpeg' },
   ): Promise<BrowserScreenshotResult> {
-    return this.runSessionAction<BrowserScreenshotResult>(providerSessionId, 'screenshot', {
-      fullPage: Boolean(options?.fullPage),
-      format: options?.format || 'png',
-    });
+    throw this.unsupportedActionError('screenshot');
   }
 }

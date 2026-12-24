@@ -127,8 +127,8 @@ export function parseReminderIntent(
       localDate.getUTCDate(), hour, minute, timeZone,
     );
     if (new Date(dueAt).getTime() <= now.getTime()) {
-      if (dayOffset === 1 || recurrence !== "once") {
-        // Tomorrow was explicitly requested or recurrence starts on the next day.
+      if (dayOffset === 1) {
+        // Tomorrow was explicitly requested.
       } else {
         const nextDay = new Date(Date.UTC(
           localDate.getUTCFullYear(), localDate.getUTCMonth(), localDate.getUTCDate() + 1,

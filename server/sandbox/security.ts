@@ -247,29 +247,79 @@ export function isPrivateOrReservedIpv4(ip: string): boolean {
  * Checks whether an IPv6 address string is loopback, unspecified, ULA, link-local,
  * multicast, or an IPv4-mapped private address.
  */
+function parseIpv6Groups(raw: string): number[] | null {
+  const withoutZone = raw.split('%')[0];
+  const halves = withoutZone.split('::');
+  if (halves.length > 2) return null;
+
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const v4Parts = tok.split('.').map((p) => Number(p));
+        if (v4Parts.length !== 4 || v4Parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+          return null;
+        }
+        out.push((v4Parts[0] << 8) | v4Parts[1], (v4Parts[2] << 8) | v4Parts[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0]);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0]);
+  const right = parsePart(halves[1]);
+  if (!left || !right || left.length + right.length >= 8) return null;
+  const fill = new Array<number>(8 - left.length - right.length).fill(0);
+  return [...left, ...fill, ...right];
+}
+
 export function isPrivateOrReservedIpv6(rawIp: string): boolean {
   const ip = rawIp.replace(/^\[|\]$/g, '').toLowerCase();
   if (!ip) return true;
-  if (ip === '::' || ip === '::1' || ip === '0:0:0:0:0:0:0:1' || ip === '0:0:0:0:0:0:0:0') return true;
-  if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // fc00::/7 ULA
-  if (ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) return true; // fe80::/10 link-local
-  if (ip.startsWith('ff')) return true; // multicast
-  const v4Mapped = ip.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-  if (v4Mapped) {
-    return isPrivateOrReservedIpv4(v4Mapped[1]);
-  }
-  const v4HexMapped = ip.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-  if (v4HexMapped) {
-    const hi = parseInt(v4HexMapped[1], 16);
-    const lo = parseInt(v4HexMapped[2], 16);
-    const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  const g = parseIpv6Groups(ip);
+  if (!g) return true; // malformed -> fail closed
+
+  const allZeroPrefix5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+  // :: (unspecified), ::1 (loopback), ::/96 (IPv4-compatible, e.g. ::7f00:1)
+  if (allZeroPrefix5 && g[5] === 0) return true;
+  // ::ffff:0:0/96 (IPv4-mapped, compressed or expanded)
+  if (allZeroPrefix5 && g[5] === 0xffff) {
+    const ipv4 = `${(g[6] >> 8) & 255}.${g[6] & 255}.${(g[7] >> 8) & 255}.${g[7] & 255}`;
     return isPrivateOrReservedIpv4(ipv4);
   }
+  // 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64)
+  if (g[0] === 0x0064 && g[1] === 0xff9b && ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) || g[2] === 1)) {
+    return true;
+  }
+  // 100::/64 (discard-only)
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+  // 2001:db8::/32 (documentation)
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
+  // 2002::/16 (6to4)
+  if (g[0] === 0x2002) return true;
+  // fc00::/7 (ULA)
+  if ((g[0] & 0xfe00) === 0xfc00) return true;
+  // fe80::/10 (link-local)
+  if ((g[0] & 0xffc0) === 0xfe80) return true;
+  // ff00::/8 (multicast)
+  if ((g[0] & 0xff00) === 0xff00) return true;
+
   return false;
 }
 
 function isBlockedHostnameStatic(hostname: string): string | null {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
   if (!host) return 'Empty hostname is not permitted.';
 
   if (
@@ -335,16 +385,17 @@ export function validateBrowserNavigationUrl(
     return { valid: false, error: 'Embedded credentials in URLs are not permitted.' };
   }
 
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
   const blockedReason = isBlockedHostnameStatic(host);
   if (blockedReason) {
     return { valid: false, error: blockedReason };
   }
 
   if (options?.allowedHosts && options.allowedHosts.length > 0) {
-    const allowed = options.allowedHosts.some(
-      (allowedHost) => host === allowedHost.toLowerCase() || host.endsWith(`.${allowedHost.toLowerCase()}`),
-    );
+    const allowed = options.allowedHosts.some((allowedHost) => {
+      const normalized = allowedHost.toLowerCase().replace(/\.+$/, '');
+      return host === normalized || host.endsWith(`.${normalized}`);
+    });
     if (!allowed) {
       return { valid: false, error: `Host "${host}" is not in the authorized domain allowlist.` };
     }
@@ -381,6 +432,12 @@ export async function validateBrowserNavigationUrlWithDns(
 
   try {
     const records = await dns.lookup(host, { all: true, verbatim: true });
+    if (!records || records.length === 0) {
+      return {
+        valid: false,
+        error: `DNS resolution returned no records for "${host}" and navigation was blocked.`,
+      };
+    }
     for (const rec of records) {
       const blocked =
         rec.family === 6 ? isPrivateOrReservedIpv6(rec.address) : isPrivateOrReservedIpv4(rec.address);
@@ -392,8 +449,10 @@ export async function validateBrowserNavigationUrlWithDns(
       }
     }
   } catch {
-    // If DNS lookup fails in an offline test environment, fail closed only when explicitly required;
-    // real provider navigation will naturally report DNS failure without accessing host networks.
+    return {
+      valid: false,
+      error: `DNS resolution failed for "${host}" and navigation was blocked.`,
+    };
   }
 
   return staticCheck;

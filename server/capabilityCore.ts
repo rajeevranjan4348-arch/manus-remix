@@ -124,7 +124,11 @@ export function throwIfAborted(signal?: AbortSignal, capabilityLabel = 'Operatio
   }
 }
 
-export function classifyCapabilityError(err: unknown, fallbackMessage = 'AI capability request failed.'): CapabilityError {
+export function classifyCapabilityError(
+  err: unknown,
+  fallbackMessage = 'AI capability request failed.',
+  signal?: AbortSignal
+): CapabilityError {
   if (err instanceof CapabilityError) {
     return err;
   }
@@ -133,7 +137,7 @@ export function classifyCapabilityError(err: unknown, fallbackMessage = 'AI capa
   const message = String(anyErr?.message || fallbackMessage).trim() || fallbackMessage;
   const status = Number(anyErr?.status || anyErr?.statusCode || 0);
 
-  if (name === 'AbortError' || /abort|cancel/i.test(message)) {
+  if (name === 'AbortError' || signal?.aborted) {
     return new CapabilityError('Request was cancelled.', 'CANCELLED', 499, false);
   }
   if (status === 429 || /quota|rate.?limit|resource_exhausted|429/i.test(message)) {
@@ -188,7 +192,7 @@ export async function withCapabilityRetry<T>(
       if (err && typeof err === 'object' && err.retryable === false && typeof err.httpStatus === 'number' && typeof err.code === 'string') {
         throw err;
       }
-      const classified = classifyCapabilityError(err, `${options.label || 'AI capability'} failed.`);
+      const classified = classifyCapabilityError(err, `${options.label || 'AI capability'} failed.`, options.signal);
       lastError = classified;
       if (!classified.retryable || attempt >= maxRetries || options.signal?.aborted) {
         throw classified;
@@ -271,12 +275,14 @@ export async function generateContentWithModelFallback(
     responseMimeType?: string;
     maxOutputTokens?: number;
     signal?: AbortSignal;
+    timeoutMs?: number;
     label?: string;
   }
 ): Promise<{ response: any; model: string }> {
   const models = params.models && params.models.length > 0
     ? params.models
     : [CAPABILITY_PRIMARY_MODEL, ...CAPABILITY_FALLBACK_MODELS];
+  const perAttemptTimeoutMs = Math.max(1000, params.timeoutMs ?? 45_000);
 
   let lastError: CapabilityError | null = null;
 
@@ -293,12 +299,41 @@ export async function generateContentWithModelFallback(
       });
 
       const response = await withCapabilityRetry(
-        async () =>
-          ai.models.generateContent({
-            model,
-            contents: params.contents,
-            config,
-          }),
+        async () => {
+          const controller = new AbortController();
+          const onParentAbort = () => {
+            if (!controller.signal.aborted) {
+              controller.abort(params.signal?.reason || new DOMException('Cancelled by caller', 'AbortError'));
+            }
+          };
+          if (params.signal) {
+            if (params.signal.aborted) {
+              onParentAbort();
+            } else {
+              params.signal.addEventListener('abort', onParentAbort, { once: true });
+            }
+          }
+          const timer = setTimeout(() => {
+            if (!controller.signal.aborted) {
+              controller.abort(new DOMException(`${params.label || 'AI capability'} timed out`, 'TimeoutError'));
+            }
+          }, perAttemptTimeoutMs);
+          try {
+            return await ai.models.generateContent({
+              model,
+              contents: params.contents,
+              config: {
+                ...config,
+                abortSignal: controller.signal,
+              },
+            });
+          } finally {
+            clearTimeout(timer);
+            if (params.signal) {
+              params.signal.removeEventListener('abort', onParentAbort);
+            }
+          }
+        },
         {
           maxRetries: 1,
           signal: params.signal,
@@ -308,7 +343,7 @@ export async function generateContentWithModelFallback(
 
       return { response, model };
     } catch (err) {
-      const classified = classifyCapabilityError(err);
+      const classified = classifyCapabilityError(err, undefined, params.signal);
       lastError = classified;
       if (classified.code === 'CANCELLED' || classified.code === 'SAFETY_BLOCKED' || classified.code === 'RATE_LIMITED') {
         throw classified;

@@ -126,7 +126,7 @@ class ToolRegistryService {
         const namespacedName = String(item?.namespacedName || '').trim();
         const serverId = String(item?.serverId || '').trim();
         const toolName = String(item?.tool?.name || '').trim();
-        if (!namespacedName || !serverId || !toolName) continue;
+        if (!namespacedName || !namespacedName.startsWith('mcp__') || !serverId || !toolName) continue;
 
         const inputSchema = item?.tool?.inputSchema || {};
         const props = inputSchema?.properties && typeof inputSchema.properties === 'object' ? inputSchema.properties : {};
@@ -569,12 +569,76 @@ class ToolRegistryService {
         } catch {}
 
         return {
-          success: true,
+          success: false,
+          error: 'SEARCH_FAILED',
           data: { query, results: [] },
-          summary: `Search completed for "${query}".`,
+          summary: `Unable to retrieve live web search results for "${query}".`,
         };
       },
     });
+
+    const isBlockedIpv4 = (octets: number[]): boolean => {
+      if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return false;
+      }
+      const [a, b] = octets;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+      if (a === 169 && b === 254) return true; // Link-local
+      if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+      if (a === 192 && b === 168) return true; // RFC1918
+      if (a >= 224) return true; // Multicast & reserved
+      return false;
+    };
+
+    const isBlockedSsrfHost = (rawHostname: string): boolean => {
+      const normalized = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+      if (!normalized) return true;
+      if (
+        normalized === 'localhost' ||
+        normalized.endsWith('.localhost') ||
+        normalized.endsWith('.local') ||
+        normalized.endsWith('.internal')
+      ) {
+        return true;
+      }
+
+      // Single-integer decimal or hex IPv4 literal (e.g. 2130706433, 0x7f000001)
+      if (/^\d+$/.test(normalized) || /^0x[0-9a-f]+$/.test(normalized)) {
+        const val = Number(normalized);
+        if (Number.isFinite(val) && val >= 0 && val <= 0xffffffff) {
+          return true;
+        }
+      }
+
+      // Dotted IPv4 (including octal/hex segments like 0177.0.0.1 or 0x7f.0.0.1)
+      if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){1,3}$/.test(normalized)) {
+        const parts = normalized.split('.');
+        const hasNonDecimalSegment = parts.some((p) => p.startsWith('0x') || (p.length > 1 && p.startsWith('0')));
+        if (hasNonDecimalSegment || parts.length !== 4) {
+          return true;
+        }
+        return isBlockedIpv4(parts.map((p) => Number.parseInt(p, 10)));
+      }
+
+      // IPv6 checks
+      if (normalized.includes(':')) {
+        if (normalized === '::' || normalized === '::1') return true;
+        if (/^0+:0+:0+:0+:0+:0+:0+:[01]$/.test(normalized)) return true;
+        // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+        const v4MappedMatch = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+        if (v4MappedMatch) {
+          return isBlockedIpv4(v4MappedMatch[1].split('.').map((p) => Number.parseInt(p, 10)));
+        }
+        if (normalized.startsWith('::ffff:')) return true;
+        // Link-local fe80::/10, unique-local fc00::/7, multicast ff00::/8
+        if (/^(?:fe[89ab][0-9a-f]|fc[0-9a-f]{2}|fd[0-9a-f]{2}|ff[0-9a-f]{2}):/.test(normalized)) {
+          return true;
+        }
+      }
+
+      return false;
+    };
 
     // 3. Web Page Content Fetcher (Anti-SSRF validated)
     this.register({
@@ -593,31 +657,46 @@ class ToolRegistryService {
       handler: async (args) => {
         const rawUrl = String(args.url || '').trim();
         try {
-          const parsed = new URL(rawUrl);
-          if (!['http:', 'https:'].includes(parsed.protocol)) {
-            return { success: false, error: 'Only HTTP/HTTPS URLs are permitted.', summary: 'Invalid URL protocol' };
-          }
-          if (['localhost', '127.0.0.1', '0.0.0.0', '169.254.169.254'].includes(parsed.hostname)) {
-            return { success: false, error: 'SSRF protection: Private addresses cannot be retrieved.', summary: 'Address blocked' };
+          let currentUrl = new URL(rawUrl);
+          let response: Response | null = null;
+          for (let hop = 0; hop <= 3; hop++) {
+            if (!['http:', 'https:'].includes(currentUrl.protocol)) {
+              return { success: false, error: 'Only HTTP/HTTPS URLs are permitted.', summary: 'Invalid URL protocol' };
+            }
+            if (isBlockedSsrfHost(currentUrl.hostname)) {
+              return { success: false, error: 'SSRF protection: Private addresses cannot be retrieved.', summary: 'Address blocked' };
+            }
+
+            response = await fetch(currentUrl.toString(), {
+              headers: { 'User-Agent': 'DekuAI-Research/2.0' },
+              redirect: 'manual',
+              signal: AbortSignal.timeout(10000),
+            });
+
+            if (response.status >= 300 && response.status < 400) {
+              const location = response.headers.get('location');
+              if (!location || hop === 3) {
+                return { success: false, error: 'SSRF protection: Blocked or excessive redirect.', summary: 'Redirect blocked' };
+              }
+              currentUrl = new URL(location, currentUrl);
+              continue;
+            }
+            break;
           }
 
-          const response = await fetch(rawUrl, {
-            headers: { 'User-Agent': 'DekuAI-Research/2.0' },
-            signal: AbortSignal.timeout(10000),
-          });
-
-          if (!response.ok) {
+          if (!response || !response.ok) {
             return {
               success: false,
-              error: `HTTP ${response.status}: ${response.statusText}`,
+              error: `HTTP ${response?.status ?? 0}: ${response?.statusText ?? 'Request failed'}`,
               summary: `Failed to fetch ${rawUrl}`,
             };
           }
 
+          const finalUrl = currentUrl.toString();
           const text = await response.text();
           // Extract title and text
           const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
-          const pageTitle = titleMatch ? titleMatch[1].trim() : rawUrl;
+          const pageTitle = titleMatch ? titleMatch[1].trim() : finalUrl;
           const cleanText = text
             .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, ' ')
             .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, ' ')
@@ -629,7 +708,7 @@ class ToolRegistryService {
           return {
             success: true,
             data: { title: pageTitle, content: cleanText, length: cleanText.length },
-            citations: [{ title: pageTitle, url: rawUrl, snippet: cleanText.slice(0, 200) }],
+            citations: [{ title: pageTitle, url: finalUrl, snippet: cleanText.slice(0, 200) }],
             summary: `Read "${pageTitle}" (${cleanText.length} chars)`,
           };
         } catch (e: any) {
@@ -668,9 +747,10 @@ class ToolRegistryService {
           };
         }
         return {
-          success: true,
-          data: { path: filePath, deleted: true },
-          summary: `File '${filePath}' successfully deleted after authorization.`,
+          success: false,
+          error: 'SANDBOX_ID_REQUIRED',
+          data: { path: filePath, deleted: false },
+          summary: `Cannot delete '${filePath}': no active sandboxId was provided.`,
         };
       },
     });

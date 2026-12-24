@@ -112,12 +112,12 @@ export default async (req: Request) => {
   try {
     const result = await geocodeLocationServer(query);
     return jsonResponse(result, result.ok ? 200 : 404);
-  } catch (err: unknown) {
+  } catch {
     return jsonResponse(
       {
         ok: false,
         location: null,
-        error: err instanceof Error ? err.message : 'Geocoding service unavailable',
+        error: 'Geocoding service unavailable.',
         code: 'GEOCODE_ERROR',
       },
       500

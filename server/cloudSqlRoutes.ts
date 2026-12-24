@@ -109,7 +109,7 @@ export async function handleCloudSqlApiRequest(
       if (!body) return true;
       const userRecord = await getOrCreateUser(
         uid,
-        typeof body.email === 'string' && body.email ? body.email.slice(0, 254) : email,
+        email,
         typeof body.displayName === 'string' ? body.displayName.slice(0, 140) : displayName,
       );
       sendJson(res, 200, { ok: true, user: userRecord, requestId: correlationId }, correlationId);

@@ -273,13 +273,28 @@ export function buildSupportConversationMemoryBlock(
   return lines.join('\n');
 }
 
-export function getSupportSession(sessionId: string): SupportSessionRecord | null {
-  pruneExpiredSessions();
-  return supportSessions.get(sessionId) || null;
+function makeSessionKey(userId: string, sessionId: string): string {
+  return `${userId}:${sessionId}`;
 }
 
-export function clearSupportSession(sessionId: string): boolean {
-  return supportSessions.delete(sessionId);
+export function getSupportSession(sessionId: string, userId: string): SupportSessionRecord | null {
+  pruneExpiredSessions();
+  const safeUser = (userId || '').trim();
+  const safeSession = (sessionId || '').trim();
+  if (!safeUser || !safeSession) return null;
+  const record = supportSessions.get(makeSessionKey(safeUser, safeSession));
+  if (!record || record.userId !== safeUser) return null;
+  return record;
+}
+
+export function clearSupportSession(sessionId: string, userId: string): boolean {
+  const safeUser = (userId || '').trim();
+  const safeSession = (sessionId || '').trim();
+  if (!safeUser || !safeSession) return false;
+  const key = makeSessionKey(safeUser, safeSession);
+  const record = supportSessions.get(key);
+  if (!record || record.userId !== safeUser) return false;
+  return supportSessions.delete(key);
 }
 
 /**
@@ -294,12 +309,21 @@ export async function sendSupportChatMessage(params: {
   enableGoogleSearch?: boolean;
 }): Promise<SupportChatResponse> {
   pruneExpiredSessions();
+  const safeUserId = String(params.userId || '').trim();
+  const safeSessionId = String(params.sessionId || '').trim();
+  if (!safeUserId || !safeSessionId) {
+    throw new Error('Authenticated userId and sessionId are required.');
+  }
   const cleanMessage = String(params.message || '').trim();
   if (!cleanMessage) {
     throw new Error('A support message is required.');
   }
 
-  const existing = supportSessions.get(params.sessionId);
+  const sessionKey = makeSessionKey(safeUserId, safeSessionId);
+  const existing = supportSessions.get(sessionKey);
+  if (existing && existing.userId !== safeUserId) {
+    throw new Error('Support session belongs to another user.');
+  }
   const seedHistory: SupportChatTurn[] =
     existing?.history?.length
       ? [...existing.history]
@@ -387,16 +411,16 @@ export async function sendSupportChatMessage(params: {
 
   const finalState = extractSupportWorkflowState(finalHistory);
 
-  supportSessions.set(params.sessionId, {
-    sessionId: params.sessionId,
-    userId: params.userId,
+  supportSessions.set(sessionKey, {
+    sessionId: safeSessionId,
+    userId: safeUserId,
     history: finalHistory,
     state: finalState,
     updatedAt: Date.now(),
   });
 
   return {
-    sessionId: params.sessionId,
+    sessionId: safeSessionId,
     reply,
     model,
     workflowState: finalState,

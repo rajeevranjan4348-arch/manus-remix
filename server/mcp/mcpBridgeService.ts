@@ -141,7 +141,13 @@ function sealAuthPayload(headers: Record<string, string>): {
 function unsealAuthPayload(record: McpServerRecord): Record<string, string> {
   if (record.encryptedAuthPayload) {
     const key = resolveMcpEncryptionKey();
-    if (!key) return {};
+    if (!key) {
+      throw new McpBridgeError(
+        'TOKEN_ENCRYPTION_SECRET (min 32 chars) is required to decrypt stored MCP server credentials.',
+        'MCP_AUTH_KEY_UNAVAILABLE',
+        503,
+      );
+    }
     try {
       const decipher = crypto.createDecipheriv(
         'aes-256-gcm',
@@ -152,9 +158,18 @@ function unsealAuthPayload(record: McpServerRecord): Record<string, string> {
       let plain = decipher.update(record.encryptedAuthPayload.encryptedData, 'hex', 'utf8');
       plain += decipher.final('utf8');
       const parsed = JSON.parse(plain);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      return {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Decrypted auth payload is not an object.');
+      }
+      return parsed;
+    } catch (err) {
+      throw new McpBridgeError(
+        err instanceof Error
+          ? `Failed to decrypt MCP server credentials: ${err.message}`
+          : 'Failed to decrypt MCP server credentials.',
+        'MCP_AUTH_DECRYPT_FAILED',
+        500,
+      );
     }
   }
   if (record.devAuthPayload) {
@@ -605,6 +620,9 @@ export class McpBridgeService {
     const server = await this.store.get<McpServerRecord>(ctx, MCP_SERVERS_COLLECTION, input.serverId);
     if (!server || server.userId !== ctx.userId) {
       throw new McpBridgeError('MCP server not found.', 'MCP_SERVER_NOT_FOUND', 404);
+    }
+    if (!server.enabled) {
+      throw new McpBridgeError('MCP server is disabled.', 'MCP_SERVER_DISABLED', 403);
     }
     const client = this.createClient(server);
     await client.initialize();

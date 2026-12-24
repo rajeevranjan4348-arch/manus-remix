@@ -4,6 +4,7 @@
  */
 
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import {
   defaultAutonomousOrchestrator,
   type AutonomousInfrastructureOrchestrator,
@@ -28,8 +29,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) } });
 }
 
 function extractBearerToken(req: Request): string | undefined {
@@ -44,15 +45,81 @@ async function readJsonBody(
   req: Request,
   maxBytes = 128 * 1024,
 ): Promise<
+  | { ok: true; data: any; response?: undefined }
+  | { ok: false; data?: undefined; response: Response }
+> {
+  const parsed = await parseJsonBodyLimited(req, maxBytes);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      response: jsonResponse({ ok: false, code: parsed.code, error: parsed.error }, parsed.status),
+    };
+  }
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return {
+      ok: false,
+      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
+    };
+  }
+  return { ok: true, data: parsed.value };
+}
+
+async function readRawJsonBodyLimited(
+  req: Request,
+  maxBytes = 256 * 1024,
+): Promise<
   | { ok: true; data: any; raw: string; response?: undefined }
   | { ok: false; data?: undefined; raw?: undefined; response: Response }
 > {
-  const raw = await req.text();
-  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
-    return {
-      ok: false,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
-    };
+  const cl = req.headers.get('content-length');
+  if (cl !== null) {
+    if (!/^\d+$/.test(cl)) {
+      return {
+        ok: false,
+        response: jsonResponse({ ok: false, code: 'INVALID_CONTENT_LENGTH', error: 'Content-Length must be a non-negative integer.' }, 400),
+      };
+    }
+    if (Number(cl) > maxBytes) {
+      return {
+        ok: false,
+        response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+      };
+    }
+  }
+  let raw = '';
+  if (req.body) {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel('Payload exceeds allowed limit.').catch(() => {});
+          return {
+            ok: false,
+            response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+          };
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+    } catch {
+      return {
+        ok: false,
+        response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Unable to read request body.' }, 400),
+      };
+    } finally {
+      reader.releaseLock();
+    }
   }
   if (!raw.trim()) return { ok: true, data: {}, raw };
   try {
@@ -110,7 +177,7 @@ export async function handleTasksRequest(
     if (req.method !== 'POST') {
       return jsonResponse({ ok: false, code: 'METHOD_NOT_ALLOWED', error: 'POST required for worker routes.' }, 405);
     }
-    const parsed = await readJsonBody(req, 256 * 1024);
+    const parsed = await readRawJsonBodyLimited(req, 256 * 1024);
     if (!parsed.ok) return parsed.response;
 
     if (!engine.verifyWorkerRequest(parsed.raw, req.headers)) {
@@ -209,8 +276,15 @@ export async function handleTasksRequest(
   }
 
   const rl = await checkSharedRateLimit(`tasks:${decoded.uid}`, 60, 60);
+  if (rl.unavailable) {
+    return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Tasks API temporarily unavailable.' }, 503);
+  }
   if (!rl.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for tasks API.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for tasks API.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSeconds) },
+    );
   }
 
   const ctx: DurableRequestContext = {

@@ -313,3 +313,24 @@ export async function listCachedTaskSessionIds(): Promise<string[]> {
 
   return Array.from(ids);
 }
+
+/**
+ * Deletes user-specific offline task caches and local fallback snapshots.
+ * Call on sign-out or account switch to prevent cross-user data leakage.
+ */
+export async function clearOfflineUserCaches(): Promise<void> {
+  if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+    await Promise.allSettled([
+      caches.delete('deku-task-api-snapshots'),
+      caches.delete('deku-visited-task-routes'),
+      caches.delete(OFFLINE_TASK_SESSION_CACHE_NAME),
+    ]);
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(OFFLINE_VISITED_INDEX_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors cleanly
+    }
+  }
+}

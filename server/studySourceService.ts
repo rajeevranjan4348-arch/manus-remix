@@ -66,15 +66,62 @@ function extractBearerToken(header?: string): string {
   return raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : '';
 }
 
+const MAX_ZIP_ENTRIES = 200;
+const MAX_ZIP_UNCOMPRESSED_BYTES = 20 * 1024 * 1024; // 20 MB uncompressed cap against ZIP bombs
+
+function safeUnzipXmlEntries(
+  buffer: Uint8Array,
+  allowedEntryPattern: RegExp
+): Record<string, Uint8Array> {
+  let entryCount = 0;
+  let declaredUncompressedBytes = 0;
+  const unzipped = unzipSync(buffer, {
+    filter: (file) => {
+      entryCount += 1;
+      if (entryCount > MAX_ZIP_ENTRIES) {
+        throw new Error('Archive exceeds maximum allowed entry count.');
+      }
+      const name = String(file.name || '');
+      if (name.includes('..') || !allowedEntryPattern.test(name)) {
+        return false;
+      }
+      const origSize = Number(file.originalSize || 0);
+      if (origSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new Error('Archive entry exceeds maximum allowed uncompressed size.');
+      }
+      declaredUncompressedBytes += origSize;
+      if (declaredUncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new Error('Archive exceeds maximum allowed uncompressed size.');
+      }
+      return true;
+    },
+  });
+
+  let actualUncompressedBytes = 0;
+  for (const data of Object.values(unzipped)) {
+    actualUncompressedBytes += data.byteLength;
+    if (actualUncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error('Decompressed archive content exceeds safety limit.');
+    }
+  }
+  return unzipped;
+}
+
 function decodeXmlEntities(raw: string): string {
   return raw
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = Number(dec);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&amp;/g, '&');
 }
 
 function formatRowsAsMarkdownTable(rows: string[][]): string {
@@ -115,27 +162,104 @@ function parseWordParagraphText(xmlFragment: string): string {
   return runs.join('').replace(/\s+/g, ' ').trim();
 }
 
+function extractTopLevelXmlElements(xml: string, tagName: string): string[] {
+  const results: string[] = [];
+  const tokenRegex = new RegExp(`<(\\/)?${tagName}(?:\\s[^>]*?)?(\\/)?>`, 'gi');
+  let depth = 0;
+  let startIdx = -1;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRegex.exec(xml)) !== null) {
+    const isClosing = Boolean(m[1]);
+    const isSelfClosing = Boolean(m[2]);
+    if (!isClosing && !isSelfClosing) {
+      if (depth === 0) startIdx = m.index;
+      depth += 1;
+    } else if (isClosing) {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && startIdx !== -1) {
+          results.push(xml.slice(startIdx, m.index + m[0].length));
+          startIdx = -1;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function extractWordBlocksTopLevel(xml: string): Array<{ type: 'table' | 'paragraph'; xml: string }> {
+  const blocks: Array<{ type: 'table' | 'paragraph'; xml: string }> = [];
+  const tokenRegex = /<(\/)?w:(tbl|p)(?:\s[^>]*?)?(\/)?>/gi;
+  let tblDepth = 0;
+  let tblStart = -1;
+  let pDepth = 0;
+  let pStart = -1;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRegex.exec(xml)) !== null) {
+    const isClosing = Boolean(m[1]);
+    const tag = m[2].toLowerCase();
+    const isSelfClosing = Boolean(m[3]);
+    if (isSelfClosing) continue;
+
+    if (tag === 'tbl') {
+      if (!isClosing) {
+        if (tblDepth === 0) tblStart = m.index;
+        tblDepth += 1;
+      } else if (tblDepth > 0) {
+        tblDepth -= 1;
+        if (tblDepth === 0 && tblStart !== -1) {
+          blocks.push({ type: 'table', xml: xml.slice(tblStart, m.index + m[0].length) });
+          tblStart = -1;
+        }
+      }
+    } else if (tag === 'p' && tblDepth === 0) {
+      if (!isClosing) {
+        if (pDepth === 0) pStart = m.index;
+        pDepth += 1;
+      } else if (pDepth > 0) {
+        pDepth -= 1;
+        if (pDepth === 0 && pStart !== -1) {
+          blocks.push({ type: 'paragraph', xml: xml.slice(pStart, m.index + m[0].length) });
+          pStart = -1;
+        }
+      }
+    }
+  }
+  return blocks;
+}
+
 function parseWordTableToMarkdown(tableXml: string): string {
+  const innerStart = tableXml.indexOf('>') + 1;
+  const innerEnd = tableXml.lastIndexOf('</w:tbl>');
+  const inner = innerStart > 0 && innerEnd > innerStart ? tableXml.slice(innerStart, innerEnd) : tableXml;
+  const rowElements = extractTopLevelXmlElements(inner, 'w:tr');
   const rows: string[][] = [];
-  const trRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/gi;
-  let trMatch: RegExpExecArray | null;
-  while ((trMatch = trRegex.exec(tableXml)) !== null) {
+  for (const trXml of rowElements) {
+    const trInnerStart = trXml.indexOf('>') + 1;
+    const trInnerEnd = trXml.lastIndexOf('</w:tr>');
+    const trInner = trInnerStart > 0 && trInnerEnd > trInnerStart ? trXml.slice(trInnerStart, trInnerEnd) : trXml;
+    const cellElements = extractTopLevelXmlElements(trInner, 'w:tc');
     const rowCells: string[] = [];
-    const tcRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/gi;
-    let tcMatch: RegExpExecArray | null;
-    while ((tcMatch = tcRegex.exec(trMatch[1])) !== null) {
-      const cellParagraphs: string[] = [];
-      const pRegex = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/gi;
-      let pMatch: RegExpExecArray | null;
-      while ((pMatch = pRegex.exec(tcMatch[1])) !== null) {
-        const pText = parseWordParagraphText(pMatch[1]);
-        if (pText) cellParagraphs.push(pText);
+    for (const tcXml of cellElements) {
+      const tcInnerStart = tcXml.indexOf('>') + 1;
+      const tcInnerEnd = tcXml.lastIndexOf('</w:tc>');
+      const tcInner = tcInnerStart > 0 && tcInnerEnd > tcInnerStart ? tcXml.slice(tcInnerStart, tcInnerEnd) : tcXml;
+      const cellBlocks = extractWordBlocksTopLevel(tcInner);
+      const cellParts: string[] = [];
+      for (const blk of cellBlocks) {
+        if (blk.type === 'table') {
+          const nested = parseWordTableToMarkdown(blk.xml);
+          if (nested) cellParts.push(nested.replace(/\n/g, ' ; '));
+        } else {
+          const pText = parseWordParagraphText(blk.xml);
+          if (pText) cellParts.push(pText);
+        }
       }
-      if (cellParagraphs.length === 0) {
-        const fallback = parseWordParagraphText(tcMatch[1]);
-        if (fallback) cellParagraphs.push(fallback);
+      if (cellParts.length === 0) {
+        const fallback = parseWordParagraphText(tcInner);
+        if (fallback) cellParts.push(fallback);
       }
-      rowCells.push(cellParagraphs.join(' / '));
+      rowCells.push(cellParts.join(' / '));
     }
     if (rowCells.length > 0) {
       rows.push(rowCells);
@@ -149,22 +273,21 @@ function parseWordTableToMarkdown(tableXml: string): string {
  */
 export function extractTextFromDocxBuffer(buffer: Uint8Array): string {
   try {
-    const entries = unzipSync(buffer);
-    const docXmlBytes = entries['word/document.xml'];
+    const entries = safeUnzipXmlEntries(buffer, /^word\/document\.xml$/i);
+    const docKey = Object.keys(entries).find((k) => /^word\/document\.xml$/i.test(k));
+    const docXmlBytes = docKey ? entries[docKey] : undefined;
     if (!docXmlBytes) return extractTextFromLegacyOfficeBuffer(buffer, 'doc');
     const xml = strFromU8(docXmlBytes);
 
     const blocks: string[] = [];
-    const blockRegex = /(<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>)|(<w:p\b[^>]*>[\s\S]*?<\/w:p>)/gi;
-    let match: RegExpExecArray | null;
-    while ((match = blockRegex.exec(xml)) !== null) {
-      if (match[1]) {
-        const mdTable = parseWordTableToMarkdown(match[1]);
+    for (const blk of extractWordBlocksTopLevel(xml)) {
+      if (blk.type === 'table') {
+        const mdTable = parseWordTableToMarkdown(blk.xml);
         if (mdTable) {
           blocks.push(`\n${mdTable}\n`);
         }
-      } else if (match[2]) {
-        const pText = parseWordParagraphText(match[2]);
+      } else {
+        const pText = parseWordParagraphText(blk.xml);
         if (pText) {
           blocks.push(pText);
         }
@@ -208,7 +331,10 @@ function excelColLettersToIndex(cellRef: string): number {
  */
 export function extractTextFromXlsxBuffer(buffer: Uint8Array): { text: string; sheetCount: number } {
   try {
-    const unzipped = unzipSync(buffer);
+    const unzipped = safeUnzipXmlEntries(
+      buffer,
+      /^(?:xl\/worksheets\/sheet\d+\.xml|xl\/sharedStrings\.xml|xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels)$/i
+    );
     const sheetKeys = Object.keys(unzipped)
       .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
       .sort((a, b) => {
@@ -223,7 +349,8 @@ export function extractTextFromXlsxBuffer(buffer: Uint8Array): { text: string; s
     }
 
     const sharedStrings: string[] = [];
-    const sharedEntry = unzipped['xl/sharedStrings.xml'];
+    const sharedKey = Object.keys(unzipped).find((k) => /^xl\/sharedStrings\.xml$/i.test(k));
+    const sharedEntry = sharedKey ? unzipped[sharedKey] : undefined;
     if (sharedEntry) {
       const sharedXml = strFromU8(sharedEntry);
       const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/gi;
@@ -239,21 +366,73 @@ export function extractTextFromXlsxBuffer(buffer: Uint8Array): { text: string; s
       }
     }
 
-    const sheetNames: string[] = [];
-    const workbookEntry = unzipped['xl/workbook.xml'];
-    if (workbookEntry) {
-      const wbXml = strFromU8(workbookEntry);
-      const sheetTagRegex = /<sheet\b[^>]*?\bname="([^"]+)"[^>]*\/?>/gi;
-      let sMatch: RegExpExecArray | null;
-      while ((sMatch = sheetTagRegex.exec(wbXml)) !== null) {
-        sheetNames.push(decodeXmlEntities(sMatch[1]));
+    // Map relationship IDs -> worksheet archive paths via xl/_rels/workbook.xml.rels
+    const relTargets = new Map<string, string>();
+    const relsKey = Object.keys(unzipped).find((k) => /^xl\/_rels\/workbook\.xml\.rels$/i.test(k));
+    if (relsKey) {
+      const relsXml = strFromU8(unzipped[relsKey]);
+      const relRegex = /<Relationship\b([^>]*?)\/?>/gi;
+      let rMatch: RegExpExecArray | null;
+      while ((rMatch = relRegex.exec(relsXml)) !== null) {
+        const attrs = rMatch[1] || '';
+        const idMatch = attrs.match(/\bId="([^"]+)"/i);
+        const targetMatch = attrs.match(/\bTarget="([^"]+)"/i);
+        if (idMatch?.[1] && targetMatch?.[1]) {
+          const normalizedTarget = targetMatch[1]
+            .replace(/^\/+/, '')
+            .replace(/^(?!xl\/)/i, 'xl/')
+            .toLowerCase();
+          relTargets.set(idMatch[1], normalizedTarget);
+        }
       }
     }
 
+    const sheetNamesByPath = new Map<string, string>();
+    const sheetNames: string[] = [];
+    const orderedPathsFromWorkbook: string[] = [];
+    const workbookKey = Object.keys(unzipped).find((k) => /^xl\/workbook\.xml$/i.test(k));
+    const workbookEntry = workbookKey ? unzipped[workbookKey] : undefined;
+    if (workbookEntry) {
+      const wbXml = strFromU8(workbookEntry);
+      const sheetTagRegex = /<sheet\b([^>]*?)\/?>/gi;
+      let sMatch: RegExpExecArray | null;
+      while ((sMatch = sheetTagRegex.exec(wbXml)) !== null) {
+        const attrs = sMatch[1] || '';
+        const nameMatch = attrs.match(/\bname="([^"]+)"/i);
+        const rIdMatch = attrs.match(/\br:id="([^"]+)"/i);
+        const decodedName = nameMatch?.[1] ? decodeXmlEntities(nameMatch[1]) : '';
+        if (decodedName) {
+          sheetNames.push(decodedName);
+          const targetPath = rIdMatch?.[1] ? relTargets.get(rIdMatch[1]) : undefined;
+          if (targetPath) {
+            sheetNamesByPath.set(targetPath, decodedName);
+            orderedPathsFromWorkbook.push(targetPath);
+          }
+        }
+      }
+    }
+
+    const sheetKeyLookup = new Map<string, string>();
+    for (const k of sheetKeys) {
+      sheetKeyLookup.set(k.toLowerCase(), k);
+    }
+    const orderedSheetKeys =
+      orderedPathsFromWorkbook.length > 0
+        ? Array.from(
+            new Set([
+              ...orderedPathsFromWorkbook
+                .map((p) => sheetKeyLookup.get(p))
+                .filter((k): k is string => Boolean(k)),
+              ...sheetKeys,
+            ])
+          )
+        : sheetKeys;
+
     const sections: string[] = [];
-    sheetKeys.forEach((sheetKey, idx) => {
+    orderedSheetKeys.forEach((sheetKey, idx) => {
       const sheetXml = strFromU8(unzipped[sheetKey]);
-      const sheetTitle = sheetNames[idx] || `Sheet ${idx + 1}`;
+      const sheetTitle =
+        sheetNamesByPath.get(sheetKey.toLowerCase()) || sheetNames[idx] || `Sheet ${idx + 1}`;
       const rows: string[][] = [];
 
       const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/gi;
@@ -320,7 +499,7 @@ export function extractTextFromXlsxBuffer(buffer: Uint8Array): { text: string; s
     const combined = sections.join('\n\n').trim().slice(0, MAX_STUDY_TEXT_CHARS);
     return {
       text: combined,
-      sheetCount: sheetKeys.length,
+      sheetCount: orderedSheetKeys.length,
     };
   } catch {
     const legacy = extractTextFromLegacyOfficeBuffer(buffer, 'xls');
@@ -330,46 +509,62 @@ export function extractTextFromXlsxBuffer(buffer: Uint8Array): { text: string; s
 
 /**
  * Converts CSV or TSV text into a structured Markdown table for key takeaways and table extraction.
+ * Quote-aware across embedded newlines and escaped quotes.
  */
 export function extractTextFromCsvOrTsv(rawText: string, fileName = 'Spreadsheet'): string {
   const clean = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   if (!clean) return '';
 
-  const lines = clean.split('\n').filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return '';
-
-  const isTsv = fileName.toLowerCase().endsWith('.tsv') || (lines[0].includes('\t') && !lines[0].includes(','));
+  const firstNewline = clean.indexOf('\n');
+  const firstLine = firstNewline === -1 ? clean : clean.slice(0, firstNewline);
+  const isTsv = fileName.toLowerCase().endsWith('.tsv') || (firstLine.includes('\t') && !firstLine.includes(','));
   const delimiter = isTsv ? '\t' : ',';
 
-  const parseDelimitedLine = (line: string): string[] => {
-    const cells: string[] = [];
-    let current = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (ch === delimiter && !inQuotes) {
-        cells.push(current.trim());
-        current = '';
-      } else {
-        current += ch;
-      }
-    }
-    cells.push(current.trim());
-    return cells;
-  };
+  const parsedRows: string[][] = [];
+  let row: string[] = [];
+  let current = '';
+  let inQuotes = false;
 
-  const parsedRows = lines.slice(0, 500).map(parseDelimitedLine);
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '"') {
+      if (inQuotes && clean[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      row.push(current.trim());
+      current = '';
+    } else if (ch === '\n' && !inQuotes) {
+      row.push(current.trim());
+      if (row.some((c) => c.length > 0)) {
+        parsedRows.push(row);
+        if (parsedRows.length >= 500) {
+          row = [];
+          current = '';
+          break;
+        }
+      }
+      row = [];
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (parsedRows.length < 500 && (current.length > 0 || row.length > 0)) {
+    row.push(current.trim());
+    if (row.some((c) => c.length > 0)) {
+      parsedRows.push(row);
+    }
+  }
+
+  if (parsedRows.length === 0) return '';
   const mdTable = formatRowsAsMarkdownTable(parsedRows);
   if (!mdTable) return clean.slice(0, MAX_STUDY_TEXT_CHARS);
 
-  return `### Spreadsheet Table: ${fileName} (${lines.length} rows)\n\n${mdTable}`.slice(
+  return `### Spreadsheet Table: ${fileName} (${parsedRows.length} rows)\n\n${mdTable}`.slice(
     0,
     MAX_STUDY_TEXT_CHARS
   );
@@ -406,7 +601,10 @@ function parsePptxTableToMarkdown(tableXml: string): string {
  */
 export function extractTextFromPptxBuffer(buffer: Uint8Array): { text: string; slideCount: number } {
   try {
-    const unzipped = unzipSync(buffer);
+    const unzipped = safeUnzipXmlEntries(
+      buffer,
+      /^(?:ppt\/slides\/slide\d+\.xml|ppt\/notesSlides\/notesSlide\d+\.xml)$/i
+    );
     const slideKeys = Object.keys(unzipped)
       .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
       .sort((a, b) => {
@@ -450,7 +648,10 @@ export function extractTextFromPptxBuffer(buffer: Uint8Array): { text: string; s
         }
       }
 
-      const notesEntry = unzipped[`ppt/notesSlides/notesSlide${slideNum}.xml`];
+      const notesKey = Object.keys(unzipped).find(
+        (k) => k.toLowerCase() === `ppt/notesslides/notesslide${slideNum}.xml`
+      );
+      const notesEntry = notesKey ? unzipped[notesKey] : undefined;
       const notesLines: string[] = [];
       if (notesEntry) {
         const notesXml = strFromU8(notesEntry);
@@ -669,7 +870,7 @@ export async function listStudySourcesForConnector(params: {
       );
     }
     if (searchQuery) {
-      qParts.push(`name contains '${searchQuery.replace(/'/g, "\\'")}'`);
+      qParts.push(`name contains '${searchQuery.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`);
     }
 
     const url = new URL('https://www.googleapis.com/drive/v3/files');
@@ -763,7 +964,7 @@ export async function listStudySourcesForConnector(params: {
   try {
     if (connectorId === 'onedrive') {
       const endpoint = searchQuery
-        ? `https://graph.microsoft.com/v1.0/me/drive/root/search(q='${encodeURIComponent(searchQuery)}')?$top=25`
+        ? `https://graph.microsoft.com/v1.0/me/drive/root/search(q='${encodeURIComponent(searchQuery.replace(/'/g, "''"))}')?$top=25`
         : 'https://graph.microsoft.com/v1.0/me/drive/root/children?$top=25';
       const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${tokenObj.accessToken}` },
@@ -1339,6 +1540,14 @@ export async function readIsolatedStudySource(params: {
           };
         }
         const text = (await expRes.text()).slice(0, MAX_STUDY_TEXT_CHARS).trim();
+        if (!text) {
+          return {
+            ok: false,
+            code: 'SOURCE_UNREADABLE',
+            error: `No readable text was found in "${name}".`,
+            readAt,
+          };
+        }
         return {
           ok: true,
           source,
@@ -1348,7 +1557,7 @@ export async function readIsolatedStudySource(params: {
         };
       }
 
-      // Binary media download (PDF, DOCX, TXT, MD)
+      // Binary media download (PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, MD)
       const mediaRes = await fetch(
         `https://www.googleapis.com/drive/v3/files/${safeFileId}?alt=media`,
         {
@@ -1374,9 +1583,8 @@ export async function readIsolatedStudySource(params: {
         };
       }
 
-      const arrayBuf = await mediaRes.arrayBuffer();
-      const buf = Buffer.from(arrayBuf);
-      if (buf.byteLength > MAX_STUDY_BINARY_BYTES) {
+      const downloadResult = await readResponseBufferWithLimit(mediaRes, MAX_STUDY_BINARY_BYTES);
+      if (!downloadResult.ok) {
         return {
           ok: false,
           code: 'SOURCE_UNREADABLE',
@@ -1384,50 +1592,7 @@ export async function readIsolatedStudySource(params: {
           readAt,
         };
       }
-
-      if (mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
-        const parsed = extractTextFromPdfBuffer(buf);
-        return {
-          ok: true,
-          source,
-          extractedText: parsed.text,
-          pageCount: parsed.pageCount,
-          pdfBase64: buf.toString('base64'),
-          characterCount: parsed.text.length,
-          readAt,
-        };
-      }
-
-      if (
-        mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-        name.toLowerCase().endsWith('.docx')
-      ) {
-        const text = extractTextFromDocxBuffer(buf);
-        if (!text) {
-          return {
-            ok: false,
-            code: 'SOURCE_UNREADABLE',
-            error: `Could not extract text from "${name}".`,
-            readAt,
-          };
-        }
-        return {
-          ok: true,
-          source,
-          extractedText: text,
-          characterCount: text.length,
-          readAt,
-        };
-      }
-
-      const text = buf.toString('utf8').slice(0, MAX_STUDY_TEXT_CHARS).trim();
-      return {
-        ok: true,
-        source,
-        extractedText: text,
-        characterCount: text.length,
-        readAt,
-      };
+      return extractDownloadedStudyDocument(downloadResult.buffer, source, readAt);
     } catch (err: any) {
       return {
         ok: false,
@@ -1485,8 +1650,17 @@ export async function readIsolatedStudySource(params: {
           readAt,
         };
       }
-      const buf = Buffer.from(await contentRes.arrayBuffer());
       const name = params.sourceName || 'OneDrive Document';
+      const downloadResult = await readResponseBufferWithLimit(contentRes, MAX_STUDY_BINARY_BYTES);
+      if (!downloadResult.ok) {
+        return {
+          ok: false,
+          code: 'SOURCE_UNREADABLE',
+          error: `"${name}" exceeds the 12 MB Study Mode file limit.`,
+          readAt,
+        };
+      }
+      const buf = downloadResult.buffer;
       const mimeType = params.mimeType || contentRes.headers.get('content-type') || 'application/octet-stream';
       const source: StudySourceDescriptor = {
         id: sourceId,
@@ -1497,32 +1671,19 @@ export async function readIsolatedStudySource(params: {
         sizeBytes: buf.byteLength,
         accountEmail: tokenObj.user?.email || null,
       };
-      if (mimeType.includes('pdf') || name.toLowerCase().endsWith('.pdf')) {
-        const parsed = extractTextFromPdfBuffer(buf);
-        return {
-          ok: true,
-          source,
-          extractedText: parsed.text,
-          pageCount: parsed.pageCount,
-          pdfBase64: buf.byteLength <= MAX_STUDY_BINARY_BYTES ? buf.toString('base64') : undefined,
-          characterCount: parsed.text.length,
-          readAt,
-        };
-      }
-      if (name.toLowerCase().endsWith('.docx')) {
-        const text = extractTextFromDocxBuffer(buf);
-        return { ok: true, source, extractedText: text, characterCount: text.length, readAt };
-      }
-      const text = buf.toString('utf8').slice(0, MAX_STUDY_TEXT_CHARS).trim();
-      return { ok: true, source, extractedText: text, characterCount: text.length, readAt };
+      return extractDownloadedStudyDocument(buf, source, readAt);
     }
 
     if (connectorId === 'dropbox') {
+      const dropboxArgHeader = JSON.stringify({ path: sourceId }).replace(
+        /[\u0080-\uffff]/g,
+        (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+      );
       const dlRes = await fetch('https://content.dropboxapi.com/2/files/download', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${tokenObj.accessToken}`,
-          'Dropbox-API-Arg': JSON.stringify({ path: sourceId }),
+          'Dropbox-API-Arg': dropboxArgHeader,
         },
         signal: AbortSignal.timeout(12000),
       });
@@ -1543,13 +1704,31 @@ export async function readIsolatedStudySource(params: {
           readAt,
         };
       }
-      const buf = Buffer.from(await dlRes.arrayBuffer());
       const name = params.sourceName || sourceId.split('/').pop() || 'Dropbox File';
-      const mimeType = name.toLowerCase().endsWith('.pdf')
+      const downloadResult = await readResponseBufferWithLimit(dlRes, MAX_STUDY_BINARY_BYTES);
+      if (!downloadResult.ok) {
+        return {
+          ok: false,
+          code: 'SOURCE_UNREADABLE',
+          error: `"${name}" exceeds the 12 MB Study Mode file limit.`,
+          readAt,
+        };
+      }
+      const buf = downloadResult.buffer;
+      const lowerName = name.toLowerCase();
+      const mimeType = lowerName.endsWith('.pdf')
         ? 'application/pdf'
-        : name.toLowerCase().endsWith('.docx')
+        : lowerName.endsWith('.docx')
           ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-          : 'text/plain';
+          : lowerName.endsWith('.xlsx')
+            ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            : lowerName.endsWith('.pptx')
+              ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+              : lowerName.endsWith('.csv')
+                ? 'text/csv'
+                : lowerName.endsWith('.tsv')
+                  ? 'text/tab-separated-values'
+                  : params.mimeType || 'text/plain';
       const source: StudySourceDescriptor = {
         id: sourceId,
         name,
@@ -1559,24 +1738,7 @@ export async function readIsolatedStudySource(params: {
         sizeBytes: buf.byteLength,
         accountEmail: tokenObj.user?.email || null,
       };
-      if (mimeType === 'application/pdf') {
-        const parsed = extractTextFromPdfBuffer(buf);
-        return {
-          ok: true,
-          source,
-          extractedText: parsed.text,
-          pageCount: parsed.pageCount,
-          pdfBase64: buf.byteLength <= MAX_STUDY_BINARY_BYTES ? buf.toString('base64') : undefined,
-          characterCount: parsed.text.length,
-          readAt,
-        };
-      }
-      if (name.toLowerCase().endsWith('.docx')) {
-        const text = extractTextFromDocxBuffer(buf);
-        return { ok: true, source, extractedText: text, characterCount: text.length, readAt };
-      }
-      const text = buf.toString('utf8').slice(0, MAX_STUDY_TEXT_CHARS).trim();
-      return { ok: true, source, extractedText: text, characterCount: text.length, readAt };
+      return extractDownloadedStudyDocument(buf, source, readAt);
     }
 
     if (connectorId === 'notion') {
@@ -1657,6 +1819,197 @@ export async function readIsolatedStudySource(params: {
       readAt,
     };
   }
+}
+
+async function readResponseBufferWithLimit(
+  res: Response,
+  maxBytes: number
+): Promise<{ ok: true; buffer: Buffer } | { ok: false; reason: 'too_large' }> {
+  const contentLengthHeader = res.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      try {
+        await res.body?.cancel();
+      } catch {}
+      return { ok: false, reason: 'too_large' };
+    }
+  }
+
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      return { ok: false, reason: 'too_large' };
+    }
+    return { ok: true, buffer: buf };
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {}
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
+    return { ok: true, buffer: Buffer.concat(chunks, totalBytes) };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
+  }
+}
+
+function extractDownloadedStudyDocument(
+  buf: Buffer,
+  source: StudySourceDescriptor,
+  readAt: string
+): StudyDocumentReadResult {
+  const name = source.name;
+  const lowerName = name.toLowerCase();
+  const lowerMime = (source.mimeType || '').toLowerCase();
+
+  if (lowerMime === 'application/pdf' || lowerMime.includes('pdf') || lowerName.endsWith('.pdf')) {
+    const parsed = extractTextFromPdfBuffer(buf);
+    return {
+      ok: true,
+      source,
+      extractedText: parsed.text,
+      pageCount: parsed.pageCount,
+      pdfBase64: buf.byteLength <= MAX_STUDY_BINARY_BYTES ? buf.toString('base64') : undefined,
+      characterCount: parsed.text.length,
+      readAt,
+    };
+  }
+
+  if (
+    lowerMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    lowerName.endsWith('.docx') ||
+    lowerName.endsWith('.doc')
+  ) {
+    const text = lowerName.endsWith('.docx') || lowerMime.includes('wordprocessingml')
+      ? extractTextFromDocxBuffer(buf)
+      : extractTextFromLegacyOfficeBuffer(buf, 'doc');
+    if (!text) {
+      return {
+        ok: false,
+        code: 'SOURCE_UNREADABLE',
+        error: `Could not extract readable text from "${name}".`,
+        readAt,
+      };
+    }
+    return {
+      ok: true,
+      source,
+      extractedText: text,
+      characterCount: text.length,
+      readAt,
+    };
+  }
+
+  if (
+    lowerMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    lowerMime === 'application/vnd.ms-excel' ||
+    lowerName.endsWith('.xlsx') ||
+    lowerName.endsWith('.xls')
+  ) {
+    const parsed = lowerName.endsWith('.xlsx') || lowerMime.includes('spreadsheetml')
+      ? extractTextFromXlsxBuffer(buf)
+      : { text: extractTextFromLegacyOfficeBuffer(buf, 'xls'), sheetCount: 1 };
+    if (!parsed.text) {
+      return {
+        ok: false,
+        code: 'SOURCE_UNREADABLE',
+        error: `Could not extract readable spreadsheet content from "${name}".`,
+        readAt,
+      };
+    }
+    return {
+      ok: true,
+      source,
+      extractedText: parsed.text,
+      pageCount: parsed.sheetCount,
+      characterCount: parsed.text.length,
+      readAt,
+    };
+  }
+
+  if (
+    lowerMime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+    lowerMime === 'application/vnd.ms-powerpoint' ||
+    lowerName.endsWith('.pptx') ||
+    lowerName.endsWith('.ppt')
+  ) {
+    const parsed = lowerName.endsWith('.pptx') || lowerMime.includes('presentationml')
+      ? extractTextFromPptxBuffer(buf)
+      : { text: extractTextFromLegacyOfficeBuffer(buf, 'ppt'), slideCount: 1 };
+    if (!parsed.text) {
+      return {
+        ok: false,
+        code: 'SOURCE_UNREADABLE',
+        error: `Could not extract readable slide content from "${name}".`,
+        readAt,
+      };
+    }
+    return {
+      ok: true,
+      source,
+      extractedText: parsed.text,
+      pageCount: parsed.slideCount,
+      characterCount: parsed.text.length,
+      readAt,
+    };
+  }
+
+  if (
+    lowerMime === 'text/csv' ||
+    lowerMime === 'text/tab-separated-values' ||
+    lowerName.endsWith('.csv') ||
+    lowerName.endsWith('.tsv')
+  ) {
+    const text = extractTextFromCsvOrTsv(buf.toString('utf8'), name);
+    if (!text) {
+      return {
+        ok: false,
+        code: 'SOURCE_UNREADABLE',
+        error: `No readable rows were found in "${name}".`,
+        readAt,
+      };
+    }
+    return {
+      ok: true,
+      source,
+      extractedText: text,
+      characterCount: text.length,
+      readAt,
+    };
+  }
+
+  const text = buf.toString('utf8').slice(0, MAX_STUDY_TEXT_CHARS).trim();
+  if (!text) {
+    return {
+      ok: false,
+      code: 'SOURCE_UNREADABLE',
+      error: `No readable text was found in "${name}".`,
+      readAt,
+    };
+  }
+  return {
+    ok: true,
+    source,
+    extractedText: text,
+    characterCount: text.length,
+    readAt,
+  };
 }
 
 /**

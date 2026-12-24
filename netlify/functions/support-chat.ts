@@ -60,7 +60,7 @@ export default async (req: Request) => {
         correlationId
       );
     }
-    const session = getSupportSession(sessionId);
+    const session = getSupportSession(sessionId, decodedToken.uid);
     if (session && session.userId !== decodedToken.uid) {
       return secureJsonResponse(
         { ok: false, code: 'FORBIDDEN', error: 'Cannot access another user session.', requestId: correlationId },
@@ -88,7 +88,7 @@ export default async (req: Request) => {
         correlationId
       );
     }
-    const existing = getSupportSession(sessionId);
+    const existing = getSupportSession(sessionId, decodedToken.uid);
     if (existing && existing.userId !== decodedToken.uid) {
       return secureJsonResponse(
         { ok: false, code: 'FORBIDDEN', error: 'Cannot clear another user session.', requestId: correlationId },
@@ -96,7 +96,7 @@ export default async (req: Request) => {
         correlationId
       );
     }
-    clearSupportSession(sessionId);
+    clearSupportSession(sessionId, decodedToken.uid);
     return secureJsonResponse({ ok: true, cleared: true, requestId: correlationId }, 200, correlationId);
   }
 
@@ -137,7 +137,7 @@ export default async (req: Request) => {
     );
   }
 
-  const existing = getSupportSession(sessionId);
+  const existing = getSupportSession(sessionId, decodedToken.uid);
   if (existing && existing.userId !== decodedToken.uid) {
     return secureJsonResponse(
       { ok: false, code: 'FORBIDDEN', error: 'Session belongs to another user.', requestId: correlationId },
@@ -170,12 +170,12 @@ export default async (req: Request) => {
       200,
       correlationId
     );
-  } catch (err: any) {
+  } catch {
     return secureJsonResponse(
       {
         ok: false,
         code: 'SUPPORT_CHAT_ERROR',
-        error: err instanceof Error ? err.message : 'Unable to complete support chat turn.',
+        error: 'Unable to complete support chat turn.',
         requestId: correlationId,
       },
       502,

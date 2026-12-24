@@ -95,12 +95,22 @@ function resolveSafeWorkspacePaths(workspaceRoot: string, prompt: string, explic
   }
 
   const rootResolved = path.resolve(workspaceRoot);
+  const rootWithSep = rootResolved.endsWith(path.sep) ? rootResolved : `${rootResolved}${path.sep}`;
+  let rootReal = rootResolved;
+  try {
+    rootReal = fs.realpathSync(rootResolved);
+  } catch {
+    // fallback to resolved path when root does not exist
+  }
+  const rootRealWithSep = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
   const existing: string[] = [];
   for (const rel of candidates) {
     const abs = path.resolve(rootResolved, rel);
-    if (!abs.startsWith(rootResolved)) continue;
+    if (abs !== rootResolved && !abs.startsWith(rootWithSep)) continue;
     try {
       if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+        const realAbs = fs.realpathSync(abs);
+        if (realAbs !== rootReal && !realAbs.startsWith(rootRealWithSep)) continue;
         existing.push(rel);
       }
     } catch {
@@ -476,30 +486,34 @@ export async function runTechnicalVerification(
     });
   }
 
-  const passedCount = stages.filter((s) => s.outcome === 'PASSED').length;
-  const failedCount = stages.filter((s) => s.outcome === 'FAILED').length;
-  const skippedCount = stages.filter((s) => s.outcome === 'SKIPPED').length;
+  const priorPassedCount = stages.filter((s) => s.outcome === 'PASSED').length;
+  const priorFailedCount = stages.filter((s) => s.outcome === 'FAILED').length;
+  const priorSkippedCount = stages.filter((s) => s.outcome === 'SKIPPED').length;
 
   // Stage 8: Verify final result summary
+  const stage8Outcome = priorFailedCount > 0 ? 'FAILED' : 'PASSED';
+  const passedCount = priorPassedCount + (stage8Outcome === 'PASSED' ? 1 : 0);
+  const failedCount = priorFailedCount + (stage8Outcome === 'FAILED' ? 1 : 0);
+  const skippedCount = priorSkippedCount;
   const finalSummary = `Verification summary: ${passedCount} passed, ${failedCount} failed, ${skippedCount} skipped`;
   const finalEvent = agentActivityHub.emit({
     taskId,
     title: 'Verifying final check outcomes',
     description: 'Aggregating real executed checks and skipped stages',
     toolName: 'result_verifier',
-    status: failedCount > 0 ? 'FAILED' : 'COMPLETED',
+    status: priorFailedCount > 0 ? 'FAILED' : 'COMPLETED',
     category: 'verification',
     verificationStage: 'verify_final_result',
-    verificationOutcome: failedCount > 0 ? 'FAILED' : 'PASSED',
+    verificationOutcome: stage8Outcome,
     resultSummary: finalSummary,
-    ...(failedCount > 0 ? { error: `${failedCount} verification check(s) failed` } : {}),
+    ...(priorFailedCount > 0 ? { error: `${priorFailedCount} verification check(s) failed` } : {}),
   });
   onActivity?.(finalEvent);
 
   stages.push({
     stage: 'verify_final_result',
     label: 'Verify final result',
-    outcome: failedCount > 0 ? 'FAILED' : 'PASSED',
+    outcome: stage8Outcome,
     summary: finalSummary,
     executed: true,
   });
@@ -508,9 +522,9 @@ export async function runTechnicalVerification(
     taskId,
     executedAt: new Date().toISOString(),
     stages,
-    passedCount: stages.filter((s) => s.outcome === 'PASSED').length,
-    failedCount: stages.filter((s) => s.outcome === 'FAILED').length,
-    skippedCount: stages.filter((s) => s.outcome === 'SKIPPED').length,
+    passedCount,
+    failedCount,
+    skippedCount,
     affectedFiles,
   };
 }

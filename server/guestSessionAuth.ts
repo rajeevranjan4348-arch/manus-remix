@@ -7,12 +7,23 @@ const DEFAULT_TTL_SECONDS = 12 * 60 * 60; // 12 hours
 // In-memory process fallback secret when SESSION_SECRET / POLICY_GATEWAY_SECRET is not set.
 let ephemeralProcessSecret: string | null = null;
 
+function isProductionRuntime(): boolean {
+  return (
+    process.env.NODE_ENV === 'production' ||
+    process.env.NETLIFY === 'true' ||
+    process.env.CONTEXT === 'production'
+  );
+}
+
 function getSigningSecret(): string {
   const configured =
     process.env.SESSION_SECRET?.trim() ||
     process.env.POLICY_GATEWAY_SECRET?.trim();
   if (configured && configured.length >= 16) {
     return configured;
+  }
+  if (isProductionRuntime()) {
+    throw new Error('SESSION_SECRET or POLICY_GATEWAY_SECRET (min 16 chars) is required in production.');
   }
   if (!ephemeralProcessSecret) {
     ephemeralProcessSecret = crypto.randomBytes(32).toString('hex');
@@ -144,10 +155,45 @@ export function isSameOriginOrLocalRequest(
   originHeader?: string | null,
   hostHeader?: string | null
 ): boolean {
-  if (!originHeader) return true;
+  const isProd = isProductionRuntime();
+  if (!originHeader) {
+    return !isProd;
+  }
   try {
     const originUrl = new URL(originHeader);
-    if (!hostHeader) return true;
+    if (originUrl.protocol !== 'https:' && originUrl.protocol !== 'http:') {
+      return false;
+    }
+    const isLocalHost = originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1';
+    if (isProd && originUrl.protocol !== 'https:' && !isLocalHost) {
+      return false;
+    }
+
+    const configuredOrigins = [
+      process.env.URL,
+      process.env.APP_URL,
+      ...(process.env.ALLOWED_ORIGINS || '').split(','),
+    ]
+      .map((entry) => (entry || '').trim())
+      .filter(Boolean);
+
+    if (isProd && configuredOrigins.length > 0) {
+      for (const candidate of configuredOrigins) {
+        try {
+          const parsedCandidate = new URL(candidate);
+          if (parsedCandidate.origin.toLowerCase() === originUrl.origin.toLowerCase()) {
+            return true;
+          }
+        } catch {
+          // ignore invalid env entries
+        }
+      }
+      return false;
+    }
+
+    if (!hostHeader) {
+      return !isProd;
+    }
     const normalizedHost = hostHeader.split(',')[0].trim().toLowerCase();
     return originUrl.host.toLowerCase() === normalizedHost;
   } catch {

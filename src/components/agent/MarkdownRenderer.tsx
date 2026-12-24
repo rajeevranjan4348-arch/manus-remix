@@ -147,9 +147,9 @@ export function detectStreamingCodeBlockState(
 }
 
 const UltraLiteMarkdownImage = memo(function UltraLiteMarkdownImage(
-  props: React.ImgHTMLAttributes<HTMLImageElement>
+  props: React.ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }
 ) {
-  const { src, alt, className, ...rest } = props;
+  const { src, alt, className, node: _node, ...rest } = props;
   const {
     src: resolvedSrc,
     isOptimized,
@@ -477,7 +477,7 @@ const MARKDOWN_COMPONENTS = {
 export function safeMarkdownUrlTransform(url: string): string {
   const raw = String(url || '').trim();
   if (!raw) return '';
-  if (/^data:image\/(?:png|jpe?g|webp|gif|bmp|avif|svg\+xml);(?:base64|utf8),/i.test(raw)) {
+  if (/^data:image\/(?:png|jpe?g|webp|gif|bmp|avif);(?:base64|utf8),/i.test(raw)) {
     return raw;
   }
   const colonIdx = raw.indexOf(':');

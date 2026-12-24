@@ -589,11 +589,21 @@ export function EditorialImageMosaic({
                 </button>
               )}
 
-              <img
-                src={activeLightbox.url || activeLightbox.thumbnailUrl}
-                alt={activeLightbox.title || subjectLabel || 'Preview'}
-                className="max-h-[75vh] max-w-full rounded-2xl object-contain border border-white/15 bg-black/40"
-              />
+              {(() => {
+                const safeLightboxSrc = isSafeEditorialImageUrl(activeLightbox.url)
+                  ? activeLightbox.url
+                  : isSafeEditorialImageUrl(activeLightbox.thumbnailUrl)
+                    ? activeLightbox.thumbnailUrl
+                    : undefined;
+                if (!safeLightboxSrc) return null;
+                return (
+                  <img
+                    src={safeLightboxSrc}
+                    alt={activeLightbox.title || subjectLabel || 'Preview'}
+                    className="max-h-[75vh] max-w-full rounded-2xl object-contain border border-white/15 bg-black/40"
+                  />
+                );
+              })()}
 
               {validImages.length > 1 && (
                 <button

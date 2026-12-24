@@ -40,6 +40,7 @@ class AppLauncherService(
     private data class LastLaunch(
         val packageName: String,
         val fingerprint: String,
+        val commandId: String?,
         val at: Long
     )
 
@@ -102,7 +103,7 @@ class AppLauncherService(
         )
 
         if (launchResult.success) {
-            lastLaunch = LastLaunch(app.packageName, fingerprint(app, resolvedBy), clock())
+            lastLaunch = LastLaunch(app.packageName, fingerprint(app, resolvedBy), commandId, clock())
         }
         logger.log(
             if (launchResult.success) "INFO" else "WARN",
@@ -156,9 +157,13 @@ class AppLauncherService(
                 confidence = 1.0
             )
         }
-        val result = executor.launch(verified.packageName).copy(resolvedBy = "package", confidence = 1.0)
+        val result = executor.launch(verified.packageName).copy(
+            appName = verified.appName,
+            resolvedBy = "package",
+            confidence = 1.0
+        )
         if (result.success) {
-            lastLaunch = LastLaunch(verified.packageName, fingerprint(verified, "package"), clock())
+            lastLaunch = LastLaunch(verified.packageName, fingerprint(verified, "package"), commandId, clock())
         }
         return result
     }
@@ -166,7 +171,8 @@ class AppLauncherService(
     /**
      * Short-lived idempotency guard:
      *  - the same explicit commandId inside the window never launches twice
-     *  - two rapid identical launches of the same app inside the window are treated as one
+     *  - distinct explicit commandIds are allowed through
+     *  - two rapid identical launches without commandId inside the window are treated as one
      */
     private fun detectDuplicate(app: AppInfo, commandId: String?, resolvedBy: String): LaunchResult? {
         val previous = lastLaunch ?: return null
@@ -174,7 +180,12 @@ class AppLauncherService(
         val elapsed = clock() - previous.at
         if (elapsed !in 0..DUPLICATE_WINDOW_MS) return null
         val sameFingerprint = fingerprint(app, resolvedBy) == previous.fingerprint
-        if (commandId != null || sameFingerprint) {
+        val isDuplicate = when {
+            commandId != null && previous.commandId != null -> commandId == previous.commandId
+            commandId != null || previous.commandId != null -> false
+            else -> sameFingerprint
+        }
+        if (isDuplicate) {
             return LaunchResult(
                 success = true,
                 status = LaunchStatus.ALREADY_LAUNCHING,

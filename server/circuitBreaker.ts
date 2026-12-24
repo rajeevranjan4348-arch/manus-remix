@@ -12,7 +12,7 @@ export interface CircuitBreakerOptions {
   serviceName?: string;
   failureThreshold?: number;       // Number of consecutive failures to trip circuit (default: 3)
   resetTimeoutMs?: number;         // Time in ms to remain open before half-open probe (default: 30000)
-  halfOpenSuccessThreshold?: number; // Number of consecutive successes in HALF_OPEN to close circuit (default: 2)
+  halfOpenSuccessThreshold?: number; // Number of consecutive successes in HALF_OPEN to close circuit (default: 1)
   isFailure?: (error: any) => boolean;
 }
 
@@ -99,13 +99,20 @@ export class StreamingCircuitBreaker {
       return this.isFailurePredicate(error);
     }
 
-    if (!error) return true;
+    if (!error) return false;
+    if (error?.name === 'AbortError') return false;
     const status = error?.status || error?.statusCode || error?.response?.status;
     const code = error?.code || error?.error?.code;
     const msg = String(error?.message || error || '').toLowerCase();
 
-    // 4xx client errors (like 400 Bad Request, 404 Not Found) are not service outages
-    if (status === 400 || status === 404 || status === 422) {
+    // 4xx client/auth errors (other than 429 rate limit) are not service outages
+    if (
+      status === 400 ||
+      status === 401 ||
+      status === 403 ||
+      status === 404 ||
+      status === 422
+    ) {
       return false;
     }
 
@@ -114,23 +121,26 @@ export class StreamingCircuitBreaker {
       status === 500 || status === 502 || status === 503 || status === 504 ||
       status === 429 || code === 'ECONNRESET' || code === 'ETIMEDOUT' ||
       code === 'ECONNREFUSED' || code === 'ENOTFOUND' ||
-      msg.includes('503') || msg.includes('502') || msg.includes('504') ||
+      msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('504') ||
       msg.includes('unavailable') || msg.includes('overloaded') ||
-      msg.includes('timeout') || msg.includes('deadline') ||
-      msg.includes('abort') || msg.includes('resource_exhausted') ||
+      msg.includes('timeout') || msg.includes('timed out') || msg.includes('deadline') ||
+      msg.includes('resource_exhausted') ||
       msg.includes('rate limit') || msg.includes('quota') ||
-      msg.includes('network') || msg.includes('fetch failed')
+      msg.includes('network') || msg.includes('fetch failed') ||
+      msg.includes('econnreset') || msg.includes('etimedout') ||
+      msg.includes('econnrefused') || msg.includes('enotfound')
     ) {
       return true;
     }
 
-    return true;
+    return false;
   }
 
   /**
    * Records a successful operation, transitioning from HALF_OPEN to CLOSED if threshold met.
    */
   recordSuccess(): void {
+    this.getState();
     this.totalRequests += 1;
     this.totalSuccesses += 1;
     this.lastSuccessTime = Date.now();
@@ -152,14 +162,15 @@ export class StreamingCircuitBreaker {
    * Records a failure and trips the circuit to OPEN if threshold reached or if in HALF_OPEN.
    */
   recordFailure(error?: any): void {
+    this.getState();
     this.totalRequests += 1;
-    this.totalFailures += 1;
 
     // Check if error qualifies as an outage failure
     if (!this.isOutageError(error)) {
       return;
     }
 
+    this.totalFailures += 1;
     this.failureCount += 1;
     this.lastFailureTime = Date.now();
 

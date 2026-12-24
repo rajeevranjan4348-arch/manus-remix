@@ -4,6 +4,7 @@
  */
 
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import type { DurableRequestContext } from '../../server/sandbox/durableStore';
 import { redactSensitiveExecutionText } from '../../server/sandbox/security';
 import {
@@ -20,8 +21,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) } });
 }
 
 function extractBearerToken(req: Request): string | undefined {
@@ -33,14 +34,74 @@ function extractBearerToken(req: Request): string | undefined {
 }
 
 async function readJsonBody(req: Request, maxBytes = 64 * 1024) {
-  const raw = await req.text();
-  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+  const parsed = await parseJsonBodyLimited(req, maxBytes);
+  if (!parsed.ok) {
     return {
       ok: false as const,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+      response: jsonResponse({ ok: false, code: parsed.code, error: parsed.error }, parsed.status),
     };
   }
-  if (!raw.trim()) return { ok: true as const, data: {}, raw };
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
+    return {
+      ok: false as const,
+      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
+    };
+  }
+  return { ok: true as const, data: parsed.value as Record<string, any> };
+}
+
+async function readRawJsonBodyLimited(req: Request, maxBytes = 64 * 1024) {
+  const cl = req.headers.get('content-length');
+  if (cl !== null) {
+    if (!/^\d+$/.test(cl)) {
+      return {
+        ok: false as const,
+        response: jsonResponse({ ok: false, code: 'INVALID_CONTENT_LENGTH', error: 'Content-Length must be a non-negative integer.' }, 400),
+      };
+    }
+    if (Number(cl) > maxBytes) {
+      return {
+        ok: false as const,
+        response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+      };
+    }
+  }
+  let raw = '';
+  if (req.body) {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel('Payload exceeds allowed limit.').catch(() => {});
+          return {
+            ok: false as const,
+            response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+          };
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+    } catch {
+      return {
+        ok: false as const,
+        response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Unable to read request body.' }, 400),
+      };
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  if (!raw.trim()) return { ok: true as const, data: {} as Record<string, any>, raw };
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -49,7 +110,7 @@ async function readJsonBody(req: Request, maxBytes = 64 * 1024) {
         response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
       };
     }
-    return { ok: true as const, data: parsed, raw };
+    return { ok: true as const, data: parsed as Record<string, any>, raw };
   } catch {
     return {
       ok: false as const,
@@ -73,7 +134,7 @@ export async function handleSchedulerRequest(
     if (req.method !== 'POST') {
       return jsonResponse({ ok: false, code: 'METHOD_NOT_ALLOWED', error: 'POST required for scheduler dispatch.' }, 405);
     }
-    const parsed = await readJsonBody(req);
+    const parsed = await readRawJsonBodyLimited(req);
     if (!parsed.ok) return parsed.response;
 
     if (!engine.verifySchedulerRequest(parsed.raw, req.headers)) {
@@ -113,8 +174,15 @@ export async function handleSchedulerRequest(
   }
 
   const rl = await checkSharedRateLimit(`scheduler:${decoded.uid}`, 60, 60);
+  if (rl.unavailable) {
+    return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Scheduler API temporarily unavailable.' }, 503);
+  }
   if (!rl.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for scheduler API.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for scheduler API.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSeconds) },
+    );
   }
 
   const ctx: DurableRequestContext = {

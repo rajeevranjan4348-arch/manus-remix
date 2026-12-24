@@ -177,13 +177,13 @@ const ALLOWED_REFERENCE_IMAGE_MIMES = new Set([
 const MAX_REFERENCE_IMAGE_BASE64_CHARS = 14_000_000;
 const PAID_RASTER_COOLDOWN_MS = 5 * 60_000;
 
-let paidRasterCooldownUntil = 0;
+const paidRasterCooldownByModel = new Map<string, number>();
 
 /**
  * Resets the in-memory paid raster cooldown (primarily for tests or after key updates).
  */
 export function resetPaidImageModelCooldown(): void {
-  paidRasterCooldownUntil = 0;
+  paidRasterCooldownByModel.clear();
 }
 
 /**
@@ -219,19 +219,282 @@ export function sanitizeImageSize(
   return fallbackPrompt ? parseImageSizeFromPrompt(fallbackPrompt).imageSize : '1K';
 }
 
+const ALLOWED_SVG_TAGS = new Set([
+  'svg', 'g', 'defs', 'title', 'desc', 'symbol', 'use', 'image',
+  'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path',
+  'text', 'tspan',
+  'lineargradient', 'radialgradient', 'stop',
+  'clippath', 'mask', 'pattern', 'marker',
+  'filter', 'fegaussianblur', 'feoffset', 'feblend', 'fecolormatrix',
+  'fecomponenttransfer', 'fefuncr', 'fefuncg', 'fefuncb', 'fefunca',
+  'fecomposite', 'feflood', 'femerge', 'femergenode', 'fedropshadow',
+  'feturbulence', 'fedisplacementmap', 'fespecularlighting', 'fediffuselighting',
+  'fepointlight', 'fedistantlight', 'fespotlight',
+]);
+
+// Containers whose entire subtree (including text children) must be dropped
+const DROPPED_SVG_CONTAINERS = new Set([
+  'script', 'foreignobject', 'style', 'iframe', 'object', 'embed', 'applet',
+  'noscript', 'textarea', 'template', 'audio', 'video', 'canvas', 'form',
+  'handler', 'listener',
+]);
+
+const ALLOWED_SVG_ATTRS = new Set([
+  'xmlns', 'xmlns:xlink', 'version', 'id', 'class', 'role', 'aria-label', 'aria-hidden',
+  'viewbox', 'preserveaspectratio', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+  'cx', 'cy', 'r', 'rx', 'ry', 'dx', 'dy', 'fx', 'fy', 'fr', 'd', 'points', 'pathlength',
+  'transform', 'transform-origin',
+  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity',
+  'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset',
+  'opacity', 'color', 'display', 'visibility', 'overflow', 'paint-order', 'vector-effect',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline',
+  'letter-spacing', 'word-spacing', 'text-decoration', 'alignment-baseline',
+  'gradientunits', 'gradienttransform', 'spreadmethod', 'offset', 'stop-color', 'stop-opacity',
+  'patternunits', 'patterncontentunits', 'patterntransform',
+  'clippathunits', 'clip-path', 'clip-rule', 'maskunits', 'maskcontentunits', 'mask',
+  'marker-start', 'marker-mid', 'marker-end', 'markerunits', 'markerwidth', 'markerheight', 'refx', 'refy', 'orient',
+  'filter', 'filterunits', 'primitiveunits', 'stddeviation', 'in', 'in2', 'result',
+  'mode', 'type', 'values', 'operator', 'k1', 'k2', 'k3', 'k4', 'scale',
+  'xchannelselector', 'ychannelselector', 'basefrequency', 'numoctaves', 'seed',
+  'stitchtiles', 'flood-color', 'flood-opacity', 'surfaceScale', 'surfacescale',
+  'specularconstant', 'specularexponent', 'diffuseconstant', 'lighting-color',
+  'slope', 'intercept', 'amplitude', 'exponent', 'tablevalues', 'azimuth', 'elevation',
+  'pointsatx', 'pointsaty', 'pointsatz', 'limitingconeangle',
+  'href', 'xlink:href', 'style',
+]);
+
+const URL_BEARING_SVG_ATTRS = new Set([
+  'fill', 'stroke', 'filter', 'clip-path', 'mask',
+  'marker-start', 'marker-mid', 'marker-end',
+]);
+
+function decodeXmlEntitiesForCheck(raw: string): string {
+  let out = raw;
+  for (let pass = 0; pass < 3; pass++) {
+    const next = out
+      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+        const cp = parseInt(hex, 16);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&#(\d+);?/g, (_, dec) => {
+        const cp = parseInt(dec, 10);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&colon;/gi, ':')
+      .replace(/&tab;/gi, '\t')
+      .replace(/&newline;/gi, '\n')
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&amp;/gi, '&');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeXmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function isSafeSvgHref(tagName: string, rawValue: string): boolean {
+  const decoded = decodeXmlEntitiesForCheck(rawValue).replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (!decoded) return false;
+  if (/^#[A-Za-z0-9_.:-]+$/.test(decoded)) return true;
+  if (tagName === 'image') {
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(decoded)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeSvgStyleAttr(rawStyle: string): string | null {
+  const decoded = decodeXmlEntitiesForCheck(rawStyle);
+  if (/(@import|expression\s*\(|javascript:|vbscript:|behavior\s*:|-moz-binding)/i.test(decoded)) {
+    return null;
+  }
+  const safeDecls: string[] = [];
+  for (const part of decoded.split(';')) {
+    const colonIdx = part.indexOf(':');
+    if (colonIdx === -1) continue;
+    const prop = part.slice(0, colonIdx).trim().toLowerCase();
+    const val = part.slice(colonIdx + 1).trim();
+    if (!prop || !val || !/^[a-z-]+$/.test(prop)) continue;
+    if (/url\s*\(/i.test(val)) {
+      const compactVal = val.replace(/[\u0000-\u0020\u007f]+/g, '');
+      const urlMatches = compactVal.match(/url\(([^)]*)\)/gi) || [];
+      const allLocal = urlMatches.every((m) => /^url\(["']?#[A-Za-z0-9_.:-]+["']?\)$/i.test(m));
+      if (!allLocal) continue;
+    }
+    safeDecls.push(`${prop}:${val}`);
+  }
+  return safeDecls.length > 0 ? safeDecls.join(';') : null;
+}
+
+function sanitizeSvgAttrValue(tagName: string, attrName: string, rawValue: string): string | null {
+  const lowerAttr = attrName.toLowerCase();
+  if (lowerAttr.startsWith('on') || lowerAttr === 'src' || lowerAttr === 'formaction' || lowerAttr === 'attributename') {
+    return null;
+  }
+  if (!ALLOWED_SVG_ATTRS.has(lowerAttr)) {
+    return null;
+  }
+  const decoded = decodeXmlEntitiesForCheck(rawValue).trim();
+  if (lowerAttr === 'href' || lowerAttr === 'xlink:href') {
+    return isSafeSvgHref(tagName, rawValue) ? decoded.replace(/[\u0000-\u0020\u007f]+/g, '') : null;
+  }
+  if (lowerAttr === 'xmlns') {
+    return decoded === 'http://www.w3.org/2000/svg' ? decoded : null;
+  }
+  if (lowerAttr === 'xmlns:xlink') {
+    return decoded === 'http://www.w3.org/1999/xlink' ? decoded : null;
+  }
+  if (lowerAttr === 'style') {
+    return sanitizeSvgStyleAttr(rawValue);
+  }
+  if (URL_BEARING_SVG_ATTRS.has(lowerAttr) && /url\s*\(/i.test(decoded)) {
+    const compact = decoded.replace(/[\u0000-\u0020\u007f]+/g, '');
+    const urlMatches = compact.match(/url\(([^)]*)\)/gi) || [];
+    const allLocal = urlMatches.every((m) => /^url\(["']?#[A-Za-z0-9_.:-]+["']?\)$/i.test(m));
+    if (!allLocal) return null;
+  }
+  if (/(?:javascript|vbscript|data\s*:\s*text\/html|data\s*:\s*image\/svg\+xml)/i.test(decoded.replace(/[\u0000-\u0020]+/g, ''))) {
+    return null;
+  }
+  return decoded;
+}
+
 /**
- * Strips active/executable markup and unsafe URL schemes from Gemini-authored SVG illustrations.
+ * Strict allowlist SVG sanitizer that strips executable elements, SMIL mutation tags,
+ * event handlers, external URLs, and entity-obfuscated dangerous schemes from Gemini-authored SVGs.
  */
 export function sanitizeGeneratedSvg(rawSvg: string): string {
-  return String(rawSvg || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/<(?:iframe|object|embed|applet|meta|base|link)[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|meta|base|link)>/gi, '')
-    .replace(/<(?:iframe|object|embed|applet|meta|base|link)[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\s(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
-    .replace(/\ssrc\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '')
-    .trim();
+  const input = String(rawSvg || '').trim();
+  if (!input) return '';
+
+  const out: string[] = [];
+  const droppedStack: string[] = [];
+  let i = 0;
+
+  while (i < input.length) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) {
+      if (droppedStack.length === 0) {
+        out.push(escapeXmlText(decodeXmlEntitiesForCheck(input.slice(i))));
+      }
+      break;
+    }
+
+    if (lt > i && droppedStack.length === 0) {
+      out.push(escapeXmlText(decodeXmlEntitiesForCheck(input.slice(i, lt))));
+    }
+
+    // Strip XML comments, DOCTYPE, processing instructions, CDATA
+    if (input.startsWith('<!--', lt)) {
+      const endComment = input.indexOf('-->', lt + 4);
+      i = endComment === -1 ? input.length : endComment + 3;
+      continue;
+    }
+    if (input.startsWith('<![CDATA[', lt)) {
+      const endCdata = input.indexOf(']]>', lt + 9);
+      i = endCdata === -1 ? input.length : endCdata + 3;
+      continue;
+    }
+    if (input.startsWith('<!', lt) || input.startsWith('<?', lt)) {
+      const endDecl = input.indexOf('>', lt + 2);
+      i = endDecl === -1 ? input.length : endDecl + 1;
+      continue;
+    }
+
+    // Find tag end respecting quoted attribute values
+    let pos = lt + 1;
+    let quote: string | null = null;
+    while (pos < input.length) {
+      const ch = input[pos];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      pos += 1;
+    }
+    if (pos >= input.length) break;
+
+    const rawTag = input.slice(lt + 1, pos).trim();
+    i = pos + 1;
+    if (!rawTag) continue;
+
+    // Closing tag
+    if (rawTag.startsWith('/')) {
+      const closeName = rawTag.slice(1).trim().split(/\s+/)[0]?.toLowerCase() || '';
+      if (droppedStack.length > 0) {
+        if (droppedStack[droppedStack.length - 1] === closeName) {
+          droppedStack.pop();
+        }
+        continue;
+      }
+      if (ALLOWED_SVG_TAGS.has(closeName)) {
+        out.push(`</${closeName}>`);
+      }
+      continue;
+    }
+
+    const selfClosing = rawTag.endsWith('/');
+    const tagBody = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
+    const nameMatch = tagBody.match(/^([A-Za-z][A-Za-z0-9:_-]*)/);
+    if (!nameMatch) continue;
+    const rawName = nameMatch[1];
+    const tagName = rawName.toLowerCase();
+
+    if (DROPPED_SVG_CONTAINERS.has(tagName)) {
+      if (!selfClosing) {
+        droppedStack.push(tagName);
+      }
+      continue;
+    }
+
+    if (droppedStack.length > 0) {
+      continue;
+    }
+
+    // Disallowed non-container elements (e.g. <a>, <set>, <animate*>) are unwrapped/dropped
+    if (!ALLOWED_SVG_TAGS.has(tagName)) {
+      continue;
+    }
+
+    const attrStr = tagBody.slice(rawName.length);
+    const serializedAttrs: string[] = [];
+    const attrRegex = /([A-Za-z_:][A-Za-z0-9_.:-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let attrMatch: RegExpExecArray | null;
+    while ((attrMatch = attrRegex.exec(attrStr)) !== null) {
+      const attrName = attrMatch[1];
+      const attrVal = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
+      const safeVal = sanitizeSvgAttrValue(tagName, attrName, attrVal);
+      if (safeVal !== null) {
+        serializedAttrs.push(`${attrName}="${escapeXmlAttr(safeVal)}"`);
+      }
+    }
+
+    const attrSegment = serializedAttrs.length > 0 ? ` ${serializedAttrs.join(' ')}` : '';
+    out.push(`<${rawName}${attrSegment}${selfClosing ? '/>' : '>'}`);
+  }
+
+  return out.join('').trim();
 }
 
 function normalizeReferenceMime(rawMime: string): string | null {
@@ -759,14 +1022,16 @@ export async function generateImageWithGemini(
     useImageSearch: request.useImageSearch,
   });
 
-  // Short-circuit paid raster models when explicitly skipped or during active cooldown after a billing/tier rejection
-  const inPaidCooldown = Date.now() < paidRasterCooldownUntil;
-  const activeRasterModels =
-    request.skipPaidModels || inPaidCooldown
-      ? []
-      : speedMode === 'fast'
-        ? candidateModels.slice(0, 1)
-        : candidateModels;
+  // Short-circuit paid raster models per model when explicitly skipped or during active cooldown after a billing/tier rejection
+  const nowMs = Date.now();
+  const baseRasterModels = request.skipPaidModels
+    ? []
+    : speedMode === 'fast'
+      ? candidateModels.slice(0, 1)
+      : candidateModels;
+  const activeRasterModels = baseRasterModels.filter(
+    (m) => nowMs >= (paidRasterCooldownByModel.get(m) ?? 0)
+  );
 
   const taskId = request.taskId || `img_task_${Date.now()}`;
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -800,7 +1065,7 @@ export async function generateImageWithGemini(
           'Image generation cancelled by client',
           'CANCELLED',
           499,
-          true
+          false
         );
       }
 
@@ -916,22 +1181,33 @@ export async function generateImageWithGemini(
           message: textParts.filter(Boolean).join(' ').trim() || `Model ${model} did not return an image for this prompt.`,
         };
       } catch (err: any) {
+        if (request.signal?.aborted || err?.name === 'AbortError') {
+          activityHandle.cancel('Image generation cancelled by client');
+          throw new ImageGenerationBackendError(
+            'Image generation cancelled by client',
+            'CANCELLED',
+            499,
+            false
+          );
+        }
         const errStatus = Number(err?.status || err?.statusCode || 0) || undefined;
         const errMessage = typeof err?.message === 'string' ? err.message : 'Image model request failed';
         lastModelError = { status: errStatus, message: errMessage };
+        const isTransientRateLimit =
+          errStatus === 429 || /rate.?limit|too many requests/i.test(errMessage);
         const isPaidTierOrBillingFailure =
           PAID_RASTER_MODELS.has(model) &&
+          !isTransientRateLimit &&
           (errStatus === 401 ||
             errStatus === 403 ||
-            errStatus === 429 ||
-            /permission_denied|resource_exhausted|quota|billing|paid|not\s+found|404/i.test(errMessage));
+            errStatus === 404 ||
+            /permission_denied|billing|paid|not\s+found|404/i.test(errMessage));
 
         activityHandle.fail(`Model ${model} unavailable (${err?.status || err?.code || 'fallback'})`);
 
         if (isPaidTierOrBillingFailure) {
-          // Short-circuit remaining paid raster models so standard-tier keys immediately use valid Gemini visual synthesis
-          paidRasterCooldownUntil = Date.now() + PAID_RASTER_COOLDOWN_MS;
-          break;
+          // Place only the failing model on cooldown so other models remain eligible
+          paidRasterCooldownByModel.set(model, Date.now() + PAID_RASTER_COOLDOWN_MS);
         }
       }
     }
@@ -965,7 +1241,7 @@ export async function generateImageWithGemini(
           'Image generation cancelled by client',
           'CANCELLED',
           499,
-          true
+          false
         );
       }
       const svgActivityHandle = agentActivityHub.startActivity(
@@ -1045,7 +1321,7 @@ export async function generateImageWithGemini(
         const svgMatch = rawSvgText.match(/<svg[\s\S]*?<\/svg>/i);
         if (svgMatch) {
           const cleanSvg = sanitizeGeneratedSvg(svgMatch[0]);
-          if (cleanSvg.startsWith('<svg') && cleanSvg.endsWith('</svg>')) {
+          if (/^<svg[\s>]/i.test(cleanSvg) && /<\/svg>$/i.test(cleanSvg)) {
             const base64Svg = Buffer.from(cleanSvg, 'utf-8').toString('base64');
             svgActivityHandle.complete(`Generated vector artwork with ${svgModel}`);
             return {
@@ -1067,6 +1343,15 @@ export async function generateImageWithGemini(
         }
         svgActivityHandle.fail(`Model ${svgModel} did not return valid SVG markup; trying next model`);
       } catch (svgErr: any) {
+        if (request.signal?.aborted || svgErr?.name === 'AbortError') {
+          svgActivityHandle.cancel('Image generation cancelled by client');
+          throw new ImageGenerationBackendError(
+            'Image generation cancelled by client',
+            'CANCELLED',
+            499,
+            false
+          );
+        }
         const errStatus = Number(svgErr?.status || svgErr?.statusCode || 0) || undefined;
         const errMessage = typeof svgErr?.message === 'string' ? svgErr.message : 'Visual model request failed';
         lastSvgError = { status: errStatus, message: errMessage };

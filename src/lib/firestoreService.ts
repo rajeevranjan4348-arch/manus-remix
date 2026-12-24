@@ -62,6 +62,28 @@ function getAuthenticatedUser() {
   return currentUser;
 }
 
+function userScopedKey(uid: string, key: string): string {
+  return `${uid}:${key}`;
+}
+
+function fnv1aHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function clearFirestoreUserCaches(): void {
+  profileReadCache.clear();
+  writeSignatureCache.clear();
+  conversationsReadCache.clear();
+  messagesReadCache.clear();
+  completedConversationIds.clear();
+  conversationCreatedAtCache.clear();
+}
+
 // User Profile Operations
 export async function syncUserProfile(profile: FirebaseUserProfile): Promise<void> {
   const currentUser = getAuthenticatedUser();
@@ -198,12 +220,80 @@ const MAX_CONVERSATION_PROMPT_LEN = 10_000;
 const completedConversationIds = new Set<string>();
 const conversationCreatedAtCache = new Map<string, string>();
 
-function getCanonicalCreatedAt(conversationId: string, candidate?: string): string {
-  const existing = conversationCreatedAtCache.get(conversationId);
+function getCanonicalCreatedAt(uid: string, conversationId: string, candidate?: string): string {
+  const scopedKey = userScopedKey(uid, conversationId);
+  const existing = conversationCreatedAtCache.get(scopedKey);
   if (existing) return existing;
   const resolved = String(candidate || new Date().toISOString()).slice(0, 64);
-  conversationCreatedAtCache.set(conversationId, resolved);
+  conversationCreatedAtCache.set(scopedKey, resolved);
   return resolved;
+}
+
+function serializeConversationResultForFirestore(result: unknown): string {
+  if (!result) return '';
+  if (typeof result === 'string') {
+    return result.length > MAX_CONVERSATION_RESULT_LEN
+      ? result.slice(0, MAX_CONVERSATION_RESULT_LEN)
+      : result;
+  }
+
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(result);
+  } catch {
+    return '';
+  }
+  if (serialized.length <= MAX_CONVERSATION_RESULT_LEN) {
+    return serialized;
+  }
+
+  if (typeof result === 'object' && !Array.isArray(result)) {
+    const clone: Record<string, any> = { ...(result as Record<string, any>) };
+    const preferredFields = ['content', 'markdown', 'text', 'output', 'summary', 'html', 'raw'];
+    for (let attempt = 0; attempt < 16 && serialized.length > MAX_CONVERSATION_RESULT_LEN; attempt++) {
+      const overflow = serialized.length - MAX_CONVERSATION_RESULT_LEN;
+      let targetKey = preferredFields.find(
+        (key) => typeof clone[key] === 'string' && clone[key].length > 0
+      );
+      if (!targetKey) {
+        let longestLen = 0;
+        for (const [k, v] of Object.entries(clone)) {
+          if (typeof v === 'string' && v.length > longestLen) {
+            longestLen = v.length;
+            targetKey = k;
+          }
+        }
+      }
+      if (!targetKey) break;
+      const currentVal = clone[targetKey] as string;
+      const nextLen = Math.max(0, currentVal.length - overflow - 64);
+      if (nextLen >= currentVal.length) break;
+      clone[targetKey] = currentVal.slice(0, nextLen);
+      clone.truncated = true;
+      serialized = JSON.stringify(clone);
+    }
+
+    if (serialized.length <= MAX_CONVERSATION_RESULT_LEN) {
+      return serialized;
+    }
+
+    const fallback: Record<string, any> = {
+      type: typeof clone.type === 'string' ? clone.type.slice(0, 64) : 'chat',
+      truncated: true,
+    };
+    if (typeof clone.content === 'string') {
+      fallback.content = clone.content.slice(0, MAX_CONVERSATION_RESULT_LEN - 256);
+    }
+    const fallbackSerialized = JSON.stringify(fallback);
+    if (fallbackSerialized.length <= MAX_CONVERSATION_RESULT_LEN) {
+      return fallbackSerialized;
+    }
+  }
+
+  return JSON.stringify({
+    truncated: true,
+    preview: serialized.slice(0, Math.max(0, MAX_CONVERSATION_RESULT_LEN - 128)),
+  });
 }
 
 function isValidFirestoreDocId(id: unknown): id is string {
@@ -233,10 +323,11 @@ export async function saveConversationToFirestore(
   const currentUser = getAuthenticatedUser();
 
   if (!options?.skipOfflineQueue && isClientOffline()) {
+    if (!currentUser) return;
     await enqueueOfflineTaskUpdate({
       opType: 'upsert_conversation',
       taskId: conv.id,
-      userId: currentUser?.uid,
+      userId: currentUser.uid,
       payload: conv,
       updatedAt: conv.updatedAt || new Date().toISOString(),
     });
@@ -246,23 +337,17 @@ export async function saveConversationToFirestore(
   if (!currentUser) return;
 
   const path = `conversations/${conv.id}`;
-  const rawSerializedResult = conv.result
-    ? typeof conv.result === 'string'
-      ? conv.result
-      : JSON.stringify(conv.result)
-    : '';
-  const serializedResult =
-    rawSerializedResult.length > MAX_CONVERSATION_RESULT_LEN
-      ? rawSerializedResult.slice(0, MAX_CONVERSATION_RESULT_LEN)
-      : rawSerializedResult;
+  const sigKey = userScopedKey(currentUser.uid, path);
+  const convKey = userScopedKey(currentUser.uid, conv.id);
+  const serializedResult = serializeConversationResultForFirestore(conv.result);
   const sanitizedSteps = sanitizeStepsForFirestore(conv.steps);
   const stepsSig = sanitizedSteps
     ? `${sanitizedSteps.length}:${sanitizedSteps.map((s) => s.status).join(',')}`
     : '0';
-  const resultSig = `${serializedResult.length}:${serializedResult.slice(0, 48)}:${serializedResult.slice(-48)}`;
+  const resultSig = `${serializedResult.length}:${fnv1aHash(serializedResult)}`;
   const signature = `${conv.title || ''}|${conv.status || 'idle'}|${conv.projectId || ''}|${stepsSig}|${resultSig}`;
 
-  if (!options?.skipOfflineQueue && writeSignatureCache.get(path) === signature) {
+  if (!options?.skipOfflineQueue && writeSignatureCache.get(sigKey) === signature) {
     recordFirestoreWriteCoalesced();
     return;
   }
@@ -272,8 +357,8 @@ export async function saveConversationToFirestore(
       ? conv.status
       : 'idle';
     const mode = conv.mode === 'work' ? 'work' : 'chat';
-    const isReopeningCompleted = completedConversationIds.has(conv.id) && status === 'running';
-    const canonicalCreatedAt = getCanonicalCreatedAt(conv.id, conv.createdAt);
+    const isReopeningCompleted = completedConversationIds.has(convKey) && status === 'running';
+    const canonicalCreatedAt = getCanonicalCreatedAt(currentUser.uid, conv.id, conv.createdAt);
 
     const payload: Record<string, any> = {
       id: conv.id,
@@ -303,15 +388,15 @@ export async function saveConversationToFirestore(
 
     if (isReopeningCompleted) {
       await setDoc(doc(db, 'conversations', conv.id), payload);
-      completedConversationIds.delete(conv.id);
+      completedConversationIds.delete(convKey);
     } else {
       await setDoc(doc(db, 'conversations', conv.id), payload, { merge: true });
       if (status === 'completed') {
-        completedConversationIds.add(conv.id);
+        completedConversationIds.add(convKey);
       }
     }
 
-    writeSignatureCache.set(path, signature);
+    writeSignatureCache.set(sigKey, signature);
     conversationsReadCache.delete(currentUser.uid);
   } catch (error) {
     if (options?.skipOfflineQueue) {
@@ -355,21 +440,22 @@ export async function saveActiveTaskProgressToFirestore(params: {
   const sanitizedSteps = sanitizeStepsForFirestore(params.steps);
   const partialContent = typeof params.partialContent === 'string' ? params.partialContent : '';
   const serializedPartialResult = partialContent
-    ? JSON.stringify({
+    ? serializeConversationResultForFirestore({
         type: params.outputFormat || 'chat',
-        content: partialContent.slice(0, MAX_CONVERSATION_RESULT_LEN - 256),
+        content: partialContent,
         autoSaved: true,
         inProgress: status === 'running',
         savedAt: new Date().toISOString(),
-      }).slice(0, MAX_CONVERSATION_RESULT_LEN)
+      })
     : '';
 
   if (isClientOffline()) {
+    if (!currentUser) return false;
     const now = new Date().toISOString();
     await enqueueOfflineTaskUpdate({
       opType: 'upsert_conversation',
       taskId: params.taskId,
-      userId: currentUser?.uid,
+      userId: currentUser.uid,
       updatedAt: now,
       payload: {
         id: params.taskId,
@@ -391,20 +477,22 @@ export async function saveActiveTaskProgressToFirestore(params: {
   if (!currentUser) return false;
 
   const path = `conversations/${params.taskId}`;
+  const sigKey = userScopedKey(currentUser.uid, path);
+  const convKey = userScopedKey(currentUser.uid, params.taskId);
 
   const stepsSig = sanitizedSteps
     ? `${sanitizedSteps.length}:${sanitizedSteps.map((s) => `${s.label}:${s.status}`).join('|')}`
     : '0';
-  const signature = `autosave|${params.title || ''}|${status}|${stepsSig}|${partialContent.length}|${partialContent.slice(-64)}`;
-  if (writeSignatureCache.get(path) === signature) {
+  const signature = `autosave|${params.title || ''}|${status}|${stepsSig}|${partialContent.length}|${fnv1aHash(partialContent)}`;
+  if (writeSignatureCache.get(sigKey) === signature) {
     recordFirestoreWriteCoalesced();
     return true;
   }
 
   try {
     const now = new Date().toISOString();
-    const isReopeningCompleted = completedConversationIds.has(params.taskId) && status === 'running';
-    const canonicalCreatedAt = getCanonicalCreatedAt(params.taskId, params.createdAt || now);
+    const isReopeningCompleted = completedConversationIds.has(convKey) && status === 'running';
+    const canonicalCreatedAt = getCanonicalCreatedAt(currentUser.uid, params.taskId, params.createdAt || now);
 
     const payload: Record<string, any> = {
       id: params.taskId,
@@ -427,7 +515,7 @@ export async function saveActiveTaskProgressToFirestore(params: {
     if (isReopeningCompleted) {
       // First cleanly reopen the completed conversation without result/steps per firestore.rules
       await setDoc(doc(db, 'conversations', params.taskId), payload);
-      completedConversationIds.delete(params.taskId);
+      completedConversationIds.delete(convKey);
     }
 
     if (sanitizedSteps) {
@@ -439,9 +527,9 @@ export async function saveActiveTaskProgressToFirestore(params: {
 
     await setDoc(doc(db, 'conversations', params.taskId), payload, { merge: true });
     if (status === 'completed') {
-      completedConversationIds.add(params.taskId);
+      completedConversationIds.add(convKey);
     }
-    writeSignatureCache.set(path, signature);
+    writeSignatureCache.set(sigKey, signature);
     conversationsReadCache.delete(currentUser.uid);
     return true;
   } catch (error) {
@@ -477,16 +565,17 @@ export async function getConversationFromFirestore(conversationId: string): Prom
   if (!currentUser || !isValidFirestoreDocId(conversationId)) return null;
 
   const path = `conversations/${conversationId}`;
+  const convKey = userScopedKey(currentUser.uid, conversationId);
   try {
-    return await deduplicateInFlightRequest(`read_conv_${conversationId}`, async () => {
+    return await deduplicateInFlightRequest(`read_conv_${currentUser.uid}_${conversationId}`, async () => {
       const snap = await getDoc(doc(db, 'conversations', conversationId));
       if (!snap.exists()) return null;
       const data = snap.data() as StoredConversation;
       if (data.createdAt) {
-        conversationCreatedAtCache.set(conversationId, data.createdAt);
+        conversationCreatedAtCache.set(convKey, data.createdAt);
       }
       if (data.status === 'completed') {
-        completedConversationIds.add(conversationId);
+        completedConversationIds.add(convKey);
       }
       return data;
     });
@@ -517,10 +606,10 @@ export async function getConversationsFromFirestore(): Promise<StoredConversatio
       const list = snap.docs.map(d => d.data() as StoredConversation);
       for (const item of list) {
         if (item.id && item.createdAt) {
-          conversationCreatedAtCache.set(item.id, item.createdAt);
+          conversationCreatedAtCache.set(userScopedKey(currentUser.uid, item.id), item.createdAt);
         }
         if (item.id && item.status === 'completed') {
-          completedConversationIds.add(item.id);
+          completedConversationIds.add(userScopedKey(currentUser.uid, item.id));
         }
       }
       conversationsReadCache.set(currentUser.uid, list);
@@ -540,10 +629,11 @@ export async function deleteConversationFromFirestore(
   const currentUser = getAuthenticatedUser();
 
   if (!options?.skipOfflineQueue && isClientOffline()) {
+    if (!currentUser) return;
     await enqueueOfflineTaskUpdate({
       opType: 'delete_conversation',
       taskId: conversationId,
-      userId: currentUser?.uid,
+      userId: currentUser.uid,
       payload: { id: conversationId },
     });
     return;
@@ -552,13 +642,15 @@ export async function deleteConversationFromFirestore(
   if (!currentUser) return;
 
   const path = `conversations/${conversationId}`;
+  const convKey = userScopedKey(currentUser.uid, conversationId);
+  const sigKey = userScopedKey(currentUser.uid, path);
   try {
     await deleteDoc(doc(db, 'conversations', conversationId));
-    completedConversationIds.delete(conversationId);
-    conversationCreatedAtCache.delete(conversationId);
-    writeSignatureCache.delete(path);
+    completedConversationIds.delete(convKey);
+    conversationCreatedAtCache.delete(convKey);
+    writeSignatureCache.delete(sigKey);
     conversationsReadCache.delete(currentUser.uid);
-    messagesReadCache.delete(conversationId);
+    messagesReadCache.delete(convKey);
   } catch (error) {
     if (options?.skipOfflineQueue) {
       throw error;
@@ -590,11 +682,12 @@ export async function saveMessageToFirestore(
   const currentUser = getAuthenticatedUser();
 
   if (!options?.skipOfflineQueue && isClientOffline()) {
+    if (!currentUser) return;
     await enqueueOfflineTaskUpdate({
       opType: 'upsert_message',
       taskId: msg.conversationId,
       messageId: msg.id,
-      userId: currentUser?.uid,
+      userId: currentUser.uid,
       payload: msg,
       updatedAt: msg.timestamp || new Date().toISOString(),
     });
@@ -604,6 +697,8 @@ export async function saveMessageToFirestore(
   if (!currentUser) return;
 
   const path = `conversations/${msg.conversationId}/messages/${msg.id}`;
+  const sigKey = userScopedKey(currentUser.uid, path);
+  const convKey = userScopedKey(currentUser.uid, msg.conversationId);
   const rawContent = msg.content || '';
   const sanitizedMetadata = (() => {
     if (!msg.metadata || typeof msg.metadata !== 'object' || Array.isArray(msg.metadata)) {
@@ -626,6 +721,21 @@ export async function saveMessageToFirestore(
         }
         clean.reactions = cleanReactions;
         keyCount++;
+      } else if (k === 'memoryUpdate' && v && typeof v === 'object' && !Array.isArray(v)) {
+        const mu = v as Record<string, any>;
+        const cleanMu: Record<string, any> = {};
+        if (mu.status === 'saved' || mu.status === 'failed') cleanMu.status = mu.status;
+        if (mu.action === 'save' || mu.action === 'clear') cleanMu.action = mu.action;
+        for (const field of ['recordId', 'memoryKey', 'memoryValue', 'summary', 'error', 'updatedAt'] as const) {
+          if (typeof mu[field] === 'string' && mu[field].length <= 512) {
+            cleanMu[field] = mu[field];
+          }
+        }
+        if (typeof mu.isFresh === 'boolean') cleanMu.isFresh = mu.isFresh;
+        if (Object.keys(cleanMu).length > 0) {
+          clean.memoryUpdate = cleanMu;
+          keyCount++;
+        }
       } else if (typeof v === 'string' && v.length <= 512) {
         clean[k] = v;
         keyCount++;
@@ -639,11 +749,9 @@ export async function saveMessageToFirestore(
     }
     return Object.keys(clean).length > 0 ? clean : undefined;
   })();
-  const reactionsSig = Array.isArray(sanitizedMetadata?.reactions)
-    ? sanitizedMetadata.reactions.join(',')
-    : '';
-  const signature = `${msg.status || 'success'}|${rawContent.length}|${rawContent.slice(0, 64)}|${rawContent.slice(-64)}|${reactionsSig}`;
-  if (!options?.skipOfflineQueue && writeSignatureCache.get(path) === signature) {
+  const metadataSig = sanitizedMetadata ? fnv1aHash(JSON.stringify(sanitizedMetadata)) : '';
+  const signature = `${msg.status || 'success'}|${rawContent.length}|${fnv1aHash(rawContent)}|${metadataSig}`;
+  if (!options?.skipOfflineQueue && writeSignatureCache.get(sigKey) === signature) {
     recordFirestoreWriteCoalesced();
     return;
   }
@@ -662,8 +770,8 @@ export async function saveMessageToFirestore(
       payload.metadata = sanitizedMetadata;
     }
     await setDoc(doc(db, 'conversations', msg.conversationId, 'messages', msg.id), payload);
-    writeSignatureCache.set(path, signature);
-    messagesReadCache.delete(msg.conversationId);
+    writeSignatureCache.set(sigKey, signature);
+    messagesReadCache.delete(convKey);
   } catch (error) {
     if (options?.skipOfflineQueue) {
       throw error;
@@ -691,11 +799,12 @@ export async function deleteMessageFromFirestore(
   const currentUser = getAuthenticatedUser();
 
   if (!options?.skipOfflineQueue && isClientOffline()) {
+    if (!currentUser) return;
     await enqueueOfflineTaskUpdate({
       opType: 'delete_message',
       taskId: conversationId,
       messageId,
-      userId: currentUser?.uid,
+      userId: currentUser.uid,
       payload: { conversationId, messageId },
     });
     return;
@@ -704,10 +813,12 @@ export async function deleteMessageFromFirestore(
   if (!currentUser) return;
 
   const path = `conversations/${conversationId}/messages/${messageId}`;
+  const sigKey = userScopedKey(currentUser.uid, path);
+  const convKey = userScopedKey(currentUser.uid, conversationId);
   try {
     await deleteDoc(doc(db, 'conversations', conversationId, 'messages', messageId));
-    writeSignatureCache.delete(path);
-    messagesReadCache.delete(conversationId);
+    writeSignatureCache.delete(sigKey);
+    messagesReadCache.delete(convKey);
   } catch (error) {
     if (options?.skipOfflineQueue) {
       throw error;
@@ -729,7 +840,8 @@ export async function getMessagesFromFirestore(conversationId: string): Promise<
   const currentUser = getAuthenticatedUser();
   if (!currentUser) return [];
 
-  const cached = messagesReadCache.get(conversationId);
+  const convKey = userScopedKey(currentUser.uid, conversationId);
+  const cached = messagesReadCache.get(convKey);
   if (cached) {
     recordFirestoreReadSaved();
     return cached;
@@ -737,11 +849,11 @@ export async function getMessagesFromFirestore(conversationId: string): Promise<
 
   const path = `conversations/${conversationId}/messages`;
   try {
-    return await deduplicateInFlightRequest(`read_msgs_${conversationId}`, async () => {
+    return await deduplicateInFlightRequest(`read_msgs_${currentUser.uid}_${conversationId}`, async () => {
       const snap = await getDocs(collection(db, 'conversations', conversationId, 'messages'));
       const list = snap.docs.map(d => d.data() as StoredMessage);
       list.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-      messagesReadCache.set(conversationId, list);
+      messagesReadCache.set(convKey, list);
       return list;
     });
   } catch (error) {

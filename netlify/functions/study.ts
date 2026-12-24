@@ -95,7 +95,7 @@ export const handler = async (event: any) => {
       '';
     const userEmailHeader = getCaseInsensitiveHeader(reqHeaders, 'x-user-email') || decoded.email || '';
 
-    const parsed = parseEventJsonBodyLimited(event?.body, 18 * 1024 * 1024);
+    const parsed = parseEventJsonBodyLimited(event?.body, Math.floor(5.5 * 1024 * 1024));
     if (!parsed.ok) {
       return {
         statusCode: parsed.status,
@@ -105,7 +105,7 @@ export const handler = async (event: any) => {
           code: 'INVALID_REQUEST',
           error:
             parsed.status === 413
-              ? 'Selected document exceeds the 12 MB Study Mode size limit.'
+              ? 'Selected document exceeds the 5.5 MB serverless transport limit.'
               : parsed.error,
           requestId: correlationId,
         }),

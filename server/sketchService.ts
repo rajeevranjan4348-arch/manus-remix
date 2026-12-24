@@ -59,12 +59,19 @@ function normalizeSketchReferences(
       typeof item.mimeType === 'string' &&
       /^image\/(png|jpeg|jpg|webp|gif)$/i.test(item.mimeType) &&
       typeof item.data === 'string' &&
-      item.data.trim().length > 0
+      item.data.length <= 18 * 1024 * 1024
     ) {
-      results.push({
-        mimeType: item.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : item.mimeType.toLowerCase(),
-        data: item.data.replace(/\s+/g, ''),
-      });
+      const cleanedData = item.data.replace(/\s+/g, '');
+      if (
+        cleanedData.length > 0 &&
+        cleanedData.length <= 16 * 1024 * 1024 &&
+        /^[A-Za-z0-9+/=]+$/.test(cleanedData)
+      ) {
+        results.push({
+          mimeType: item.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : item.mimeType.toLowerCase(),
+          data: cleanedData,
+        });
+      }
     }
   }
   return results;

@@ -266,7 +266,7 @@ describe('Native launch result mapping', () => {
     await vi.advanceTimersByTimeAsync(8500);
     const result = await promise;
     expect(result.success).toBe(false);
-    expect(result.status).toBe('error');
+    expect(result.status).toBe('timeout');
     expect(result.data.error).toBe('TIMEOUT');
   });
 });

@@ -38,14 +38,56 @@ function extractBearerToken(req: Request): string | undefined {
   return token;
 }
 
-async function readJsonBody(req: Request, maxBytes = 64 * 1024): Promise<{ ok: true; data: any } | { ok: false; response: Response }> {
-  const text = await req.text();
-  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+async function readTextBodyLimited(
+  req: Request,
+  maxBytes: number,
+): Promise<{ ok: true; raw: string } | { ok: false; response: Response }> {
+  const cl = req.headers.get('content-length');
+  if (cl !== null && (!/^\d+$/.test(cl) || Number(cl) > maxBytes)) {
     return {
       ok: false,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload exceeds allowed size limit.' }, 413),
+      response: jsonResponse(
+        { ok: false, code: /^\d+$/.test(cl) ? 'PAYLOAD_TOO_LARGE' : 'INVALID_CONTENT_LENGTH', error: 'Request payload exceeds allowed size limit.' },
+        /^\d+$/.test(cl) ? 413 : 400,
+      ),
     };
   }
+  if (!req.body) return { ok: true, raw: '' };
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return {
+          ok: false,
+          response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload exceeds allowed size limit.' }, 413),
+        };
+      }
+      chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
+    return { ok: true, raw: new TextDecoder('utf-8', { fatal: true }).decode(merged) };
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Unable to read request body.' }, 400),
+    };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readJsonBody(req: Request, maxBytes = 64 * 1024): Promise<{ ok: true; data: any } | { ok: false; response: Response }> {
+  const bodyRes = await readTextBodyLimited(req, maxBytes);
+  if (!bodyRes.ok) return bodyRes;
+  const text = bodyRes.raw;
   if (!text.trim()) return { ok: true, data: {} };
   try {
     const parsed = JSON.parse(text);
@@ -103,10 +145,9 @@ export async function handleSandboxRequest(
 
   // 1. Signed provider webhook endpoint (authenticated via HMAC-SHA256, not user Bearer token)
   if (req.method === 'POST' && subPath === '/webhook') {
-    const rawBody = await req.text();
-    if (Buffer.byteLength(rawBody, 'utf8') > 128 * 1024) {
-      return jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Webhook payload too large.' }, 413);
-    }
+    const rawRes = await readTextBodyLimited(req, 128 * 1024);
+    if (!rawRes.ok) return rawRes.response;
+    const rawBody = rawRes.raw;
     try {
       const signatureHeader =
         req.headers.get('x-sandbox-signature') ||
@@ -119,9 +160,26 @@ export async function handleSandboxRequest(
     }
   }
 
-  // 2. Sanitized provider capability & health endpoint (no secret leakage)
+  // 2. Sanitized provider capability & health endpoint (no secret leakage); ?live=true requires auth + rate limit
   if (req.method === 'GET' && (subPath === '/health' || subPath === '/')) {
     const live = url.searchParams.get('live') === 'true';
+    if (live) {
+      const decodedProbe = await verifyBearerToken(req.headers.get('authorization') || undefined);
+      if (!decodedProbe?.uid) {
+        return jsonResponse({ ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required for live health probe.' }, 401);
+      }
+      const probeRate = await checkSharedRateLimit(`sandbox-live:${decodedProbe.uid}`, 10, 60);
+      if (probeRate.unavailable) {
+        return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Sandbox execution is temporarily unavailable.' }, 503);
+      }
+      if (!probeRate.allowed) {
+        return jsonResponse(
+          { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded. Please wait before retrying.' },
+          429,
+          { 'Retry-After': String(probeRate.retryAfterSeconds) },
+        );
+      }
+    }
     const health = await engine.getHealth(live);
     return jsonResponse({ ok: true, ...health }, 200);
   }

@@ -168,6 +168,7 @@ export interface BrowserSessionRecord {
   status: BrowserSessionStatus;
   currentUrl?: string;
   currentTitle?: string;
+  allowedHosts?: string[];
   viewport: { width: number; height: number };
   isolatedStorage: true;
   createdAt: string;

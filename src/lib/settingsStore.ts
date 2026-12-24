@@ -129,6 +129,14 @@ export const DEFAULT_SETTINGS: UserSettings = {
 
 let cachedSettings: UserSettings | null = null;
 
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === SETTINGS_KEY || event.key === null) {
+      cachedSettings = null;
+    }
+  });
+}
+
 export function getSettings(): UserSettings {
   if (cachedSettings) return cachedSettings;
   if (typeof localStorage === 'undefined') {
@@ -229,12 +237,16 @@ export function resetSettings(): UserSettings {
     cachedSettings = defaults;
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(defaults));
     localStorage.setItem('theme', defaults.theme);
+    localStorage.setItem('selected_manus_model', defaults.defaultModel);
+    localStorage.setItem('manus_chat_work_mode', defaults.defaultMode);
     setPerformanceProfileConfiguration({
       ultraLiteMode: defaults.ultraLiteMode,
       performanceProfile: defaults.performanceProfile,
     });
     applyViewDensityToDocument(defaults.viewDensity);
     if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('manus_model_changed', { detail: { modelId: defaults.defaultModel } }));
+      window.dispatchEvent(new CustomEvent('manus_mode_changed', { detail: defaults.defaultMode }));
       window.dispatchEvent(new CustomEvent('manus_settings_updated', { detail: defaults }));
     }
     return defaults;
@@ -408,19 +420,23 @@ export function playNotificationSound(type: 'success' | 'send' | 'pop' | 'error'
  * Export all workspace data (tasks, projects, library items, settings)
  */
 export function exportWorkspaceBackup(): string {
+  const safeParseArray = (key: string): unknown[] => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
   const data = {
     exportDate: new Date().toISOString(),
     version: 'manus-2.4.0',
     settings: getSettings(),
-    tasks: localStorage.getItem('manus_agent_tasks') 
-      ? JSON.parse(localStorage.getItem('manus_agent_tasks') || '[]') 
-      : [],
-    projects: localStorage.getItem('manus_agent_projects') 
-      ? JSON.parse(localStorage.getItem('manus_agent_projects') || '[]') 
-      : [],
-    library: localStorage.getItem('manus_shared_library') 
-      ? JSON.parse(localStorage.getItem('manus_shared_library') || '[]') 
-      : [],
+    tasks: safeParseArray('manus_agent_tasks'),
+    projects: safeParseArray('manus_agent_projects'),
+    library: safeParseArray('manus_shared_library'),
   };
   return JSON.stringify(data, null, 2);
 }

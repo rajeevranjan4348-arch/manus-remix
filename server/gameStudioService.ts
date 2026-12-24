@@ -60,18 +60,36 @@ export interface GameStudioCapabilityResult {
  */
 export function decomposeHtmlIntoGameFiles(html: string): GameProjectFile[] {
   const raw = String(html || '');
-  const styleMatch = raw.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
-  const scriptMatch = raw.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
+  const styleBlocks: string[] = [];
+  let replacedFirstStyle = false;
+  let htmlShell = raw.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_match, css: string) => {
+    styleBlocks.push((css || '').trim());
+    if (!replacedFirstStyle) {
+      replacedFirstStyle = true;
+      return '<link rel="stylesheet" href="styles.css" />';
+    }
+    return '';
+  });
 
-  const cssContent = (styleMatch?.[1] || '').trim();
-  const jsContent = (scriptMatch?.[1] || '').trim();
-  const htmlShell = raw
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/i, '<link rel="stylesheet" href="styles.css" />')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/i, '<script src="game.js"></script>')
-    .trim();
+  const scriptBlocks: string[] = [];
+  let replacedFirstScript = false;
+  htmlShell = htmlShell.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (fullMatch, attrs: string, js: string) => {
+    if (/\bsrc\s*=/i.test(attrs || '')) {
+      return fullMatch;
+    }
+    scriptBlocks.push((js || '').trim());
+    if (!replacedFirstScript) {
+      replacedFirstScript = true;
+      return '<script src="game.js"></script>';
+    }
+    return '';
+  });
+
+  const cssContent = styleBlocks.filter(Boolean).join('\n\n');
+  const jsContent = scriptBlocks.filter(Boolean).join('\n\n');
 
   return [
-    { path: 'index.html', language: 'html', content: htmlShell || raw },
+    { path: 'index.html', language: 'html', content: htmlShell.trim() || raw },
     { path: 'styles.css', language: 'css', content: cssContent },
     { path: 'game.js', language: 'javascript', content: jsContent },
   ];
@@ -93,10 +111,10 @@ export function assembleGameFilesToPreviewHtml(files: GameProjectFile[]): string
     if (/<link[^>]*href=["']styles\.css["'][^>]*>/i.test(assembled)) {
       assembled = assembled.replace(
         /<link[^>]*href=["']styles\.css["'][^>]*>/i,
-        `<style>\n${cssFile}\n</style>`
+        () => `<style>\n${cssFile}\n</style>`
       );
     } else if (/<\/head>/i.test(assembled)) {
-      assembled = assembled.replace(/<\/head>/i, `<style>\n${cssFile}\n</style>\n</head>`);
+      assembled = assembled.replace(/<\/head>/i, () => `<style>\n${cssFile}\n</style>\n</head>`);
     }
   }
 
@@ -104,14 +122,22 @@ export function assembleGameFilesToPreviewHtml(files: GameProjectFile[]): string
     if (/<script[^>]*src=["']game\.js["'][^>]*><\/script>/i.test(assembled)) {
       assembled = assembled.replace(
         /<script[^>]*src=["']game\.js["'][^>]*><\/script>/i,
-        `<script>\n${jsFile}\n</script>`
+        () => `<script>\n${jsFile}\n</script>`
       );
     } else if (/<\/body>/i.test(assembled)) {
-      assembled = assembled.replace(/<\/body>/i, `<script>\n${jsFile}\n</script>\n</body>`);
+      assembled = assembled.replace(/<\/body>/i, () => `<script>\n${jsFile}\n</script>\n</body>`);
     }
   }
 
   return assembled;
+}
+
+function isEscapedByBackslash(source: string, index: number): boolean {
+  let backslashes = 0;
+  for (let j = index - 1; j >= 0 && source[j] === '\\'; j--) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
 }
 
 /**
@@ -122,8 +148,10 @@ export function inspectGameHtmlDiagnostics(html: string): GameSyntaxDiagnostic {
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  const scriptMatches = Array.from(raw.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi));
-  const combinedScript = scriptMatches.map((m) => m[1] || '').join('\n').trim();
+  const scriptMatches = Array.from(raw.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)).filter(
+    (m) => !/\bsrc\s*=/i.test(m[1] || ''),
+  );
+  const combinedScript = scriptMatches.map((m) => m[2] || '').join('\n').trim();
   const hasCanvas = /<canvas\b/i.test(raw);
   const hasGameLoop = /\b(requestAnimationFrame|setInterval)\b/.test(combinedScript);
   const hasControls = /\b(addEventListener|onkeydown|onpointer|ontouch|onclick)\b/i.test(combinedScript);
@@ -149,7 +177,6 @@ export function inspectGameHtmlDiagnostics(html: string): GameSyntaxDiagnostic {
     for (let i = 0; i < combinedScript.length; i++) {
       const ch = combinedScript[i];
       const next = combinedScript[i + 1];
-      const prev = combinedScript[i - 1];
 
       if (inLineComment) {
         if (ch === '\n') inLineComment = false;
@@ -163,15 +190,15 @@ export function inspectGameHtmlDiagnostics(html: string): GameSyntaxDiagnostic {
         continue;
       }
       if (inSingle) {
-        if (ch === "'" && prev !== '\\') inSingle = false;
+        if (ch === "'" && !isEscapedByBackslash(combinedScript, i)) inSingle = false;
         continue;
       }
       if (inDouble) {
-        if (ch === '"' && prev !== '\\') inDouble = false;
+        if (ch === '"' && !isEscapedByBackslash(combinedScript, i)) inDouble = false;
         continue;
       }
       if (inTemplate) {
-        if (ch === '`' && prev !== '\\') inTemplate = false;
+        if (ch === '`' && !isEscapedByBackslash(combinedScript, i)) inTemplate = false;
         continue;
       }
 

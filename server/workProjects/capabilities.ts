@@ -55,7 +55,7 @@ export function getSandboxProvider(): WorkCapabilitiesReport['sandbox'] {
   }
   if (has('SANDBOX_RUNTIME_URL')) {
     return {
-      configured: true,
+      configured: has('SANDBOX_RUNTIME_URL', 'SANDBOX_RUNTIME_API_KEY'),
       provider: 'http-runtime',
       capabilities: ['isolated workspace', 'terminal execution', 'file operations', 'preview URL'],
       missingConfiguration: has('SANDBOX_RUNTIME_API_KEY') ? [] : ['SANDBOX_RUNTIME_API_KEY'],

@@ -209,10 +209,107 @@ function logStructuredFirestoreError(error: unknown, operationType: OperationTyp
   }
 }
 
+const MAX_KEEPALIVE_PAYLOAD_BYTES = 60_000;
+
+function estimateUtf8Bytes(str: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str).byteLength;
+  }
+  return str.length * 3;
+}
+
+function buildKeepaliveCheckpointPayload(checkpoint: Omit<TaskCheckpoint, 'userId'>): string {
+  let candidate: Record<string, any> = { ...checkpoint };
+  let serialized = JSON.stringify(candidate);
+  if (estimateUtf8Bytes(serialized) <= MAX_KEEPALIVE_PAYLOAD_BYTES) {
+    return serialized;
+  }
+
+  // Drop bulky optional fields first, then shrink accumulatedResult to fit keepalive limit
+  if (candidate.stateSnapshot) {
+    const { stateSnapshot: _snap, ...rest } = candidate;
+    candidate = rest;
+    serialized = JSON.stringify(candidate);
+    if (estimateUtf8Bytes(serialized) <= MAX_KEEPALIVE_PAYLOAD_BYTES) return serialized;
+  }
+
+  if (Array.isArray(candidate.completedToolCalls) && candidate.completedToolCalls.length > 5) {
+    candidate = {
+      ...candidate,
+      completedToolCalls: candidate.completedToolCalls.slice(-5),
+    };
+    serialized = JSON.stringify(candidate);
+    if (estimateUtf8Bytes(serialized) <= MAX_KEEPALIVE_PAYLOAD_BYTES) return serialized;
+  }
+
+  const rawResult = typeof candidate.accumulatedResult === 'string' ? candidate.accumulatedResult : '';
+  let maxResultChars = Math.min(rawResult.length, 40_000);
+  while (maxResultChars >= 0) {
+    candidate = {
+      ...candidate,
+      accumulatedResult: rawResult.slice(0, maxResultChars),
+    };
+    serialized = JSON.stringify(candidate);
+    if (estimateUtf8Bytes(serialized) <= MAX_KEEPALIVE_PAYLOAD_BYTES) return serialized;
+    if (maxResultChars === 0) break;
+    maxResultChars = Math.floor(maxResultChars / 2);
+  }
+
+  // Final minimal fallback preserving task identity and step
+  return JSON.stringify({
+    id: checkpoint.id,
+    taskId: checkpoint.taskId,
+    conversationId: checkpoint.conversationId,
+    stepIndex: checkpoint.stepIndex,
+    totalSteps: checkpoint.totalSteps,
+    stepLabel: String(checkpoint.stepLabel || '').slice(0, 128),
+    status: checkpoint.status,
+    completedToolCalls: [],
+    accumulatedResult: '',
+    checksum: checkpoint.checksum,
+    timestamp: checkpoint.timestamp,
+  });
+}
+
 export class TaskCheckpointService {
   private memoryCache = new Map<string, TaskCheckpoint>();
   private lastKnownRemoteStatus = new Map<string, CheckpointStatus>();
   private cachedIdToken: { uid: string; token: string; expiresAt: number } | null = null;
+
+  private resolveScopeUserId(explicitUserId?: string): string {
+    return getAuthenticatedFirestoreUser()?.uid || explicitUserId || 'usr_manus_default';
+  }
+
+  private getScopedKey(taskId: string, userId?: string): string {
+    return `${this.resolveScopeUserId(userId)}:${taskId}`;
+  }
+
+  private getStorageKey(taskId: string, userId?: string): string {
+    return `${STORAGE_KEY_PREFIX}${this.resolveScopeUserId(userId)}_${taskId}`;
+  }
+
+  /**
+   * Clear in-memory and localStorage checkpoint caches on sign-out or account change.
+   */
+  public clearCheckpointCaches(): void {
+    this.memoryCache.clear();
+    this.lastKnownRemoteStatus.clear();
+    this.cachedIdToken = null;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith(STORAGE_KEY_PREFIX)) {
+            keysToRemove.push(key);
+          }
+        }
+        for (const key of keysToRemove) {
+          localStorage.removeItem(key);
+        }
+      } catch {}
+    }
+  }
 
   /**
    * Warm and cache the current user's Firebase ID token in memory so emergency
@@ -349,13 +446,15 @@ export class TaskCheckpointService {
   }
 
   private persistLocalCheckpoint(checkpoint: TaskCheckpoint): void {
+    const scopedKey = this.getScopedKey(checkpoint.taskId, checkpoint.userId);
+    const storageKey = this.getStorageKey(checkpoint.taskId, checkpoint.userId);
     // 1. Sync memory cache
-    this.memoryCache.set(checkpoint.taskId, checkpoint);
+    this.memoryCache.set(scopedKey, checkpoint);
 
     // 2. Sync browser localStorage for instant recovery across page refreshes / tab crash
     if (typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem(`${STORAGE_KEY_PREFIX}${checkpoint.taskId}`, JSON.stringify(checkpoint));
+        localStorage.setItem(storageKey, JSON.stringify(checkpoint));
       } catch {}
     }
 
@@ -379,6 +478,9 @@ export class TaskCheckpointService {
     // Uses keepalive on pagehide/beforeunload so the flush can survive tab teardown.
     if (!params.firestoreOnly && typeof fetch !== 'undefined') {
       const { userId: _clientUserId, ...serverCheckpoint } = checkpoint;
+      const bodyPayload = params.keepalive
+        ? buildKeepaliveCheckpointPayload(serverCheckpoint)
+        : JSON.stringify(serverCheckpoint);
       if (params.keepalive && this.cachedIdToken && this.cachedIdToken.uid === currentUser.uid) {
         try {
           void fetch('/api/checkpoints/save', {
@@ -387,7 +489,7 @@ export class TaskCheckpointService {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${this.cachedIdToken.token}`,
             },
-            body: JSON.stringify(serverCheckpoint),
+            body: bodyPayload,
             keepalive: true,
           }).catch(() => {});
         } catch {}
@@ -403,7 +505,7 @@ export class TaskCheckpointService {
             return fetch('/api/checkpoints/save', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-              body: JSON.stringify(serverCheckpoint),
+              body: bodyPayload,
               ...(params.keepalive ? { keepalive: true } : {}),
             });
           })
@@ -424,6 +526,7 @@ export class TaskCheckpointService {
     }
 
     const path = `users/${currentUser.uid}/checkpoints/${checkpoint.taskId}`;
+    const scopedKey = this.getScopedKey(checkpoint.taskId, currentUser.uid);
     const docRef = doc(db, 'users', currentUser.uid, 'checkpoints', checkpoint.taskId);
     const firestorePayload: TaskCheckpoint = {
       ...checkpoint,
@@ -434,7 +537,7 @@ export class TaskCheckpointService {
       // Respect firestore.rules isValidCheckpointTransition():
       // If a previous turn left this checkpoint in a non-in_progress status ('completed', 'failed', 'interrupted')
       // and a new active turn starts with 'in_progress', delete the stale checkpoint doc before recreating it.
-      const prevRemoteStatus = this.lastKnownRemoteStatus.get(checkpoint.taskId);
+      const prevRemoteStatus = this.lastKnownRemoteStatus.get(scopedKey);
       if (
         prevRemoteStatus &&
         prevRemoteStatus !== 'in_progress' &&
@@ -448,7 +551,7 @@ export class TaskCheckpointService {
       }
 
       await setDoc(docRef, firestorePayload);
-      this.lastKnownRemoteStatus.set(checkpoint.taskId, firestorePayload.status || 'in_progress');
+      this.lastKnownRemoteStatus.set(scopedKey, firestorePayload.status || 'in_progress');
       return { syncedToFirestore: true };
     } catch (err) {
       const code = String((err as any)?.code || '');
@@ -465,7 +568,7 @@ export class TaskCheckpointService {
         try {
           await deleteDoc(docRef);
           await setDoc(docRef, firestorePayload);
-          this.lastKnownRemoteStatus.set(checkpoint.taskId, 'in_progress');
+          this.lastKnownRemoteStatus.set(scopedKey, 'in_progress');
           return { syncedToFirestore: true };
         } catch (retryErr) {
           logStructuredFirestoreError(retryErr, OperationType.WRITE, path);
@@ -500,17 +603,19 @@ export class TaskCheckpointService {
   /**
    * Retrieve latest checkpoint for a task across local tiers
    */
-  public getLatestCheckpoint(taskId: string): TaskCheckpoint | null {
-    if (this.memoryCache.has(taskId)) {
-      return this.memoryCache.get(taskId)!;
+  public getLatestCheckpoint(taskId: string, userId?: string): TaskCheckpoint | null {
+    const scopedKey = this.getScopedKey(taskId, userId);
+    const storageKey = this.getStorageKey(taskId, userId);
+    if (this.memoryCache.has(scopedKey)) {
+      return this.memoryCache.get(scopedKey)!;
     }
 
     if (typeof localStorage !== 'undefined') {
       try {
-        const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${taskId}`);
+        const raw = localStorage.getItem(storageKey);
         if (raw) {
           const parsed = JSON.parse(raw);
-          this.memoryCache.set(taskId, parsed);
+          this.memoryCache.set(scopedKey, parsed);
           return parsed;
         }
       } catch {
@@ -530,13 +635,15 @@ export class TaskCheckpointService {
     taskId: string,
     options?: { preferLatest?: boolean }
   ): Promise<TaskCheckpoint | null> {
-    const local = this.getLatestCheckpoint(taskId);
+    const currentUser = getAuthenticatedFirestoreUser();
+    const local = this.getLatestCheckpoint(taskId, currentUser?.uid);
     if (local && !options?.preferLatest) return local;
 
     let remote: TaskCheckpoint | null = null;
+    const scopedKey = this.getScopedKey(taskId, currentUser?.uid);
+    const storageKey = this.getStorageKey(taskId, currentUser?.uid);
 
     // Check Firestore first for durable cross-tab / post-crash state
-    const currentUser = getAuthenticatedFirestoreUser();
     if (currentUser && db && isValidFirestoreId(taskId)) {
       const path = `users/${currentUser.uid}/checkpoints/${taskId}`;
       try {
@@ -547,7 +654,7 @@ export class TaskCheckpointService {
           if (this.verifyCheckpointIntegrity(data)) {
             remote = data;
             if (data.status) {
-              this.lastKnownRemoteStatus.set(taskId, data.status);
+              this.lastKnownRemoteStatus.set(scopedKey, data.status);
             }
           }
         }
@@ -574,10 +681,10 @@ export class TaskCheckpointService {
 
     const best = this.pickNewerCheckpoint(local, remote);
     if (best) {
-      this.memoryCache.set(taskId, best);
+      this.memoryCache.set(scopedKey, best);
       if (typeof localStorage !== 'undefined') {
         try {
-          localStorage.setItem(`${STORAGE_KEY_PREFIX}${taskId}`, JSON.stringify(best));
+          localStorage.setItem(storageKey, JSON.stringify(best));
         } catch {}
       }
     }
@@ -606,13 +713,23 @@ export class TaskCheckpointService {
    * Revalidate checkpoint state and determine resumption feasibility
    * Ensures data integrity, prevents re-execution of completed steps, and reconstructs execution state.
    */
-  public revalidateAndResume(taskId: string, _userId?: string): RevalidationResult {
-    const cp = this.getLatestCheckpoint(taskId);
+  public revalidateAndResume(taskId: string, userId?: string): RevalidationResult {
+    const cp = this.getLatestCheckpoint(taskId, userId);
 
     if (!cp) {
       return {
         canResume: false,
         reason: 'No saved checkpoint found for this task.',
+        checkpoint: null,
+        nextStepIndex: 0,
+      };
+    }
+
+    const expectedUserId = userId || getAuthenticatedFirestoreUser()?.uid;
+    if (expectedUserId && cp.userId && cp.userId !== expectedUserId) {
+      return {
+        canResume: false,
+        reason: 'Checkpoint belongs to a different user.',
         checkpoint: null,
         nextStepIndex: 0,
       };
@@ -646,7 +763,7 @@ export class TaskCheckpointService {
     // Advance to next step for resumption
     const nextStepIndex = cp.stepIndex + 1;
     cp.resumedAt = new Date().toISOString();
-    this.memoryCache.set(taskId, cp);
+    this.memoryCache.set(this.getScopedKey(taskId, userId || cp.userId), cp);
 
     observability.log({
       level: 'info',
@@ -666,8 +783,8 @@ export class TaskCheckpointService {
   /**
    * Mark task as completed and cleanly update checkpoint
    */
-  public markTaskCompleted(taskId: string): void {
-    const cp = this.getLatestCheckpoint(taskId);
+  public markTaskCompleted(taskId: string, userId?: string): void {
+    const cp = this.getLatestCheckpoint(taskId, userId);
     if (cp) {
       this.saveCheckpoint({
         ...cp,
@@ -679,12 +796,14 @@ export class TaskCheckpointService {
   /**
    * Clear checkpoint after task cleanly finishes
    */
-  public clearCheckpoint(taskId: string): void {
-    this.memoryCache.delete(taskId);
-    this.lastKnownRemoteStatus.delete(taskId);
+  public clearCheckpoint(taskId: string, userId?: string): void {
+    const scopedKey = this.getScopedKey(taskId, userId);
+    const storageKey = this.getStorageKey(taskId, userId);
+    this.memoryCache.delete(scopedKey);
+    this.lastKnownRemoteStatus.delete(scopedKey);
     if (typeof localStorage !== 'undefined') {
       try {
-        localStorage.removeItem(`${STORAGE_KEY_PREFIX}${taskId}`);
+        localStorage.removeItem(storageKey);
       } catch {}
     }
 
@@ -712,3 +831,7 @@ export class TaskCheckpointService {
 }
 
 export const taskCheckpoint = new TaskCheckpointService();
+
+export function clearCheckpointCaches(): void {
+  taskCheckpoint.clearCheckpointCaches();
+}

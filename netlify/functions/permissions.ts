@@ -228,6 +228,20 @@ export async function handlePermissionsRequest(
           correlationId,
         );
       }
+      const isGuestSession =
+        authenticatedUserId.startsWith('guest_') ||
+        decodedToken.firebase?.sign_in_provider === 'anonymous';
+      if (isGuestSession && body.mode !== 'deny' && body.mode !== 'always_require_approval') {
+        return secureJsonResponse(
+          {
+            error: 'Guest sessions cannot weaken tool permission policies. Sign in to relax policies.',
+            code: 'GUEST_POLICY_MUTATION_FORBIDDEN',
+            requestId: correlationId,
+          },
+          403,
+          correlationId,
+        );
+      }
       const saved = await gateway.setUserPolicyDurable(durableCtx, {
         toolName: body.toolName.slice(0, 100),
         mode: body.mode,
@@ -252,7 +266,8 @@ export async function handlePermissionsRequest(
       const limitParam = parseInt(url.searchParams.get('limit') || '50', 10);
       const limit = Math.min(100, Math.max(1, isNaN(limitParam) ? 50 : limitParam));
       const history = await gateway.listApprovalHistoryDurable(durableCtx, limit);
-      return secureJsonResponse({ success: true, history, requestId: correlationId }, 200, correlationId);
+      const sanitizedHistory = history.map(({ parametersHash: _ph, ...rest }) => rest);
+      return secureJsonResponse({ success: true, history: sanitizedHistory, requestId: correlationId }, 200, correlationId);
     }
 
     // GET /audit: return only the authenticated user's own durable & in-memory audit records.
@@ -303,7 +318,14 @@ export async function handlePermissionsRequest(
         durableCtx,
         store,
       );
-      return secureJsonResponse({ success: true, ...evaluation, requestId: correlationId }, 200, correlationId);
+      const clientChallenge = evaluation.challenge
+        ? (({ parametersHash: _ph, ...rest }) => rest)(evaluation.challenge)
+        : undefined;
+      return secureJsonResponse(
+        { success: true, ...evaluation, ...(clientChallenge ? { challenge: clientChallenge } : {}), requestId: correlationId },
+        200,
+        correlationId,
+      );
     }
 
     if (req.method === 'POST' && path === '/approve') {

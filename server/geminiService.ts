@@ -149,7 +149,9 @@ export function normalizeModel(modelName?: string): string {
 export function resolveVerifiedModelConfig(modelName?: string): VerifiedModelConfig {
   const normalized = normalizeModel(modelName);
   let provider = 'Google Gemini';
-  if (normalized.startsWith('anthropic/') || normalized.includes('claude')) {
+  if (normalized.startsWith('openrouter/')) {
+    provider = 'OpenRouter';
+  } else if (normalized.startsWith('anthropic/') || normalized.includes('claude')) {
     provider = 'Anthropic';
   } else if (normalized.startsWith('openai/') || normalized.includes('gpt')) {
     provider = 'OpenAI';
@@ -159,8 +161,6 @@ export function resolveVerifiedModelConfig(modelName?: string): VerifiedModelCon
     provider = 'DeepSeek';
   } else if (normalized.startsWith('nvidia/') || normalized.includes('nemotron')) {
     provider = 'NVIDIA';
-  } else if (normalized.startsWith('openrouter/')) {
-    provider = 'OpenRouter';
   }
   return {
     modelId: normalized,
@@ -648,55 +648,67 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     return { title: stage.label || 'Checking real-time research context', toolName: 'rtie_research', category: 'analysis' };
   };
 
-  const researchScope = createScopedAbortController(
-    DEFAULT_TIMEOUT_BUDGETS.rtieResearchMaxMs,
-    options.signal,
-    'RTIE live research budget exceeded'
-  );
-  const isExplicitSearchGrounding = /\[MODE:GOOGLE_SEARCH_GROUNDING\]/i.test(rawLatestUserContent);
+  const studyIsolationMeta = extractStudyModeIsolationMeta(rawLatestUserContent);
+  const isExplicitSearchGrounding = !studyIsolationMeta && /\[MODE:GOOGLE_SEARCH_GROUNDING\]/i.test(rawLatestUserContent);
+  const isExplicitDeepResearch = !studyIsolationMeta && /\[MODE:DEEP_RESEARCH\]/i.test(rawLatestUserContent);
+
   let rtieResult: Awaited<ReturnType<typeof orchestrateRealtimeResearch>>;
-  try {
-    rtieResult = await orchestrateRealtimeResearch(latestUserText, {
-      signal: researchScope.controller.signal,
-      includeGoogleGroundingFetch: isExplicitSearchGrounding,
-      videoSearchContext: options.videoSearchContext,
-      conversationHistory: priorMessages,
-      onProgress: (stageEvent) => {
-        options.onResearchProgress?.(stageEvent);
-        if (stageEvent.stage === 'preparing_answer') {
-          if (researchHandleRef.current) {
-            researchHandleRef.current.complete(stageEvent.detail || 'Live research context collected');
-            researchHandleRef.current = null;
-          }
-          return;
-        }
-        if (researchHandleRef.current) {
-          researchHandleRef.current.complete('Stage completed');
-          researchHandleRef.current = null;
-        }
-        const mapped = mapResearchStageTitle(stageEvent);
-        researchHandleRef.current = agentActivityHub.startActivity(
-          activityTaskId,
-          {
-            title: mapped.title,
-            description: stageEvent.detail || 'Executing real-time research pipeline',
-            toolName: mapped.toolName,
-            category: mapped.category,
-          },
-          emitActivity
-        );
-      },
-    });
-  } catch (researchErr) {
-    console.warn('[RTIE Research] Bounded research notice:', researchErr);
+  if (studyIsolationMeta) {
     rtieResult = {
-      route: preRoute,
+      route: { ...preRoute, requiresLiveResearch: false },
       sources: [],
-      systemContextBlock: buildRealtimeTemporalSystemBlock(),
+      systemContextBlock: buildStrictStudyModeSystemBlock(studyIsolationMeta),
       directFallbackMarkdown: undefined,
     } as any;
-  } finally {
-    researchScope.cleanup();
+  } else {
+    const researchScope = createScopedAbortController(
+      DEFAULT_TIMEOUT_BUDGETS.rtieResearchMaxMs,
+      options.signal,
+      'RTIE live research budget exceeded'
+    );
+    try {
+      rtieResult = await orchestrateRealtimeResearch(latestUserText, {
+        signal: researchScope.controller.signal,
+        includeGoogleGroundingFetch: isExplicitSearchGrounding,
+        videoSearchContext: options.videoSearchContext,
+        conversationHistory: priorMessages,
+        onProgress: (stageEvent) => {
+          options.onResearchProgress?.(stageEvent);
+          if (stageEvent.stage === 'preparing_answer') {
+            if (researchHandleRef.current) {
+              researchHandleRef.current.complete(stageEvent.detail || 'Live research context collected');
+              researchHandleRef.current = null;
+            }
+            return;
+          }
+          if (researchHandleRef.current) {
+            researchHandleRef.current.complete('Stage completed');
+            researchHandleRef.current = null;
+          }
+          const mapped = mapResearchStageTitle(stageEvent);
+          researchHandleRef.current = agentActivityHub.startActivity(
+            activityTaskId,
+            {
+              title: mapped.title,
+              description: stageEvent.detail || 'Executing real-time research pipeline',
+              toolName: mapped.toolName,
+              category: mapped.category,
+            },
+            emitActivity
+          );
+        },
+      });
+    } catch (researchErr) {
+      console.warn('[RTIE Research] Bounded research notice:', researchErr);
+      rtieResult = {
+        route: preRoute,
+        sources: [],
+        systemContextBlock: buildRealtimeTemporalSystemBlock(),
+        directFallbackMarkdown: undefined,
+      } as any;
+    } finally {
+      researchScope.cleanup();
+    }
   }
 
   if (researchHandleRef.current) {
@@ -733,8 +745,6 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     }
   }
 
-  const studyIsolationMeta = extractStudyModeIsolationMeta(rawLatestUserContent);
-  const isExplicitDeepResearch = /\[MODE:DEEP_RESEARCH\]/i.test(rawLatestUserContent);
   // Strict source isolation: when Study Mode is active on a selected document, NEVER mix external web search.
   const useGoogleSearch = studyIsolationMeta
     ? false
@@ -764,16 +774,31 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     realtimeSnapshot.systemContextBlock +
     separatedInternalContextBlock;
 
+  const requestedRoute = resolveRequestedModelRoute(options.model, preferredModel);
+
   // Smart Context Compaction for long multi-turn threads (prevents context overflow cleanly)
-  const compactionResult = await compactConversationMessages(
-    cleanInputMessages,
-    enrichedSystemInstruction,
-    {
-      maxTokenBudget: options.mode === 'work' ? 22_000 : 16_000,
-      preserveRecentTurns: 8,
-      signal: options.signal,
-    },
-  );
+  const canUseGeminiSummarizer =
+    requestedRoute.targetProvider === 'google' && geminiCircuitBreaker.canAttempt();
+  const compactionResult = options.signal?.aborted
+    ? {
+        messages: cleanInputMessages,
+        compacted: false,
+        strategy: 'none' as const,
+        originalTokens: 0,
+        compactedTokens: 0,
+        summarizedMessageCount: 0,
+        preservedMessageCount: cleanInputMessages.length,
+      }
+    : await compactConversationMessages(
+        cleanInputMessages,
+        enrichedSystemInstruction,
+        {
+          maxTokenBudget: options.mode === 'work' ? 22_000 : 16_000,
+          preserveRecentTurns: 8,
+          signal: options.signal,
+          ...(canUseGeminiSummarizer ? {} : { summarizer: async () => '' }),
+        },
+      );
   const effectiveMessages = compactionResult.messages;
   if (compactionResult.compacted) {
     const compactHandle = agentActivityHub.startActivity(
@@ -795,7 +820,6 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
     messages: effectiveMessages,
   };
 
-  const requestedRoute = resolveRequestedModelRoute(options.model, preferredModel);
   const emitExecutionMetadata = (meta: VerifiedExecutionMetadata) => {
     options.onExecutionMetadata?.(sanitizeExecutionMetadata(meta));
   };
@@ -813,8 +837,8 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       },
       emitActivity
     );
+    let claudeChars = 0;
     try {
-      let claudeChars = 0;
       for await (const delta of streamAnthropicResponse(
         { ...effectiveOptions, systemInstruction: enrichedSystemInstruction, onExecutionMetadata: emitExecutionMetadata },
         anthropicApiKey,
@@ -830,6 +854,14 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       }
       claudeHandle.fail('Anthropic returned empty stream; evaluating fallback');
     } catch {
+      if (options.signal?.aborted) {
+        claudeHandle.cancel('Generation cancelled');
+        return;
+      }
+      if (claudeChars > 0) {
+        claudeHandle.complete(`Streamed ${claudeChars} chars from Anthropic (partial recovery)`);
+        return;
+      }
       claudeHandle.fail('Anthropic provider unavailable; evaluating fallback');
     }
   }
@@ -847,8 +879,8 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       },
       emitActivity
     );
+    let openaiChars = 0;
     try {
-      let openaiChars = 0;
       for await (const delta of streamOpenAIResponse(
         { ...effectiveOptions, systemInstruction: enrichedSystemInstruction, onExecutionMetadata: emitExecutionMetadata },
         openaiApiKey,
@@ -864,6 +896,14 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       }
       openaiHandle.fail('OpenAI returned empty stream; evaluating fallback');
     } catch {
+      if (options.signal?.aborted) {
+        openaiHandle.cancel('Generation cancelled');
+        return;
+      }
+      if (openaiChars > 0) {
+        openaiHandle.complete(`Streamed ${openaiChars} chars from OpenAI (partial recovery)`);
+        return;
+      }
       openaiHandle.fail('OpenAI provider unavailable; evaluating fallback');
     }
   }
@@ -975,6 +1015,14 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       '[REAL-TIME MULTILINGUAL TRANSLATION (70+ LANGUAGES)]\n' +
       'You support real-time spoken and written translation across 70+ languages. When the user speaks in a non-English language or requests translation into a target language, deliver natural, idiomatic translations suitable for live voice synthesis and live captions.';
 
+    const hoistedGeminiSystem = effectiveMessages
+      .filter(m => m.role === 'system' && typeof m.content === 'string' && m.content.trim())
+      .map(m => m.content.trim())
+      .join('\n\n');
+    const finalGeminiSystemInstruction = hoistedGeminiSystem
+      ? `${baseSystemPrompt}\n\n${hoistedGeminiSystem}`
+      : baseSystemPrompt;
+
     const contents = effectiveMessages
       .filter(m => m.role === 'user' || m.role === 'assistant')
       .map(m => {
@@ -999,6 +1047,11 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       if (options.signal?.aborted) {
         agentActivityHub.cancelActiveActivities(activityTaskId, 'Request aborted by client');
         return;
+      }
+
+      if (!geminiCircuitBreaker.canAttempt()) {
+        console.warn('[AI Model Router] Gemini circuit breaker opened mid-waterfall; advancing to fallback.');
+        break modelLoop;
       }
 
       if (Date.now() - waterfallStartTimeMs > DEFAULT_TIMEOUT_BUDGETS.totalWaterfallBudgetMs) {
@@ -1036,7 +1089,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
             : `Primary Gemini candidate unavailable; switched to ${model}`
           : null,
       });
-      const modelSystemInstruction = baseSystemPrompt + buildModelIdentityInstruction(model, 'Google Gemini', geminiExecutionMeta);
+      const modelSystemInstruction = finalGeminiSystemInstruction + buildModelIdentityInstruction(model, 'Google Gemini', geminiExecutionMeta);
 
       for (const toolConfig of toolConfigs) {
         if (options.signal?.aborted) {
@@ -1082,6 +1135,11 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
           const introFilter = createLeadingIntroStreamFilter(latestUserText);
           const streamSanitizer = createStreamingResponseSanitizer();
           const isGemini4Model = model.startsWith('gemini-4-');
+          const streamScope = createScopedAbortController(
+            Math.max(DEFAULT_TIMEOUT_BUDGETS.totalWaterfallBudgetMs, firstTokenBudgetMs + DEFAULT_TIMEOUT_BUDGETS.chunkIdleTimeoutMs),
+            options.signal,
+            'Gemini stream timed out'
+          );
           try {
             const guardedStream = iterateStreamWithTimeouts(
               () =>
@@ -1090,6 +1148,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
                   contents,
                   config: {
                     systemInstruction: modelSystemInstruction,
+                    abortSignal: streamScope.controller.signal,
                     ...(isGemini4Model && !options.thinkHarder && !isComplexReasoningPrompt
                       ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                       : {}),
@@ -1102,7 +1161,7 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
               {
                 firstTokenTimeoutMs: firstTokenBudgetMs,
                 chunkIdleTimeoutMs: DEFAULT_TIMEOUT_BUDGETS.chunkIdleTimeoutMs,
-                signal: options.signal,
+                signal: streamScope.controller.signal,
                 extractText: (chunk: any) => String(chunk?.text || ''),
               }
             );
@@ -1286,6 +1345,10 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
               const delayMs = computeBackoffDelayMs(attemptIdx);
               console.log(`[AI Model Router] Transient ${classified.category} on ${model}; retrying in ${delayMs}ms...`);
               await abortableDelay(delayMs, options.signal);
+              if (options.signal?.aborted) {
+                agentActivityHub.cancelActiveActivities(activityTaskId, 'Request aborted by client');
+                return;
+              }
               continue;
             }
 
@@ -1310,6 +1373,10 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
   const uniqueKeys = Array.from(new Set(apiKeys));
 
   for (const openRouterKey of uniqueKeys) {
+    if (options.signal?.aborted) {
+      agentActivityHub.cancelActiveActivities(activityTaskId, 'Request aborted by client');
+      return;
+    }
     if (!openRouterCircuitBreaker.canAttempt()) {
       break;
     }
@@ -1323,8 +1390,8 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
       },
       emitActivity
     );
+    let orChars = 0;
     try {
-      let orChars = 0;
       for await (const delta of streamOpenRouterResponse(
         { ...effectiveOptions, systemInstruction: enrichedSystemInstruction, onExecutionMetadata: emitExecutionMetadata },
         openRouterKey
@@ -1332,10 +1399,25 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
         orChars += delta.length;
         yield delta;
       }
-      openRouterCircuitBreaker.recordSuccess();
-      orHandle.complete(`Streamed ${orChars} chars via fallback gateway`);
-      return;
+      if (orChars > 0) {
+        openRouterCircuitBreaker.recordSuccess();
+        orHandle.complete(`Streamed ${orChars} chars via fallback gateway`);
+        return;
+      }
+      if (options.signal?.aborted) {
+        orHandle.cancel('Generation cancelled');
+        return;
+      }
+      orHandle.fail('Fallback provider returned empty stream; evaluating next key');
     } catch (orErr: any) {
+      if (options.signal?.aborted) {
+        orHandle.cancel('Generation cancelled');
+        return;
+      }
+      if (orChars > 0) {
+        orHandle.complete(`Streamed ${orChars} chars via fallback gateway (partial recovery)`);
+        return;
+      }
       openRouterCircuitBreaker.recordFailure(orErr);
       orHandle.fail('Fallback provider unavailable; continuing');
       console.log('[AI Model Router] OpenRouter key unavailable, attempting fallback...');
@@ -1391,6 +1473,51 @@ export async function* streamGeminiResponse(options: StreamChatOptions) {
   synthHandle.complete(`Completed response (${fallbackText.length} chars)`);
 }
 
+function hoistSystemMessages(
+  messages: StreamChatOptions['messages'],
+  baseSystemContent: string
+): string {
+  const extra = messages
+    .filter(m => m.role === 'system' && typeof m.content === 'string' && m.content.trim())
+    .map(m => m.content.trim())
+    .join('\n\n');
+  return extra ? `${baseSystemContent}\n\n${extra}` : baseSystemContent;
+}
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+  signal?: AbortSignal,
+  label = 'Upstream SSE stream'
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error ? signal.reason : new Error(`${label} aborted`);
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let onAbort: (() => void) | null = null;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<ReadableStreamReadResult<Uint8Array>>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} idle timeout after ${idleTimeoutMs}ms`));
+        }, idleTimeoutMs);
+        if (signal) {
+          onAbort = () => {
+            reject(signal.reason instanceof Error ? signal.reason : new Error(`${label} aborted`));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 export async function* streamAnthropicResponse(
   options: StreamChatOptions,
   anthropicApiKey: string,
@@ -1404,7 +1531,10 @@ export async function* streamAnthropicResponse(
     runtimeSource: 'anthropic-api',
     isFallback: false,
   });
-  const baseSystemContent = options.systemInstruction || 'Answer the user directly and concisely from the first sentence without unsolicited greetings or self-introductions.';
+  const baseSystemContent = hoistSystemMessages(
+    options.messages,
+    options.systemInstruction || 'Answer the user directly and concisely from the first sentence without unsolicited greetings or self-introductions.'
+  );
   const systemContent =
     baseSystemContent +
     (baseSystemContent.includes('[MEMORY USAGE POLICY]') ? '' : SERVER_MEMORY_BEHAVIOR_POLICY) +
@@ -1423,88 +1553,106 @@ export async function* streamAnthropicResponse(
     }));
 
   const scope = createScopedAbortController(
-    DEFAULT_TIMEOUT_BUDGETS.firstTokenTimeoutMs,
+    DEFAULT_TIMEOUT_BUDGETS.clientMaxCeilingMs,
     options.signal,
     'Anthropic request timed out'
   );
-  let response: Response;
-  try {
-    response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': anthropicApiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: targetModelId,
-        max_tokens: 2048,
-        system: systemContent,
-        messages: anthropicMessages.length > 0 ? anthropicMessages : [{ role: 'user', content: 'Hello' }],
-        stream: true,
-      }),
-      signal: scope.controller.signal,
-    });
-  } finally {
-    scope.cleanup();
-  }
-
-  if (!response.ok || !response.body) {
-    throw new Error(`Anthropic status ${response.status}`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const headerTimer = setTimeout(() => {
+    scope.controller.abort(new Error('Anthropic request timed out waiting for headers'));
+  }, DEFAULT_TIMEOUT_BUDGETS.firstTokenTimeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let verifiedModel = targetModelId;
   let metadataEmitted = false;
   let inputTokens = 0;
   let outputTokens = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data: ')) continue;
-      try {
-        const payload = JSON.parse(trimmed.slice(6));
-        if (payload.type === 'message_start' && payload.message) {
-          if (typeof payload.message.model === 'string' && payload.message.model.trim()) {
-            verifiedModel = payload.message.model.trim();
-          }
-          if (payload.message.usage?.input_tokens) {
-            inputTokens = Number(payload.message.usage.input_tokens) || 0;
-          }
-        }
-        if (payload.type === 'message_delta' && payload.usage?.output_tokens) {
-          outputTokens = Number(payload.usage.output_tokens) || 0;
-        }
-        if (payload.type === 'content_block_delta' && payload.delta?.type === 'text_delta' && payload.delta.text) {
-          const sanitizedDelta = anthropicSanitizer.push(String(payload.delta.text));
-          const filteredDelta = sanitizedDelta ? introFilter.push(sanitizedDelta) : '';
-          if (filteredDelta) {
-            if (!metadataEmitted) {
-              metadataEmitted = true;
-              options.onExecutionMetadata?.(
-                buildVerifiedExecutionMetadata({
-                  actualModel: verifiedModel,
-                  providerHint: 'anthropic',
-                  requestedModel,
-                  runtimeSource: 'anthropic-api',
-                  isFallback: false,
-                })
-              );
-            }
-            yield filteredDelta;
-          }
-        }
-      } catch {}
+  try {
+    let response: Response;
+    try {
+      response = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'x-api-key': anthropicApiKey,
+          'anthropic-version': '2023-06-01',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: targetModelId,
+          max_tokens: 2048,
+          system: systemContent,
+          messages: anthropicMessages.length > 0 ? anthropicMessages : [{ role: 'user', content: 'Hello' }],
+          stream: true,
+        }),
+        signal: scope.controller.signal,
+      });
+    } finally {
+      clearTimeout(headerTimer);
     }
+
+    if (!response.ok || !response.body) {
+      throw new Error(`Anthropic status ${response.status}`);
+    }
+
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await readChunkWithIdleTimeout(
+        reader,
+        DEFAULT_TIMEOUT_BUDGETS.chunkIdleTimeoutMs,
+        scope.controller.signal,
+        'Anthropic stream'
+      );
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data: ')) continue;
+        try {
+          const payload = JSON.parse(trimmed.slice(6));
+          if (payload.type === 'message_start' && payload.message) {
+            if (typeof payload.message.model === 'string' && payload.message.model.trim()) {
+              verifiedModel = payload.message.model.trim();
+            }
+            if (payload.message.usage?.input_tokens) {
+              inputTokens = Number(payload.message.usage.input_tokens) || 0;
+            }
+          }
+          if (payload.type === 'message_delta' && payload.usage?.output_tokens) {
+            outputTokens = Number(payload.usage.output_tokens) || 0;
+          }
+          if (payload.type === 'content_block_delta' && payload.delta?.type === 'text_delta' && payload.delta.text) {
+            const sanitizedDelta = anthropicSanitizer.push(String(payload.delta.text));
+            const filteredDelta = sanitizedDelta ? introFilter.push(sanitizedDelta) : '';
+            if (filteredDelta) {
+              if (!metadataEmitted) {
+                metadataEmitted = true;
+                options.onExecutionMetadata?.(
+                  buildVerifiedExecutionMetadata({
+                    actualModel: verifiedModel,
+                    providerHint: 'anthropic',
+                    requestedModel,
+                    runtimeSource: 'anthropic-api',
+                    isFallback: false,
+                  })
+                );
+              }
+              yield filteredDelta;
+            }
+          }
+        } catch {}
+      }
+    }
+  } finally {
+    clearTimeout(headerTimer);
+    if (reader) {
+      await reader.cancel().catch(() => {});
+      try { reader.releaseLock(); } catch {}
+    }
+    scope.cleanup();
   }
 
   const anthropicFlushed = anthropicSanitizer.flush();
@@ -1549,7 +1697,10 @@ export async function* streamOpenAIResponse(
     runtimeSource: 'openai-api',
     isFallback: false,
   });
-  const baseSystemContent = options.systemInstruction || 'Answer the user directly and concisely from the first sentence without unsolicited greetings or self-introductions.';
+  const baseSystemContent = hoistSystemMessages(
+    options.messages,
+    options.systemInstruction || 'Answer the user directly and concisely from the first sentence without unsolicited greetings or self-introductions.'
+  );
   const systemContent =
     baseSystemContent +
     (baseSystemContent.includes('[MEMORY USAGE POLICY]') ? '' : SERVER_MEMORY_BEHAVIOR_POLICY) +
@@ -1571,114 +1722,138 @@ export async function* streamOpenAIResponse(
   ];
 
   const scope = createScopedAbortController(
-    DEFAULT_TIMEOUT_BUDGETS.firstTokenTimeoutMs,
+    DEFAULT_TIMEOUT_BUDGETS.clientMaxCeilingMs,
     options.signal,
     'OpenAI request timed out'
   );
-  let response: Response;
-  try {
-    response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${openaiApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: targetModelId,
-        messages: openaiMessages,
-        stream: true,
-        stream_options: { include_usage: true },
-        max_tokens: 2048,
-      }),
-      signal: scope.controller.signal,
-    });
-  } finally {
-    scope.cleanup();
-  }
-
-  if (!response.ok || !response.body) {
-    throw new Error(`OpenAI status ${response.status}`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const headerTimer = setTimeout(() => {
+    scope.controller.abort(new Error('OpenAI request timed out waiting for headers'));
+  }, DEFAULT_TIMEOUT_BUDGETS.firstTokenTimeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let verifiedModel = targetModelId;
   let metadataEmitted = false;
+  let hasYielded = false;
+  try {
+    let response: Response;
+    try {
+      response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${openaiApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: targetModelId,
+          messages: openaiMessages,
+          stream: true,
+          stream_options: { include_usage: true },
+          max_tokens: 2048,
+        }),
+        signal: scope.controller.signal,
+      });
+    } finally {
+      clearTimeout(headerTimer);
+    }
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
+    if (!response.ok || !response.body) {
+      throw new Error(`OpenAI status ${response.status}`);
+    }
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(':')) continue;
-      if (trimmed === 'data: [DONE]') {
-        const openaiFlushed = openaiSanitizer.flush();
-        const trailingOpenAI = (openaiFlushed ? introFilter.push(openaiFlushed) : '') + introFilter.flush();
-        if (trailingOpenAI) {
-          if (!metadataEmitted) {
-            metadataEmitted = true;
-            options.onExecutionMetadata?.(
-              buildVerifiedExecutionMetadata({
-                actualModel: verifiedModel,
-                providerHint: 'openai',
-                requestedModel,
-                runtimeSource: 'openai-api',
-                isFallback: false,
-              })
-            );
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await readChunkWithIdleTimeout(
+        reader,
+        DEFAULT_TIMEOUT_BUDGETS.chunkIdleTimeoutMs,
+        scope.controller.signal,
+        'OpenAI stream'
+      );
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith(':')) continue;
+        if (trimmed === 'data: [DONE]') {
+          const openaiFlushed = openaiSanitizer.flush();
+          const trailingOpenAI = (openaiFlushed ? introFilter.push(openaiFlushed) : '') + introFilter.flush();
+          if (trailingOpenAI) {
+            if (!metadataEmitted) {
+              metadataEmitted = true;
+              options.onExecutionMetadata?.(
+                buildVerifiedExecutionMetadata({
+                  actualModel: verifiedModel,
+                  providerHint: 'openai',
+                  requestedModel,
+                  runtimeSource: 'openai-api',
+                  isFallback: false,
+                })
+              );
+            }
+            hasYielded = true;
+            yield trailingOpenAI;
           }
-          yield trailingOpenAI;
+          if (hasYielded) {
+            return;
+          }
+          continue;
         }
-        return;
-      }
-      if (trimmed.startsWith('data: ')) {
-        try {
-          const json = JSON.parse(trimmed.slice(6));
-          if (typeof json.model === 'string' && json.model.trim()) {
-            verifiedModel = json.model.trim();
-          }
-          if (json.usage && options.onUsage) {
-            const promptTokens = Number(json.usage.prompt_tokens) || 0;
-            const completionTokens = Number(json.usage.completion_tokens) || 0;
-            const totalTokens = Number(json.usage.total_tokens) || (promptTokens + completionTokens);
-            if (totalTokens > 0) {
-              options.onUsage({
-                promptTokens,
-                completionTokens,
-                totalTokens,
-                model: verifiedModel,
-                source: 'exact',
-              });
+        if (trimmed.startsWith('data: ')) {
+          try {
+            const json = JSON.parse(trimmed.slice(6));
+            if (typeof json.model === 'string' && json.model.trim()) {
+              verifiedModel = json.model.trim();
             }
-          }
-          const delta = json.choices?.[0]?.delta?.content;
-          if (delta) {
-            const sanitizedDelta = openaiSanitizer.push(String(delta));
-            const filteredDelta = sanitizedDelta ? introFilter.push(sanitizedDelta) : '';
-            if (filteredDelta) {
-              if (!metadataEmitted) {
-                metadataEmitted = true;
-                options.onExecutionMetadata?.(
-                  buildVerifiedExecutionMetadata({
-                    actualModel: verifiedModel,
-                    providerHint: 'openai',
-                    requestedModel,
-                    runtimeSource: 'openai-api',
-                    isFallback: false,
-                  })
-                );
+            if (json.usage && options.onUsage) {
+              const promptTokens = Number(json.usage.prompt_tokens) || 0;
+              const completionTokens = Number(json.usage.completion_tokens) || 0;
+              const totalTokens = Number(json.usage.total_tokens) || (promptTokens + completionTokens);
+              if (totalTokens > 0) {
+                options.onUsage({
+                  promptTokens,
+                  completionTokens,
+                  totalTokens,
+                  model: verifiedModel,
+                  source: 'exact',
+                });
               }
-              yield filteredDelta;
             }
-          }
-        } catch {}
+            const delta = json.choices?.[0]?.delta?.content;
+            if (delta) {
+              const sanitizedDelta = openaiSanitizer.push(String(delta));
+              const filteredDelta = sanitizedDelta ? introFilter.push(sanitizedDelta) : '';
+              if (filteredDelta) {
+                if (!metadataEmitted) {
+                  metadataEmitted = true;
+                  options.onExecutionMetadata?.(
+                    buildVerifiedExecutionMetadata({
+                      actualModel: verifiedModel,
+                      providerHint: 'openai',
+                      requestedModel,
+                      runtimeSource: 'openai-api',
+                      isFallback: false,
+                    })
+                  );
+                }
+                hasYielded = true;
+                yield filteredDelta;
+              }
+            }
+          } catch {}
+        }
       }
     }
+  } finally {
+    clearTimeout(headerTimer);
+    if (reader) {
+      await reader.cancel().catch(() => {});
+      try { reader.releaseLock(); } catch {}
+    }
+    scope.cleanup();
   }
 
   const openaiEofFlushed = openaiSanitizer.flush();
@@ -1715,6 +1890,19 @@ export async function* streamOpenRouterResponse(
   let lastOrError: any = null;
 
   for (const model of candidateModels) {
+    if (options.signal?.aborted) {
+      return;
+    }
+    let hasYielded = false;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    const orScope = createScopedAbortController(
+      DEFAULT_TIMEOUT_BUDGETS.clientMaxCeilingMs,
+      options.signal,
+      'OpenRouter fallback request timed out'
+    );
+    const headerTimer = setTimeout(() => {
+      orScope.controller.abort(new Error('OpenRouter request timed out waiting for headers'));
+    }, DEFAULT_TIMEOUT_BUDGETS.firstTokenTimeoutMs);
     try {
       const preMeta = buildVerifiedExecutionMetadata({
         actualModel: model,
@@ -1726,7 +1914,10 @@ export async function* streamOpenRouterResponse(
         fallbackReason: requestedRaw && requestedRaw !== model ? 'Routed via OpenRouter fallback gateway' : null,
       });
       const modelIdentity = buildModelIdentityInstruction(model, 'OpenRouter', preMeta);
-      const baseSystemContent = options.systemInstruction || 'Answer the user directly and concisely from the first sentence without unsolicited greetings or self-introductions. Never expose private internal chain-of-thought.';
+      const baseSystemContent = hoistSystemMessages(
+        options.messages,
+        options.systemInstruction || 'Answer the user directly and concisely from the first sentence without unsolicited greetings or self-introductions. Never expose private internal chain-of-thought.'
+      );
       const systemContent =
         baseSystemContent +
         (baseSystemContent.includes('[MEMORY USAGE POLICY]') ? '' : SERVER_MEMORY_BEHAVIOR_POLICY) +
@@ -1738,16 +1929,13 @@ export async function* streamOpenRouterResponse(
       const orSanitizer = createStreamingResponseSanitizer();
       const messages: any[] = [
         { role: 'system', content: systemContent },
-        ...options.messages.map(m => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.role === 'user' ? extractInternalContextFromPrompt(m.content).cleanUserPrompt || m.content : m.content,
-        })),
+        ...options.messages
+          .filter(m => m.role === 'user' || m.role === 'assistant')
+          .map(m => ({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            content: m.role === 'user' ? extractInternalContextFromPrompt(m.content).cleanUserPrompt || m.content : m.content,
+          })),
       ];
-      const orScope = createScopedAbortController(
-        DEFAULT_TIMEOUT_BUDGETS.firstTokenTimeoutMs,
-        options.signal,
-        'OpenRouter fallback request timed out'
-      );
       let response: Response;
       try {
         response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -1768,7 +1956,7 @@ export async function* streamOpenRouterResponse(
           signal: orScope.controller.signal,
         });
       } finally {
-        orScope.cleanup();
+        clearTimeout(headerTimer);
       }
 
       if (!response.ok) {
@@ -1779,10 +1967,9 @@ export async function* streamOpenRouterResponse(
         throw new Error('OpenRouter response body is null');
       }
 
-      const reader = response.body.getReader();
+      reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let hasYielded = false;
       let metadataEmitted = false;
       let actualReturnedModel: string = model;
       const responseMetadataTracker = createResponseModelMetadataTracker();
@@ -1795,7 +1982,12 @@ export async function* streamOpenRouterResponse(
       };
 
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithIdleTimeout(
+          reader,
+          DEFAULT_TIMEOUT_BUDGETS.chunkIdleTimeoutMs,
+          orScope.controller.signal,
+          'OpenRouter stream'
+        );
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -1827,7 +2019,10 @@ export async function* streamOpenRouterResponse(
               hasYielded = true;
               yield trailingOr;
             }
-            return;
+            if (hasYielded) {
+              return;
+            }
+            continue;
           }
           if (trimmed.startsWith('data: ')) {
             try {
@@ -1919,8 +2114,21 @@ export async function* streamOpenRouterResponse(
         return;
       }
     } catch (err: any) {
+      if (options.signal?.aborted) {
+        return;
+      }
+      if (hasYielded) {
+        return;
+      }
       console.log(`[AI Model Router] OpenRouter model ${model} skipped`);
       lastOrError = err;
+    } finally {
+      clearTimeout(headerTimer);
+      if (reader) {
+        await reader.cancel().catch(() => {});
+        try { reader.releaseLock(); } catch {}
+      }
+      orScope.cleanup();
     }
   }
 
@@ -2010,12 +2218,16 @@ export async function summarizeSessionHistory(options: SessionSummaryOptions): P
         },
       });
 
-      const candidateModels = ['gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash'];
+      const candidateModels = ['gemini-3-flash-preview', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite-preview'];
       for (const model of candidateModels) {
+        const summaryScope = createScopedAbortController(8000, undefined, 'Session summary timed out');
         try {
           const response = await ai.models.generateContent({
             model,
             contents: `Write a concise, descriptive one-sentence summary of the following conversation history. Capture the user's primary goal and what was accomplished or discussed. Return ONLY that single sentence with no bullet points, prefixes, or markdown formatting.\n\n${transcript}`,
+            config: {
+              abortSignal: summaryScope.controller.signal,
+            },
           });
 
           const text = response.text?.trim();
@@ -2027,6 +2239,8 @@ export async function summarizeSessionHistory(options: SessionSummaryOptions): P
           if (modelErr?.status === 401 || modelErr?.status === 403 || msg.includes('API_KEY_INVALID')) {
             break;
           }
+        } finally {
+          summaryScope.cleanup();
         }
       }
     } catch (err: any) {
@@ -2379,7 +2593,7 @@ export async function categorizeSessionWithGemini(
       const candidateModels = [
         'gemini-4-hydrogen',
         'gemini-3-flash-preview',
-        'gemini-3.1-flash-lite',
+        'gemini-3.1-flash-lite-preview',
       ];
 
       const instructionHeader =
@@ -2388,6 +2602,7 @@ export async function categorizeSessionWithGemini(
           : `Analyze the following task session content and metadata, and categorize it into 1 or 2 most accurate categories from this exact list: `;
 
       for (const model of candidateModels) {
+        const tagScope = createScopedAbortController(8000, undefined, 'Session categorization timed out');
         try {
           const response = await ai.models.generateContent({
             model,
@@ -2404,6 +2619,7 @@ export async function categorizeSessionWithGemini(
               `- "General": Casual greetings or general conversation that does not fit a specialized category.\n\n` +
               `${stage === 'pre_start' ? 'Incoming Task Definition' : 'Session Content'}:\n${transcript}`,
             config: {
+              abortSignal: tagScope.controller.signal,
               ...(model === 'gemini-4-hydrogen' && stage === 'pre_start'
                 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                 : {}),
@@ -2448,6 +2664,8 @@ export async function categorizeSessionWithGemini(
           if (modelErr?.status === 401 || modelErr?.status === 403 || msg.includes('API_KEY_INVALID')) {
             break;
           }
+        } finally {
+          tagScope.cleanup();
         }
       }
     } catch (err: any) {

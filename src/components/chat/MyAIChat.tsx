@@ -95,6 +95,10 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   const mainRef = useRef<HTMLElement>(null);
   const activeRequestIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const audioMeterSessionRef = useRef<number>(0);
+  const streamBatcherRef = useRef<{ flushNow: () => void; cancel: () => void } | null>(null);
+  const handleSubmitRef = useRef<(e?: React.FormEvent, overrideText?: string) => Promise<void> | void>(() => {});
   const [editingTarget, setEditingTarget] = useState<{ id: string; originalText: string } | null>(null);
   const savedDraftBeforeEditRef = useRef<string | null>(null);
   const [contextMenuState, setContextMenuState] = useState<{
@@ -299,7 +303,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       }
       setIsListening(false);
       toast.info('Auto-submitted prompt after 7s of silence');
-      handleSubmit(undefined, textToSubmit);
+      void handleSubmitRef.current(undefined, textToSubmit);
     }, delaySec * 1000);
   };
 
@@ -311,6 +315,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   };
 
   const stopAudioMeter = () => {
+    audioMeterSessionRef.current += 1;
     clearVideoSearchSilenceTimer();
     if (audioAnimFrameRef.current) {
       cancelAnimationFrame(audioAnimFrameRef.current);
@@ -355,12 +360,16 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   };
 
   const startAudioMeter = async () => {
+    const meterSession = ++audioMeterSessionRef.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
+      if (!isMountedRef.current || audioMeterSessionRef.current !== meterSession || !AudioCtx) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
@@ -373,6 +382,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       let lastEmitTimestamp = 0;
 
       const sampleLoop = (frameTime = performance.now()) => {
+        if (!isMountedRef.current || audioMeterSessionRef.current !== meterSession) return;
         analyser.getByteFrequencyData(freqData);
         analyser.getByteTimeDomainData(timeData);
         let sum = 0;
@@ -402,8 +412,12 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       activeRequestIdRef.current += 1;
+      streamBatcherRef.current?.cancel();
+      streamBatcherRef.current = null;
       if (abortControllerRef.current) {
         try {
           abortControllerRef.current.abort();
@@ -517,7 +531,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
             stopAudioMeter();
             setIsListening(false);
             toast.info(`Searching videos: ${videoTrigger.rawTopic}`, { duration: 2500 });
-            handleSubmit(undefined, videoTrigger.queryContext);
+            void handleSubmitRef.current(undefined, videoTrigger.queryContext);
             return;
           }
         }
@@ -671,6 +685,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         return next;
       });
     });
+    streamBatcherRef.current = streamBatcher;
     try {
       const activeUserId = auth?.currentUser?.uid || 'usr_manus_default';
       const captureRes = await longTermMemory.captureFromUserMessage({
@@ -856,20 +871,25 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
         }
       }
     } catch (err) {
-      // Preserve any coalesced content that was still pending when the stream failed
-      streamBatcher.flushNow();
-      if (activeRequestIdRef.current === reqId && !accumulated.trim()) {
-        setMessages(prev => {
-          const next = [...prev];
-          next[next.length - 1] = {
-            role: 'assistant',
-            content: 'I apologize, but I encountered an error connecting to the AI service. Please try again.',
-          };
-          return next;
-        });
+      if (activeRequestIdRef.current === reqId) {
+        // Preserve any coalesced content that was still pending when the stream failed
+        streamBatcher.flushNow();
+        if (!controller.signal.aborted && !accumulated.trim()) {
+          setMessages(prev => {
+            const next = [...prev];
+            next[next.length - 1] = {
+              role: 'assistant',
+              content: 'I apologize, but I encountered an error connecting to the AI service. Please try again.',
+            };
+            return next;
+          });
+        }
       }
     } finally {
       streamBatcher.cancel();
+      if (streamBatcherRef.current === streamBatcher) {
+        streamBatcherRef.current = null;
+      }
       isSubmittingRef.current = false;
       if (inactivityTimerId !== null) clearTimeout(inactivityTimerId);
       if (abortControllerRef.current === controller) {
@@ -881,6 +901,7 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
       }
     }
   };
+  handleSubmitRef.current = handleSubmit;
 
   const showWelcome = messages.length === 0;
 
@@ -1166,7 +1187,11 @@ export function MyAIChat({ onBack }: MyAIChatProps) {
                 void handleSubmit();
               }}
               onStop={() => {
+                activeRequestIdRef.current += 1;
+                streamBatcherRef.current?.cancel();
+                streamBatcherRef.current = null;
                 abortControllerRef.current?.abort();
+                isSubmittingRef.current = false;
                 setIsGenerating(false);
                 toast.info('Response stopped');
               }}

@@ -5,6 +5,8 @@
  * are never truncated to a single sub-answer when resilient/offline fallback runs.
  */
 
+import { evaluateSafeMathExpression } from '../src/lib/safeMathEvaluator';
+
 const COUNTRY_CAPITALS: Array<{ pattern: RegExp; answer: string }> = [
   { pattern: /\bcapital\s+of\s+france\b/i, answer: '**Paris** is the capital and largest city of France.' },
   { pattern: /\bcapital\s+of\s+india\b/i, answer: '**New Delhi** is the capital of India.' },
@@ -29,6 +31,26 @@ export interface DirectPartMatch {
   answer: string;
 }
 
+function formatNumericResult(val: number): string {
+  return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(6)));
+}
+
+function isDateOrRatioExpression(expr: string, fullText: string, start: number, end: number): boolean {
+  const compact = expr.replace(/\s+/g, '');
+  if (compact === '24/7') return true;
+  if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(compact)) return true;
+  if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(compact)) return true;
+  // Reject bare "M/D" immediately preceded or followed by "/digits" (part of date)
+  const before = fullText.slice(Math.max(0, start - 5), start);
+  const after = fullText.slice(end, Math.min(fullText.length, end + 6));
+  if (/\/\d+$/.test(before) || /^\/\d+/.test(after)) return true;
+  // Reject month/day style ratios preceded by "on " or "date "
+  if (/^\d{1,2}\/\d{1,2}$/.test(compact) && /\b(?:on|date|since|by|from|until)\s*$/i.test(before)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Evaluates all arithmetic expressions and known direct factual sub-questions in a prompt,
  * preserving their original order so multi-part questions are answered completely.
@@ -39,68 +61,92 @@ export function resolveMultiPartDirectAnswers(input: string): string | null {
 
   const matches: DirectPartMatch[] = [];
   const seenAnswers = new Set<string>();
+  const usedSpans: Array<[number, number]> = [];
 
-  const pushUnique = (index: number, answer: string) => {
+  const overlapsSpan = (start: number, end: number): boolean =>
+    usedSpans.some(([s, e]) => start < e && end > s);
+
+  const pushUnique = (index: number, answer: string, span?: [number, number]) => {
     const key = answer.trim().toLowerCase();
     if (!key || seenAnswers.has(key)) return;
+    if (span && overlapsSpan(span[0], span[1])) return;
     seenAnswers.add(key);
+    if (span) usedSpans.push(span);
     matches.push({ index, answer });
   };
 
-  // 1. Find ALL binary arithmetic expressions anywhere in the prompt (not anchored to end-of-string).
-  // Require spaces around `-` or `x` to avoid matching hyphenated words or dimensions unless clear.
-  const mathRegex =
-    /(?:^|[^\w.])(-?\d+(?:\.\d+)?)\s*(?:(\*|\+|\/|×|÷|\^|%)|(?:\s+([xX-])\s+))\s*(-?\d+(?:\.\d+)?)(?=$|[^\w.])/g;
+  // 1. Match full multi-operator arithmetic expressions with safe recursive-descent evaluation
+  //    (no eval/new Function). Excludes bare "%" so "50% 200" is never parsed as modulo.
+  const exprRegex =
+    /(?:^|(?<=[^\w.]))(?:\(\s*)*-?\d+(?:\.\d+)?(?:\s*\))?(?:\s*(?:\*\*|\*|\+|\/|×|÷|\^|\s-\s|\s[xX]\s)\s*(?:\(\s*)*-?\d+(?:\.\d+)?(?:\s*\))*)+(?=$|[^\w.])/g;
 
   let m: RegExpExecArray | null;
-  while ((m = mathRegex.exec(clean)) !== null) {
-    const a = Number.parseFloat(m[1]);
-    const op = (m[2] || m[3] || '').toLowerCase();
-    const b = Number.parseFloat(m[4]);
-    if (!Number.isFinite(a) || !Number.isFinite(b) || !op) continue;
-
-    let resultVal: number | null = null;
-    let symbol = op;
-    if (op === '+') {
-      resultVal = a + b;
-    } else if (op === '-') {
-      resultVal = a - b;
-    } else if (op === '*' || op === 'x' || op === '×') {
-      resultVal = a * b;
-      symbol = '×';
-    } else if ((op === '/' || op === '÷') && b !== 0) {
-      resultVal = Number((a / b).toFixed(6));
-      symbol = '÷';
-    } else if (op === '^') {
-      resultVal = Math.pow(a, b);
-    } else if (op === '%' && b !== 0) {
-      resultVal = a % b;
+  while ((m = exprRegex.exec(clean)) !== null) {
+    let rawExpr = m[0].trim();
+    let start = m.index + m[0].indexOf(rawExpr);
+    // Trim unbalanced surrounding parentheses from prose like "(what is 5 + 3)"
+    const countChar = (str: string, ch: string) => {
+      let n = 0;
+      for (const c of str) if (c === ch) n += 1;
+      return n;
+    };
+    while (rawExpr.startsWith('(') && countChar(rawExpr, '(') > countChar(rawExpr, ')')) {
+      rawExpr = rawExpr.slice(1).trimStart();
+      start += 1;
     }
-
-    if (resultVal !== null && Number.isFinite(resultVal)) {
-      const formattedResult = Number.isInteger(resultVal)
-        ? String(resultVal)
-        : String(Number(resultVal.toFixed(6)));
-      pushUnique(m.index, `**${a} ${symbol} ${b} = ${formattedResult}**`);
+    while (rawExpr.endsWith(')') && countChar(rawExpr, ')') > countChar(rawExpr, '(')) {
+      rawExpr = rawExpr.slice(0, -1).trimEnd();
     }
-  }
+    const end = start + rawExpr.length;
+    if (!rawExpr || !/[*+/×÷^xX-]/.test(rawExpr) || isDateOrRatioExpression(rawExpr, clean, start, end)) continue;
 
-  // Also handle tight subtraction like "100-45" when prompted with math verbs or alone
-  if (matches.length === 0) {
-    const tightSub = clean.match(
-      /(?:^|\b(?:what\s+is|calculate|compute|solve|evaluate)\s+)(-?\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)(?=$|[\s?,.;!])/i
-    );
-    if (tightSub && typeof tightSub.index === 'number') {
-      const a = Number.parseFloat(tightSub[1]);
-      const b = Number.parseFloat(tightSub[2]);
-      if (Number.isFinite(a) && Number.isFinite(b)) {
-        const res = a - b;
-        pushUnique(tightSub.index, `**${a} - ${b} = ${Number.isInteger(res) ? res : Number(res.toFixed(6))}**`);
+    // Normalize display symbols to parser operators
+    const parserExpr = rawExpr
+      .replace(/×/g, '*')
+      .replace(/÷/g, '/')
+      .replace(/\s+[xX]\s+/g, ' * ');
+
+    const displayExpr = rawExpr
+      .replace(/\s+/g, ' ')
+      .replace(/\s*\*\*\s*/g, ' ^ ')
+      .replace(/\s*\*\s*/g, ' × ')
+      .replace(/\s+[xX]\s+/g, ' × ')
+      .replace(/\s*\/\s*/g, ' ÷ ')
+      .replace(/\s*÷\s*/g, ' ÷ ')
+      .replace(/\s*×\s*/g, ' × ')
+      .replace(/\s*\+\s*/g, ' + ')
+      .replace(/\s+-\s+/g, ' - ')
+      .trim();
+
+    try {
+      const resultVal = evaluateSafeMathExpression(parserExpr);
+      if (Number.isFinite(resultVal)) {
+        pushUnique(start, `**${displayExpr} = ${formatNumericResult(resultVal)}**`, [start, end]);
       }
+    } catch {
+      // Ignore malformed/unbalanced expressions or division by zero
     }
   }
 
-  // 2. Match country capitals
+  // 2. Always run global tight subtraction matching (e.g. "100-45") deduped by character span
+  const tightSubRegex =
+    /(?:^|(?:,|;\s*|\b(?:what\s+is|calculate|compute|solve|evaluate|and|plus)\s+))\s*(-?\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)(?=$|[\s?,.;!])/gi;
+  let ts: RegExpExecArray | null;
+  while ((ts = tightSubRegex.exec(clean)) !== null) {
+    const subMatch = `${ts[1]}-${ts[2]}`;
+    const numStart = ts.index + ts[0].lastIndexOf(ts[1]);
+    const numEnd = ts.index + ts[0].length;
+    if (overlapsSpan(numStart, numEnd)) continue;
+    if (isDateOrRatioExpression(subMatch, clean, numStart, numEnd)) continue;
+    const a = Number.parseFloat(ts[1]);
+    const b = Number.parseFloat(ts[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      const res = a - b;
+      pushUnique(numStart, `**${a} - ${b} = ${formatNumericResult(res)}**`, [numStart, numEnd]);
+    }
+  }
+
+  // 3. Match country capitals
   for (const entry of COUNTRY_CAPITALS) {
     const hit = entry.pattern.exec(clean);
     if (hit) {

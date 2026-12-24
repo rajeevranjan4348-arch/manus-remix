@@ -78,6 +78,14 @@ service cloud.firestore {
         (!('icon' in data) || (data.icon is string && data.icon.size() <= 64)) &&
         (!('color' in data) || (data.color is string && data.color.size() <= 64)) &&
         (!('customInstructions' in data) || (data.customInstructions is string && data.customInstructions.size() <= 10000)) &&
+        (!('taskIds' in data) || (
+          data.taskIds is list &&
+          data.taskIds.size() <= 500 &&
+          (data.taskIds.size() == 0 || (
+            data.taskIds[0] is string && data.taskIds[0].size() <= 128 &&
+            data.taskIds[data.taskIds.size() - 1] is string && data.taskIds[data.taskIds.size() - 1].size() <= 128
+          ))
+        )) &&
         data.created_at is string && data.created_at.size() <= 64 &&
         data.updated_at is string && data.updated_at.size() <= 64;
     }
@@ -123,13 +131,28 @@ service cloud.firestore {
         ));
     }
 
+    function isValidReactionItem(list, idx) {
+      return list.size() <= idx || (list[idx] is string && list[idx].size() <= 16);
+    }
+
     function isValidMessageMetadata(meta) {
       return meta is map &&
         meta.keys().size() <= 20 &&
         (!('reactions' in meta) || (
           meta.reactions is list &&
           meta.reactions.size() <= 12 &&
-          (meta.reactions.size() == 0 || (meta.reactions[0] is string && meta.reactions[0].size() <= 16))
+          isValidReactionItem(meta.reactions, 0) &&
+          isValidReactionItem(meta.reactions, 1) &&
+          isValidReactionItem(meta.reactions, 2) &&
+          isValidReactionItem(meta.reactions, 3) &&
+          isValidReactionItem(meta.reactions, 4) &&
+          isValidReactionItem(meta.reactions, 5) &&
+          isValidReactionItem(meta.reactions, 6) &&
+          isValidReactionItem(meta.reactions, 7) &&
+          isValidReactionItem(meta.reactions, 8) &&
+          isValidReactionItem(meta.reactions, 9) &&
+          isValidReactionItem(meta.reactions, 10) &&
+          isValidReactionItem(meta.reactions, 11)
         ));
     }
 
@@ -411,7 +434,7 @@ service cloud.firestore {
         (!('pageNumber' in data) || (data.pageNumber is number && data.pageNumber >= 1 && data.pageNumber <= 100000)) &&
         data.content is string && data.content.size() <= 32000 &&
         data.tokenEstimate is number && data.tokenEstimate >= 0 && data.tokenEstimate <= 50000 &&
-        (!('embedding' in data) || (data.embedding is list && data.embedding.size() <= 4096 && (data.embedding.size() == 0 || data.embedding[0] is number))) &&
+        (!('embedding' in data) || (data.embedding is list && data.embedding.size() <= 4096 && (data.embedding.size() == 0 || (data.embedding[0] is number && data.embedding[data.embedding.size() - 1] is number)))) &&
         data.embeddingModel is string && data.embeddingModel.size() <= 128 &&
         data.createdAt is string && data.createdAt.size() <= 64;
     }
@@ -425,9 +448,9 @@ service cloud.firestore {
         (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
         data.provider in ['generic', 'github', 'stripe', 'slack'] &&
         data.enabled is bool &&
-        data.allowedEvents is list && data.allowedEvents.size() <= 50 && (data.allowedEvents.size() == 0 || data.allowedEvents[0] is string) &&
+        data.allowedEvents is list && data.allowedEvents.size() <= 50 && (data.allowedEvents.size() == 0 || (data.allowedEvents[0] is string && data.allowedEvents[data.allowedEvents.size() - 1] is string)) &&
         (!('encryptedSecret' in data) || (data.encryptedSecret is map && data.encryptedSecret.keys().size() <= 10)) &&
-        (!('devSecret' in data) || (data.devSecret is string && data.devSecret.size() <= 512)) &&
+        (!('devSecret' in data)) &&
         data.secretFingerprint is string && data.secretFingerprint.size() <= 128 &&
         data.taskTemplate is map && data.taskTemplate.keys().size() <= 20 &&
         data.triggerCount is number && data.triggerCount >= 0 &&
@@ -442,12 +465,12 @@ service cloud.firestore {
         data.subscriptionId is string && isValidId(data.subscriptionId) && data.subscriptionId == subscriptionId &&
         data.userId is string && data.userId == ownerId &&
         data.name is string && data.name.size() <= 200 &&
-        data.url is string && data.url.size() <= 2048 &&
+        data.url is string && data.url.size() <= 2048 && data.url.matches('^https://.+') &&
         data.format in ['generic', 'slack', 'discord', 'email_relay'] &&
-        data.events is list && data.events.size() <= 30 && (data.events.size() == 0 || data.events[0] is string) &&
+        data.events is list && data.events.size() <= 30 && (data.events.size() == 0 || (data.events[0] is string && data.events[data.events.size() - 1] is string)) &&
         data.enabled is bool &&
         (!('encryptedSecret' in data) || (data.encryptedSecret is map && data.encryptedSecret.keys().size() <= 10)) &&
-        (!('devSecret' in data) || (data.devSecret is string && data.devSecret.size() <= 512)) &&
+        (!('devSecret' in data)) &&
         data.secretFingerprint is string && data.secretFingerprint.size() <= 128 &&
         (!('customHeaders' in data) || (data.customHeaders is map && data.customHeaders.keys().size() <= 20)) &&
         data.deliveryCount is number && data.deliveryCount >= 0 &&
@@ -489,17 +512,17 @@ service cloud.firestore {
         data.name is string && data.name.size() <= 200 &&
         data.slug is string && data.slug.size() <= 128 && data.slug.matches('^[a-z0-9_\\-]+$') &&
         (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
-        data.endpointUrl is string && data.endpointUrl.size() <= 2048 &&
+        data.endpointUrl is string && data.endpointUrl.size() <= 2048 && data.endpointUrl.matches('^https://.+') &&
         data.authType in ['none', 'bearer', 'api_key_header', 'custom_headers'] &&
         (!('authHeaderName' in data) || (data.authHeaderName is string && data.authHeaderName.size() <= 128)) &&
         (!('encryptedAuthPayload' in data) || (data.encryptedAuthPayload is map && data.encryptedAuthPayload.keys().size() <= 10)) &&
-        (!('devAuthPayload' in data) || (data.devAuthPayload is string && data.devAuthPayload.size() <= 8192)) &&
+        (!('devAuthPayload' in data)) &&
         data.enabled is bool &&
         (!('protocolVersion' in data) || (data.protocolVersion is string && data.protocolVersion.size() <= 64)) &&
         (!('serverInfo' in data) || (data.serverInfo is map && data.serverInfo.keys().size() <= 10)) &&
-        data.tools is list && data.tools.size() <= 200 && (data.tools.size() == 0 || data.tools[0] is map) &&
-        data.resources is list && data.resources.size() <= 200 && (data.resources.size() == 0 || data.resources[0] is map) &&
-        data.prompts is list && data.prompts.size() <= 200 && (data.prompts.size() == 0 || data.prompts[0] is map) &&
+        data.tools is list && data.tools.size() <= 200 && (data.tools.size() == 0 || (data.tools[0] is map && data.tools[data.tools.size() - 1] is map)) &&
+        data.resources is list && data.resources.size() <= 200 && (data.resources.size() == 0 || (data.resources[0] is map && data.resources[data.resources.size() - 1] is map)) &&
+        data.prompts is list && data.prompts.size() <= 200 && (data.prompts.size() == 0 || (data.prompts[0] is map && data.prompts[data.prompts.size() - 1] is map)) &&
         (!('lastDiscoveredAt' in data) || (data.lastDiscoveredAt is string && data.lastDiscoveredAt.size() <= 64)) &&
         (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 2000)) &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
@@ -539,7 +562,7 @@ service cloud.firestore {
     }
 
     match /test/connection {
-      allow get: if isSignedIn() || request.time != null;
+      allow get: if isSignedIn();
     }
 
     match /users/{userId} {
@@ -570,7 +593,8 @@ service cloud.firestore {
       }
 
       match /checkpoints/{checkpointId} {
-        allow get, list: if isOwner(userId) && isValidId(checkpointId);
+        allow get: if isOwner(userId) && isValidId(checkpointId);
+        allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(checkpointId) && isValidCheckpoint(incoming(), userId, checkpointId);
         allow update: if isOwner(userId) && isValidId(checkpointId) &&
           isValidCheckpoint(incoming(), userId, checkpointId) &&

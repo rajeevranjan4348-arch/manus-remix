@@ -41,20 +41,34 @@ export function getLibraryItems(): LibraryFileItem[] {
   }
 }
 
+const MAX_PERSISTED_DATA_URL_BYTES = 2 * 1024 * 1024;
+
+function isSessionOnlyBlobUrl(url?: string): boolean {
+  return typeof url === 'string' && url.trim().toLowerCase().startsWith('blob:');
+}
+
 export function saveLibraryItem(item: LibraryFileItem): void {
   if (isFabricatedPlaceholderItem(item)) return;
   try {
     const current = getLibraryItems();
-    // Avoid duplicate ID
-    const filtered = current.filter(i => i.id !== item.id);
-    const updated = [item, ...filtered];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    if (!isSessionOnlyBlobUrl(item.url)) {
+      // Avoid duplicate ID and strip any session-only blob URLs before writing to localStorage
+      const filtered = current.filter((i) => i.id !== item.id && !isSessionOnlyBlobUrl(i.url));
+      const updated = [item, ...filtered];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    } else {
+      console.warn('[libraryStore] Session-only blob URL was not persisted to localStorage:', item.name);
+    }
     // Dispatch custom event so Library UI can update reactively if open
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('manus_library_updated', { detail: item }));
     }
-  } catch (error) {
-    console.error('Failed to save to library', error);
+  } catch (error: any) {
+    if (error?.name === 'QuotaExceededError' || error?.code === 22) {
+      console.warn('[libraryStore] Storage quota exceeded; could not persist library item:', item.name);
+    } else {
+      console.error('Failed to save to library', error);
+    }
   }
 }
 
@@ -69,9 +83,9 @@ export async function saveSharedFileToLibrary(file: File, source: string = 'Shar
       ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
       : `${(file.size / 1024).toFixed(1)} KB`;
 
-    // Read file as Data URL if smaller than 8MB for persistence
+    // Read file as Data URL within safe localStorage quota; larger files stay session-only
     let fileUrl = '#';
-    if (file.size < 8 * 1024 * 1024) {
+    if (file.size <= MAX_PERSISTED_DATA_URL_BYTES) {
       fileUrl = await new Promise<string>((resolve) => {
         const reader = new FileReader();
         reader.onload = (e) => resolve(e.target?.result as string || '#');
@@ -80,6 +94,9 @@ export async function saveSharedFileToLibrary(file: File, source: string = 'Shar
       });
     } else {
       fileUrl = URL.createObjectURL(file);
+      console.warn(
+        `[libraryStore] "${file.name}" (${formattedSize}) exceeds safe persistence limit; keeping session-only URL.`
+      );
     }
 
     const newItem: LibraryFileItem = {
@@ -91,7 +108,9 @@ export async function saveSharedFileToLibrary(file: File, source: string = 'Shar
       size: formattedSize,
       createdAt: new Date().toISOString(),
       source,
-      description: `Shared with AI (${file.type || 'file'})`
+      description: isSessionOnlyBlobUrl(fileUrl)
+        ? `Shared with AI (${file.type || 'file'}) — session only`
+        : `Shared with AI (${file.type || 'file'})`
     };
 
     saveLibraryItem(newItem);
@@ -158,10 +177,18 @@ export function syncTasksToLibrary(tasks: any[]): void {
   });
 
   if (newItems.length > 0) {
-    const updated = [...newItems, ...currentItems];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('manus_library_updated'));
+    const updated = [...newItems, ...currentItems].filter((item) => !isSessionOnlyBlobUrl(item.url));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('manus_library_updated'));
+      }
+    } catch (error: any) {
+      if (error?.name === 'QuotaExceededError' || error?.code === 22) {
+        console.warn('[libraryStore] Storage quota exceeded while syncing tasks to library.');
+      } else {
+        console.error('[libraryStore] Failed to sync tasks to library:', error);
+      }
     }
   }
 }

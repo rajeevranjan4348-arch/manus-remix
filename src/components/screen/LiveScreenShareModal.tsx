@@ -83,6 +83,9 @@ export function LiveScreenShareModal({
   const fallbackFileInputRef = useRef<HTMLInputElement>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const hasAutoPromptedRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  const shareSessionIdRef = useRef(0);
+  isOpenRef.current = isOpen;
 
   const stopSpeechRecognition = useCallback(() => {
     if (recognitionRef.current) {
@@ -115,6 +118,7 @@ export function LiveScreenShareModal({
   }, []);
 
   const cleanupAll = useCallback(() => {
+    shareSessionIdRef.current += 1;
     if (abortRef.current) {
       try {
         abortRef.current.abort();
@@ -151,6 +155,7 @@ export function LiveScreenShareModal({
     }
 
     stopMediaStream();
+    const sessionId = ++shareSessionIdRef.current;
     setStatus('requesting');
 
     try {
@@ -162,6 +167,18 @@ export function LiveScreenShareModal({
         },
         audio: false,
       });
+
+      if (!isOpenRef.current || shareSessionIdRef.current !== sessionId) {
+        displayStream.getTracks().forEach((track) => {
+          try {
+            track.onended = null;
+            track.stop();
+          } catch {
+            // Ignore track stop errors
+          }
+        });
+        return;
+      }
 
       const videoTrack = displayStream.getVideoTracks()[0];
       if (!videoTrack) {
@@ -192,12 +209,18 @@ export function LiveScreenShareModal({
       setStatus('sharing');
 
       requestAnimationFrame(() => {
-        if (videoRef.current && streamRef.current) {
+        if (
+          isOpenRef.current &&
+          shareSessionIdRef.current === sessionId &&
+          videoRef.current &&
+          streamRef.current
+        ) {
           videoRef.current.srcObject = streamRef.current;
           videoRef.current.play().catch(() => {});
         }
       });
     } catch (err) {
+      if (!isOpenRef.current || shareSessionIdRef.current !== sessionId) return;
       const classified = classifyScreenShareError(err);
       setStatus(classified.status);
       setErrorMessage(classified.message);
@@ -216,6 +239,7 @@ export function LiveScreenShareModal({
 
   // Launch screen picker automatically once on modal open
   useEffect(() => {
+    isOpenRef.current = isOpen;
     if (isOpen) {
       if (!hasAutoPromptedRef.current) {
         hasAutoPromptedRef.current = true;
@@ -232,6 +256,7 @@ export function LiveScreenShareModal({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      isOpenRef.current = false;
       cleanupAll();
     };
   }, [cleanupAll]);

@@ -99,7 +99,7 @@ object AppLaunchIntentExtractor {
         if (NON_LAUNCH_DOMAIN.containsMatchIn(cleaned)) return null
 
         // Reject clauses that carry extra instruction: "open YouTube and search ..."
-        if (Regex("\\b(?:and|then|aur|फिर|और)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleaned) &&
+        if (Regex("(?:^|\\s)(?:and|then|aur|फिर|और)(?=\\s|$)", RegexOption.IGNORE_CASE).containsMatchIn(cleaned) &&
             Regex("\\b(?:search|play|find|send|call|message|type|watch|download|install|buy|scroll|click)\\b", RegexOption.IGNORE_CASE)
                 .containsMatchIn(cleaned)
         ) {

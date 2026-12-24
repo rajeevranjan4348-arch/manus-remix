@@ -125,6 +125,7 @@ export function LiveAudioTranscribeModal({
   const languageRef = useRef<string>(language);
   const sourceRef = useRef<AudioFeedSource>(source);
   const isMountedRef = useRef<boolean>(true);
+  const captureSessionIdRef = useRef<number>(0);
 
   useEffect(() => {
     segmentsRef.current = segments;
@@ -211,6 +212,7 @@ export function LiveAudioTranscribeModal({
 
   const stopAllCapture = useCallback(
     (abortInFlight = false) => {
+      captureSessionIdRef.current += 1;
       stopTimer();
 
       if (capturerRef.current) {
@@ -336,6 +338,8 @@ export function LiveAudioTranscribeModal({
     setErrorMessage(null);
     setStatus('starting');
 
+    const sessionId = ++captureSessionIdRef.current;
+
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
@@ -343,6 +347,19 @@ export function LiveAudioTranscribeModal({
 
     const capturer = new LiveAudioFeedCapturer();
     capturerRef.current = capturer;
+    let acquiredStream: MediaStream | null = null;
+    const stopAcquiredStream = () => {
+      if (!acquiredStream) return;
+      acquiredStream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore track stop errors
+        }
+      });
+      acquiredStream = null;
+    };
+    const isStaleSession = () => !isMountedRef.current || captureSessionIdRef.current !== sessionId;
 
     const callbacks = {
       chunkDurationMs: DEFAULT_CHUNK_DURATION_MS,
@@ -381,8 +398,28 @@ export function LiveAudioTranscribeModal({
                 autoGainControl: true,
               },
         });
+        acquiredStream = stream;
+        if (isStaleSession()) {
+          stopAcquiredStream();
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
         await refreshAudioDevices();
+        if (isStaleSession()) {
+          stopAcquiredStream();
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
         await capturer.startFromStream(stream, callbacks, true);
+        if (isStaleSession()) {
+          stopAcquiredStream();
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
+        acquiredStream = null;
       } else if (source === 'system') {
         if (!navigator.mediaDevices?.getDisplayMedia) {
           throw new Error(
@@ -397,11 +434,18 @@ export function LiveAudioTranscribeModal({
             autoGainControl: false,
           } as MediaTrackConstraints,
         });
+        acquiredStream = displayStream;
+        if (isStaleSession()) {
+          stopAcquiredStream();
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
 
         // Verify audio track exists before stopping video track
         const audioTracks = displayStream.getAudioTracks();
         if (audioTracks.length === 0) {
-          displayStream.getTracks().forEach((t) => t.stop());
+          stopAcquiredStream();
           throw new Error(
             'No audio track was shared. Re-click Start, choose a browser tab or window, and enable "Share tab audio".',
           );
@@ -417,6 +461,13 @@ export function LiveAudioTranscribeModal({
         });
 
         await capturer.startFromStream(displayStream, callbacks, true);
+        if (isStaleSession()) {
+          stopAcquiredStream();
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
+        acquiredStream = null;
       } else {
         // Audio File live playback + streaming transcription
         if (!selectedFile || !audioElementRef.current) {
@@ -424,19 +475,38 @@ export function LiveAudioTranscribeModal({
         }
         const audioEl = audioElementRef.current;
         await capturer.startFromAudioElement(audioEl, callbacks);
+        if (isStaleSession()) {
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
         await audioEl.play();
+        if (isStaleSession()) {
+          audioEl.pause();
+          capturer.stop();
+          if (capturerRef.current === capturer) capturerRef.current = null;
+          return;
+        }
       }
 
-      if (!isMountedRef.current) {
+      if (isStaleSession()) {
+        stopAcquiredStream();
         capturer.stop();
+        if (capturerRef.current === capturer) capturerRef.current = null;
         return;
       }
 
       setStatus('listening');
       startTimer();
     } catch (err) {
+      stopAcquiredStream();
       capturer.stop();
-      capturerRef.current = null;
+      if (capturerRef.current === capturer) {
+        capturerRef.current = null;
+      }
+      if (isStaleSession()) {
+        return;
+      }
       const friendly = classifyAudioCaptureError(err, source);
       setErrorMessage(friendly);
       setStatus('error');

@@ -87,6 +87,9 @@ const INTERNAL_XML_BLOCK_REGEX =
 const INTERNAL_XML_OPEN_TAG_REGEX =
   /<\/?(?:system[-_]?instruction|system[-_]?prompt|internal[-_]?context|retrieved[-_]?documents?|agent[-_]?metadata|hidden[-_]?instruction|private[-_]?context)[^>]*>/gi;
 
+const INTERNAL_XML_OPEN_TAG_TEST_REGEX =
+  /<\/?(?:system[-_]?instruction|system[-_]?prompt|internal[-_]?context|retrieved[-_]?documents?|agent[-_]?metadata|hidden[-_]?instruction|private[-_]?context)[^>]*>/i;
+
 /**
  * Detects banned generic canned placeholder answers that fail to answer the user's question.
  */
@@ -225,7 +228,7 @@ export function containsInternalLeakage(text: string): boolean {
   if (!value) return false;
   if (INTERNAL_HEADER_TOKEN_REGEX.test(value)) return true;
   if (/Document\s+"Verified Research:/i.test(value)) return true;
-  if (INTERNAL_XML_OPEN_TAG_REGEX.test(value)) return true;
+  if (INTERNAL_XML_OPEN_TAG_TEST_REGEX.test(value)) return true;
   return false;
 }
 

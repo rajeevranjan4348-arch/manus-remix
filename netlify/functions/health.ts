@@ -1,4 +1,6 @@
 import {
+  enforceEndpointRateLimit,
+  extractClientFingerprint,
   resolveCorrelationId,
   secureJsonResponse,
 } from '../../server/security/apiSecurityGateway';
@@ -21,6 +23,28 @@ export default async (req: Request) => {
   }
 
   if (deep) {
+    const fingerprint = extractClientFingerprint((name) => req.headers.get(name));
+    const rateCheck = await enforceEndpointRateLimit({
+      bucketKey: `health-deep:${fingerprint}`,
+      limit: 30,
+      windowSeconds: 60,
+      service: 'health',
+      endpoint: '/api/health?deep=true',
+      correlationId: requestId,
+      actor: fingerprint,
+    });
+    if (!rateCheck.allowed) {
+      return secureJsonResponse(
+        { ok: false, code: rateCheck.code, error: rateCheck.error, requestId },
+        rateCheck.status,
+        requestId,
+        {
+          ...healthHeaders,
+          ...(rateCheck.retryAfterSeconds ? { 'Retry-After': String(rateCheck.retryAfterSeconds) } : {}),
+        },
+      );
+    }
+
     const summary = selfHealingEngine.getHealthSummary();
     return secureJsonResponse(
       {

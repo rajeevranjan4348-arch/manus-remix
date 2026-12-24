@@ -8,36 +8,12 @@
  * - Untrusted webpage instruction sanitization (defends against indirect prompt injection)
  */
 
-const PRIVATE_IP_PATTERNS = [
-  /^127\./,
-  /^10\./,
-  /^172\.(1[6-9]|2\d|3[0-1])\./,
-  /^192\.168\./,
-  /^169\.254\./,
-  /^0\./,
-  /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./,
-  /^::1$/,
-  /^::$/,
-  /^0:0:0:0:0:0:0:[01]$/,
-  /^::ffff:/i,
-  /^0:0:0:0:0:ffff:/i,
-  /^f[cd][0-9a-f]{2}:/i,
-  /^fe[89ab][0-9a-f]:/i,
-];
+import {
+  validateBrowserNavigationUrl,
+  validateBrowserNavigationUrlWithDns,
+} from '../sandbox/security';
 
-const BLOCKED_HOSTNAMES = new Set([
-  'localhost',
-  'localhost.localdomain',
-  '0.0.0.0',
-  '127.0.0.1',
-  '::',
-  '::1',
-  '[::1]',
-  'metadata.google.internal',
-  'metadata',
-  '169.254.169.254',
-  'instance-data',
-]);
+const MAX_EXTRACTION_BYTES = 150_000;
 
 /**
  * Validates that an external URL is safe to fetch (prevents SSRF)
@@ -47,38 +23,12 @@ export function validateSafeExternalUrl(rawUrl: string): {
   normalizedUrl?: string;
   reason?: string;
 } {
-  if (!rawUrl || typeof rawUrl !== 'string') {
-    return { valid: false, reason: 'URL must be a non-empty string.' };
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    return { valid: false, reason: 'Malformed URL.' };
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { valid: false, reason: `Unsupported protocol: ${parsed.protocol}` };
-  }
-
-  if (parsed.username || parsed.password) {
-    return { valid: false, reason: 'URLs containing embedded credentials are blocked.' };
-  }
-
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!hostname || BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
-    return { valid: false, reason: 'Target host is restricted by SSRF policy.' };
-  }
-
-  for (const pattern of PRIVATE_IP_PATTERNS) {
-    if (pattern.test(hostname)) {
-      return { valid: false, reason: 'Private or loopback IP range is restricted by SSRF policy.' };
-    }
-  }
-
-  parsed.hash = '';
-  return { valid: true, normalizedUrl: parsed.toString() };
+  const res = validateBrowserNavigationUrl(rawUrl);
+  return {
+    valid: res.valid,
+    normalizedUrl: res.normalizedUrl,
+    reason: res.error,
+  };
 }
 
 /**
@@ -166,7 +116,7 @@ export async function fetchAndExtractWebPage(
   signal?: AbortSignal
 ): Promise<ExtractedWebPage> {
   const fetchedAt = new Date().toISOString();
-  const check = validateSafeExternalUrl(rawUrl);
+  const check = await validateBrowserNavigationUrlWithDns(rawUrl);
   if (!check.valid || !check.normalizedUrl) {
     return {
       url: rawUrl,
@@ -175,11 +125,12 @@ export async function fetchAndExtractWebPage(
       textContent: '',
       fetchedAt,
       ok: false,
-      error: check.reason || 'Blocked URL',
+      error: check.error || 'Blocked URL',
     };
   }
 
   let targetUrl = check.normalizedUrl;
+  let activeRes: Response | null = null;
   try {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combinedSignal = signal
@@ -200,9 +151,12 @@ export async function fetchAndExtractWebPage(
         redirect: 'manual',
         signal: combinedSignal,
       });
+      activeRes = res;
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
+        await res.body?.cancel().catch(() => {});
+        activeRes = null;
         if (!location || hop === 3) {
           return {
             url: targetUrl,
@@ -228,7 +182,7 @@ export async function fetchAndExtractWebPage(
             error: 'Invalid redirect URL',
           };
         }
-        const hopCheck = validateSafeExternalUrl(nextResolved);
+        const hopCheck = await validateBrowserNavigationUrlWithDns(nextResolved);
         if (!hopCheck.valid || !hopCheck.normalizedUrl) {
           return {
             url: targetUrl,
@@ -237,7 +191,7 @@ export async function fetchAndExtractWebPage(
             textContent: '',
             fetchedAt,
             ok: false,
-            error: hopCheck.reason || 'Blocked redirect target',
+            error: hopCheck.error || 'Blocked redirect target',
           };
         }
         targetUrl = hopCheck.normalizedUrl;
@@ -247,6 +201,8 @@ export async function fetchAndExtractWebPage(
     }
 
     if (!res || !res.ok) {
+      await res?.body?.cancel().catch(() => {});
+      activeRes = null;
       return {
         url: targetUrl,
         title: targetUrl,
@@ -265,6 +221,8 @@ export async function fetchAndExtractWebPage(
       !contentType.includes('application/xml') &&
       !contentType.includes('application/xhtml')
     ) {
+      await res.body?.cancel().catch(() => {});
+      activeRes = null;
       return {
         url: targetUrl,
         title: targetUrl,
@@ -276,7 +234,40 @@ export async function fetchAndExtractWebPage(
       };
     }
 
-    const rawBody = (await res.text()).slice(0, 150000);
+    let rawBody = '';
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        while (totalBytes < MAX_EXTRACTION_BYTES) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          const remaining = MAX_EXTRACTION_BYTES - totalBytes;
+          if (value.byteLength > remaining) {
+            chunks.push(value.subarray(0, remaining));
+            totalBytes += remaining;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          chunks.push(value);
+          totalBytes += value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      activeRes = null;
+      const merged = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      rawBody = new TextDecoder('utf-8', { fatal: false }).decode(merged);
+    } else {
+      rawBody = (await res.text()).slice(0, MAX_EXTRACTION_BYTES);
+      activeRes = null;
+    }
     const publishedAt = extractPublicationDate(rawBody);
 
     if (contentType.includes('application/json')) {
@@ -337,5 +328,9 @@ export async function fetchAndExtractWebPage(
       ok: false,
       error: err?.message || 'Fetch failed',
     };
+  } finally {
+    if (activeRes) {
+      await activeRes.body?.cancel().catch(() => {});
+    }
   }
 }

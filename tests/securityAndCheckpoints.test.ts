@@ -182,15 +182,15 @@ describe('Centralized Permission Gateway, Security Review & Durable Checkpoints'
       expect(res.summary).toContain('requires explicit user confirmation');
     });
 
-    it('allows destructive tool execution when explicit approval is granted', async () => {
+    it('refuses to fabricate destructive file deletion without a sandbox even when explicit approval is granted', async () => {
       const res = await toolRegistry.executeTool(
         'delete_file',
         { path: 'test.txt' },
         { userId: 'usr_test', isApprovalGranted: true }
       );
 
-      expect(res.success).toBe(true);
-      expect(res.data?.deleted).toBe(true);
+      expect(res.success).toBe(false);
+      expect(res.error).toBe('SANDBOX_ID_REQUIRED');
     });
   });
 

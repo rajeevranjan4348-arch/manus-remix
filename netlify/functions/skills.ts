@@ -4,6 +4,7 @@
  */
 
 import { checkSharedRateLimit } from '../../server/distributedRateLimiter';
+import { parseJsonBodyLimited } from '../../server/limitedJsonBody';
 import type { DurableRequestContext } from '../../server/sandbox/durableStore';
 import { SandboxEngineError } from '../../server/sandbox/sandboxEngine';
 import { redactSensitiveExecutionText } from '../../server/sandbox/security';
@@ -22,8 +23,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: SECURITY_HEADERS });
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(data), { status, headers: { ...SECURITY_HEADERS, ...(extraHeaders || {}) } });
 }
 
 function extractBearerToken(req: Request): string | undefined {
@@ -35,29 +36,20 @@ function extractBearerToken(req: Request): string | undefined {
 }
 
 async function readJsonBody(req: Request, maxBytes = 128 * 1024) {
-  const raw = await req.text();
-  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+  const parsed = await parseJsonBodyLimited(req, maxBytes);
+  if (!parsed.ok) {
     return {
       ok: false as const,
-      response: jsonResponse({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Payload exceeds allowed limit.' }, 413),
+      response: jsonResponse({ ok: false, code: parsed.code, error: parsed.error }, parsed.status),
     };
   }
-  if (!raw.trim()) return { ok: true as const, data: {} };
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {
-        ok: false as const,
-        response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
-      };
-    }
-    return { ok: true as const, data: parsed };
-  } catch {
+  if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
     return {
       ok: false as const,
-      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Malformed JSON body.' }, 400),
+      response: jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Expected JSON object body.' }, 400),
     };
   }
+  return { ok: true as const, data: parsed.value as Record<string, any> };
 }
 
 export async function handleSkillsRequest(
@@ -70,8 +62,15 @@ export async function handleSkillsRequest(
   }
 
   const rl = await checkSharedRateLimit(`skills:${decoded.uid}`, 60, 60);
+  if (rl.unavailable) {
+    return jsonResponse({ ok: false, code: 'RATE_LIMIT_UNAVAILABLE', error: 'Skills API temporarily unavailable.' }, 503);
+  }
   if (!rl.allowed) {
-    return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for skills API.' }, 429);
+    return jsonResponse(
+      { ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded for skills API.' },
+      429,
+      { 'Retry-After': String(rl.retryAfterSeconds) },
+    );
   }
 
   const url = new URL(req.url);

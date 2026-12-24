@@ -43,7 +43,8 @@ import {
 import {
   saveConversationToCloudSql,
   deleteConversationFromCloudSql,
-  saveMessageToCloudSql
+  saveMessageToCloudSql,
+  deleteMessagesFromCloudSql
 } from './cloudSqlClient';
 import { sanitizeChatTitle } from './chatTitle';
 
@@ -205,6 +206,8 @@ function notifyDbUpdated(conversationId?: string) {
 // Conversation Operations
 // =========================================================================
 
+const pendingConversationCreates = new Map<string, Promise<StoredConversation>>();
+
 export async function createConversation(data: {
   id?: string;
   userId?: string;
@@ -219,76 +222,86 @@ export async function createConversation(data: {
   const now = new Date().toISOString();
   const id = data.id || 'chat_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
   const userId = data.userId || 'usr_manus_default';
-  
-  let existingConv: StoredConversation | null = null;
-  if (isIndexedDBSupported()) {
-    try {
-      const db = await openDatabase();
-      existingConv = await new Promise<StoredConversation | null>((resolve) => {
-        try {
-          const tx = db.transaction(STORE_CONVERSATIONS, 'readonly');
-          const req = tx.objectStore(STORE_CONVERSATIONS).get(id);
-          req.onsuccess = () => resolve(req.result || null);
-          req.onerror = () => resolve(null);
-        } catch {
-          resolve(null);
-        }
-      });
-    } catch {}
-  }
-  if (!existingConv) {
-    existingConv = getFallbackConversations().find(c => c.id === id) || null;
-  }
 
-  const preserveTerminalState =
-    existingConv &&
-    (existingConv.status === 'completed' || existingConv.status === 'error' || existingConv.result !== undefined);
+  const runCreate = async (): Promise<StoredConversation> => {
+    let existingConv: StoredConversation | null = null;
+    if (isIndexedDBSupported()) {
+      try {
+        const db = await openDatabase();
+        existingConv = await new Promise<StoredConversation | null>((resolve) => {
+          try {
+            const tx = db.transaction(STORE_CONVERSATIONS, 'readonly');
+            const req = tx.objectStore(STORE_CONVERSATIONS).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          } catch {
+            resolve(null);
+          }
+        });
+      } catch {}
+    }
+    if (!existingConv) {
+      existingConv = getFallbackConversations().find(c => c.id === id) || null;
+    }
 
-  const resolvedTitle = sanitizeChatTitle(
-    data.title || existingConv?.title || 'New Conversation',
-    { fallback: 'New Conversation', maxLength: 46 }
-  );
+    const preserveTerminalState =
+      existingConv &&
+      (existingConv.status === 'completed' || existingConv.status === 'error' || existingConv.result !== undefined);
 
-  const conversation: StoredConversation = {
-    id,
-    userId,
-    title: resolvedTitle,
-    createdAt: existingConv?.createdAt || now,
-    updatedAt: now,
-    mode: data.mode || existingConv?.mode || 'chat',
-    outputFormat: data.outputFormat ?? existingConv?.outputFormat,
-    chartType: data.chartType ?? existingConv?.chartType,
-    projectId: data.projectId !== undefined ? data.projectId : (existingConv?.projectId || null),
-    status: preserveTerminalState ? existingConv!.status : 'idle',
-    result: preserveTerminalState ? existingConv!.result : undefined,
-    steps: preserveTerminalState ? existingConv!.steps : undefined,
-    isPermanent: Boolean(data.isPermanent ?? existingConv?.isPermanent),
-    metadata: { ...(existingConv?.metadata || {}), ...(data.metadata || {}) },
+    const resolvedTitle = sanitizeChatTitle(
+      data.title || existingConv?.title || 'New Conversation',
+      { fallback: 'New Conversation', maxLength: 46 }
+    );
+
+    const conversation: StoredConversation = {
+      id,
+      userId,
+      title: resolvedTitle,
+      createdAt: existingConv?.createdAt || now,
+      updatedAt: now,
+      mode: data.mode || existingConv?.mode || 'chat',
+      outputFormat: data.outputFormat ?? existingConv?.outputFormat,
+      chartType: data.chartType ?? existingConv?.chartType,
+      projectId: data.projectId !== undefined ? data.projectId : (existingConv?.projectId || null),
+      status: preserveTerminalState ? existingConv!.status : 'idle',
+      result: preserveTerminalState ? existingConv!.result : undefined,
+      steps: preserveTerminalState ? existingConv!.steps : undefined,
+      isPermanent: Boolean(data.isPermanent ?? existingConv?.isPermanent),
+      metadata: { ...(existingConv?.metadata || {}), ...(data.metadata || {}) },
+    };
+
+    if (isIndexedDBSupported()) {
+      try {
+        const db = await openDatabase();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_CONVERSATIONS, 'readwrite');
+          tx.objectStore(STORE_CONVERSATIONS).put(conversation);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (err) {
+        console.warn('[ChatDB] IndexedDB error, using fallback:', err);
+      }
+    }
+
+    // Also mirror to fallback storage for cross-backup
+    const fallbackList = getFallbackConversations().filter(c => c.id !== id);
+    fallbackList.unshift(conversation);
+    saveFallbackConversations(fallbackList);
+
+    notifyDbUpdated(id);
+    saveConversationToFirestore(conversation).catch(() => {});
+    saveConversationToCloudSql(conversation).catch(() => {});
+    return conversation;
   };
 
-  if (isIndexedDBSupported()) {
-    try {
-      const db = await openDatabase();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_CONVERSATIONS, 'readwrite');
-        tx.objectStore(STORE_CONVERSATIONS).put(conversation);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } catch (err) {
-      console.warn('[ChatDB] IndexedDB error, using fallback:', err);
+  const createPromise = runCreate().finally(() => {
+    if (pendingConversationCreates.get(id) === createPromise) {
+      pendingConversationCreates.delete(id);
     }
-  }
-
-  // Also mirror to fallback storage for cross-backup
-  const fallbackList = getFallbackConversations().filter(c => c.id !== id);
-  fallbackList.unshift(conversation);
-  saveFallbackConversations(fallbackList);
-
-  notifyDbUpdated(id);
-  saveConversationToFirestore(conversation).catch(() => {});
-  saveConversationToCloudSql(conversation).catch(() => {});
-  return conversation;
+  });
+  pendingConversationCreates.set(id, createPromise);
+  return createPromise;
 }
 
 export async function getConversation(id: string): Promise<StoredConversation | null> {
@@ -318,6 +331,12 @@ export async function updateConversation(id: string, updates: Partial<StoredConv
   const now = new Date().toISOString();
 
   let existing = await getConversation(id);
+  if (!existing && pendingConversationCreates.has(id)) {
+    try {
+      await pendingConversationCreates.get(id);
+    } catch {}
+    existing = await getConversation(id);
+  }
   if (!existing) return null;
 
   const sanitizedTitle =
@@ -469,35 +488,30 @@ export async function saveMessage(data: {
   timestamp?: string;
   metadata?: Record<string, any>;
 }): Promise<StoredMessage> {
-  const trimmedContent = (data.content || '').trim();
   const now = data.timestamp || new Date().toISOString();
   const userId = data.userId || 'usr_manus_default';
-
-  // Prevent saving duplicate messages sent within 10 seconds with identical role & content
-  try {
-    const existing = await getMessages(data.conversationId);
-    const duplicate = existing.find(m => 
-      m.role === data.role && 
-      (m.content || '').trim() === trimmedContent &&
-      Math.abs(new Date(m.timestamp).getTime() - new Date(now).getTime()) < 15000
-    );
-    if (duplicate) {
-      return duplicate;
-    }
-  } catch {}
-
   const id = data.id || 'msg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
 
+  // Deduplicate strictly by matching id, merging metadata on update
+  let existingById: StoredMessage | null = null;
+  if (data.id) {
+    try {
+      const existingList = await getMessages(data.conversationId);
+      existingById = existingList.find((m) => m.id === data.id) || null;
+    } catch {}
+  }
+
   const message: StoredMessage = {
+    ...(existingById || {}),
     id,
     conversationId: data.conversationId,
-    userId,
+    userId: existingById?.userId || userId,
     role: data.role,
     content: data.content,
-    timestamp: now,
-    status: data.status || 'success',
-    error: data.error,
-    metadata: data.metadata || {},
+    timestamp: existingById?.timestamp || now,
+    status: data.status || existingById?.status || 'success',
+    error: data.error !== undefined ? data.error : existingById?.error,
+    metadata: { ...(existingById?.metadata || {}), ...(data.metadata || {}) },
   };
 
   if (isIndexedDBSupported()) {
@@ -568,23 +582,13 @@ export async function getMessages(conversationId: string): Promise<StoredMessage
   // Sort strictly by timestamp in ascending order
   list.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-  // Strict deduplication: remove adjacent duplicate messages with identical role and content
+  // Deduplicate strictly by message id
   const deduped: StoredMessage[] = [];
   const seenIds = new Set<string>();
 
   for (const msg of list) {
     if (seenIds.has(msg.id)) continue;
     seenIds.add(msg.id);
-
-    const prev = deduped[deduped.length - 1];
-    if (
-      prev &&
-      prev.role === msg.role &&
-      (prev.content || '').trim() === (msg.content || '').trim() &&
-      Math.abs(new Date(msg.timestamp).getTime() - new Date(prev.timestamp).getTime()) < 20000
-    ) {
-      continue;
-    }
     deduped.push(msg);
   }
 
@@ -601,7 +605,7 @@ export async function updateMessage(id: string, updates: Partial<StoredMessage>)
       const tx = db.transaction(STORE_MESSAGES, 'readonly');
       const req = tx.objectStore(STORE_MESSAGES).get(id);
       req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(tx.error);
     });
   } catch {}
 
@@ -630,6 +634,7 @@ export async function updateMessage(id: string, updates: Partial<StoredMessage>)
 
   notifyDbUpdated(existing.conversationId);
   saveMessageToFirestore(updated).catch(() => {});
+  saveMessageToCloudSql(updated).catch(() => {});
   return updated;
 }
 
@@ -672,6 +677,7 @@ export async function deleteMessagesByIds(
   idSet.forEach((msgId) => {
     deleteMessageFromFirestore(conversationId, msgId).catch(() => {});
   });
+  deleteMessagesFromCloudSql(conversationId, Array.from(idSet)).catch(() => {});
   return true;
 }
 

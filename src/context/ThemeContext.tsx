@@ -117,10 +117,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleTheme = () => {
-    setThemeState((prev) => {
-      const next: Theme = prev === 'dark' ? 'light' : 'dark';
-      return next;
-    });
+    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
   };
 
   return (

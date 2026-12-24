@@ -76,7 +76,7 @@ export const handler = async (event: any) => {
       };
     }
 
-    const parsed = parseEventJsonBodyLimited(event?.body, 18 * 1024 * 1024);
+    const parsed = parseEventJsonBodyLimited(event?.body, Math.floor(5.5 * 1024 * 1024));
     if (!parsed.ok) {
       return {
         statusCode: parsed.status,
@@ -86,7 +86,7 @@ export const handler = async (event: any) => {
           code: parsed.status === 413 ? 'FILE_TOO_LARGE' : parsed.code,
           error:
             parsed.status === 413
-              ? 'Uploaded payload exceeds the serverless body limit.'
+              ? 'Uploaded payload exceeds the 5.5 MB serverless body limit.'
               : parsed.error,
           requestId: correlationId,
         }),

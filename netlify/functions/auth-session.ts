@@ -19,7 +19,16 @@ export default async (req: Request) => {
   }
 
   const origin = req.headers.get('origin');
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
+  let canonicalHost: string | null = null;
+  const configuredOrigin = (process.env.URL || process.env.APP_URL || '').trim();
+  if (configuredOrigin) {
+    try {
+      canonicalHost = new URL(configuredOrigin).host;
+    } catch {
+      canonicalHost = null;
+    }
+  }
+  const host = canonicalHost || req.headers.get('host') || req.headers.get('x-forwarded-host');
   if (!isSameOriginOrLocalRequest(origin, host)) {
     return jsonResponse({ error: 'Cross-origin session request rejected.', code: 'FORBIDDEN_ORIGIN' }, 403);
   }

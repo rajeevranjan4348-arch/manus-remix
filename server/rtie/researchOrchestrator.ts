@@ -348,8 +348,8 @@ export async function orchestrateRealtimeResearch(
     stagesCompleted,
   };
 
-  // Persist in Knowledge Cache if we obtained verified sources or live domain data
-  if (verification.verifiedSources.length > 0 || directFallbackMarkdown) {
+  // Persist in Knowledge Cache if we obtained verified sources or live domain data (never cache live clock responses)
+  if (!isTimeOrDateOnly && (verification.verifiedSources.length > 0 || directFallbackMarkdown)) {
     const record = buildKnowledgeFreshnessRecord({
       key: cacheKey,
       query: rawQuery,

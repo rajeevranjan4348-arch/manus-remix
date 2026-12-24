@@ -565,17 +565,20 @@ class ScheduledAgentsService {
       let dispatchedTaskId: string | undefined;
       if (sched.serverScheduleId && typeof window !== 'undefined' && typeof fetch === 'function') {
         const authHeader = await getFirebaseAuthorizationHeader();
-        if (authHeader) {
-          const res = await fetch('/api/scheduler/run-now', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: authHeader },
-            body: JSON.stringify({ scheduleId: sched.serverScheduleId }),
-          });
-          if (res.ok) {
-            const payload = await res.json().catch(() => ({}));
-            dispatchedTaskId = payload.dispatched?.[0]?.taskId;
-          }
+        if (!authHeader) {
+          throw new Error('Authentication required to run server schedule');
         }
+        const res = await fetch('/api/scheduler/run-now', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: authHeader },
+          body: JSON.stringify({ scheduleId: sched.serverScheduleId }),
+        });
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => ({}));
+          throw new Error(errPayload?.error || `Server scheduler returned HTTP ${res.status}`);
+        }
+        const payload = await res.json().catch(() => ({}));
+        dispatchedTaskId = payload.dispatched?.[0]?.taskId;
       }
 
       if (typeof window !== 'undefined') {
@@ -645,11 +648,12 @@ class ScheduledAgentsService {
     } catch {}
 
     const currentUser = auth.currentUser;
-    if (currentUser) {
+    if (currentUser && !currentUser.isAnonymous) {
+      const userSchedules = array.filter((s) => s.userId === currentUser.uid);
       try {
         await setDoc(
           doc(db, 'users', currentUser.uid, 'settings', 'schedules'),
-          { schedules: array, updatedAt: new Date().toISOString() },
+          { schedules: userSchedules, updatedAt: new Date().toISOString() },
           { merge: true },
         );
       } catch {}

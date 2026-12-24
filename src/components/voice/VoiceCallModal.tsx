@@ -224,6 +224,7 @@ export function VoiceCallModal({
   const isRecognitionStartingRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const isProcessingRef = useRef(false);
+  const requestIdRef = useRef(0);
   const interruptOnSpeechRef = useRef(interruptOnSpeech);
   const textInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -519,6 +520,7 @@ export function VoiceCallModal({
       if (!query || !isOpenRef.current) return;
 
       // Cancel any ongoing AI speech/stream cleanly before handling new turn
+      const reqId = ++requestIdRef.current;
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -526,6 +528,8 @@ export function VoiceCallModal({
       sentenceQueueRef.current?.interrupt();
       stopCleanSpeech();
       stopRecognitionSafely();
+
+      const isStaleOrClosed = () => !isOpenRef.current || requestIdRef.current !== reqId;
 
       isProcessingRef.current = true;
       isSpeakingRef.current = false;
@@ -578,6 +582,10 @@ export function VoiceCallModal({
         const appSummary = await runAndroidAppLaunchShortcut(query, {
           userId: activeUserId,
         });
+        if (isStaleOrClosed()) {
+          if (requestIdRef.current === reqId) isProcessingRef.current = false;
+          return;
+        }
         if (appSummary) {
           finalizeTurn(appSummary);
           isProcessingRef.current = false;
@@ -621,6 +629,10 @@ export function VoiceCallModal({
         setCallState('searching');
         try {
           const weatherData = await fetchWeatherByCity(weatherQuery.city);
+          if (isStaleOrClosed()) {
+            if (requestIdRef.current === reqId) isProcessingRef.current = false;
+            return;
+          }
           if (weatherData) {
             const reply = formatSpokenWeather(weatherData);
             finalizeTurn(reply);
@@ -631,8 +643,17 @@ export function VoiceCallModal({
             return;
           }
         } catch (err) {
+          if (isStaleOrClosed()) {
+            if (requestIdRef.current === reqId) isProcessingRef.current = false;
+            return;
+          }
           console.warn('[Voice Call] Weather lookup failed, falling through to AI stream:', err);
         }
+      }
+
+      if (isStaleOrClosed()) {
+        if (requestIdRef.current === reqId) isProcessingRef.current = false;
+        return;
       }
 
       // 3. Real-time streaming AI generation via existing /api/gemini/stream
@@ -901,7 +922,14 @@ export function VoiceCallModal({
           }
         }
 
-        if (controller.signal.aborted && !fullReply.trim()) {
+        const postLoopAbortReason = controller.signal.reason?.name || '';
+        if (
+          isStaleOrClosed() ||
+          (controller.signal.aborted && postLoopAbortReason !== 'TimeoutError')
+        ) {
+          if (requestIdRef.current === reqId) {
+            isProcessingRef.current = false;
+          }
           return;
         }
 
@@ -916,6 +944,14 @@ export function VoiceCallModal({
         setCallState('speaking');
         sentenceQueueRef.current?.finishStream();
       } catch (err: any) {
+        const abortReasonName = controller.signal.reason?.name || err?.name || '';
+        const isTimeoutAbort = abortReasonName === 'TimeoutError';
+        if (isStaleOrClosed() || (controller.signal.aborted && !isTimeoutAbort)) {
+          if (requestIdRef.current === reqId) {
+            isProcessingRef.current = false;
+          }
+          return;
+        }
         if (fullReply.trim()) {
           // Preserve partial voice response cleanly
           finalizeTurn(fullReply.trim());
@@ -925,8 +961,7 @@ export function VoiceCallModal({
           sentenceQueueRef.current?.finishStream();
           return;
         }
-        const abortReasonName = controller.signal.reason?.name || err?.name || '';
-        if (abortReasonName === 'AbortError' && abortReasonName !== 'TimeoutError') {
+        if (abortReasonName === 'AbortError' && !isTimeoutAbort) {
           isProcessingRef.current = false;
           return;
         }
@@ -936,7 +971,7 @@ export function VoiceCallModal({
         setCallState('error');
         setLastFailedPrompt(query);
         setErrorMessage(
-          abortReasonName === 'TimeoutError'
+          isTimeoutAbort
             ? 'The AI response timed out. Tap Retry to try again.'
             : (err?.message || 'Unable to reach the AI assistant right now. Please try again.')
         );

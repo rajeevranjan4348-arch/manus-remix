@@ -90,8 +90,8 @@ export default async (req: Request) => {
         limit: maxResults,
       });
       return json({ ok: true, images });
-    } catch (err: any) {
-      return json({ ok: false, images: [], error: err?.message || 'Visual search failed' });
+    } catch {
+      return json({ ok: false, images: [], error: 'Visual search service failed.' }, 502);
     }
   }
 

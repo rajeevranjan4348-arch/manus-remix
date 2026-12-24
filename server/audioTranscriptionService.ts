@@ -134,11 +134,11 @@ export function cleanTranscriptOutput(rawText: string | undefined | null): strin
   let cleaned = rawText.replace(/\r\n/g, '\n').trim();
   if (!cleaned) return '';
 
-  // Remove accidental wrapping code fences or quotes
+  // Remove accidental wrapping code fences or quotes (only if no internal matching quotes exist)
   cleaned = cleaned.replace(/^```(?:\w+)?\n?/i, '').replace(/\n?```$/i, '').trim();
   if (
-    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
-    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+    (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2 && !cleaned.slice(1, -1).includes('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2 && !cleaned.slice(1, -1).includes("'"))
   ) {
     cleaned = cleaned.slice(1, -1).trim();
   }
@@ -176,8 +176,11 @@ function getServerGeminiApiKey(): string | undefined {
   return key;
 }
 
+const TRANSCRIPTION_TIMEOUT_MS = 20_000;
+
 export async function transcribeAudioChunk(
   input: ValidatedTranscriptionInput,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<TranscriptionResult> {
   const apiKey = getServerGeminiApiKey();
   if (!apiKey) {
@@ -198,6 +201,25 @@ export async function transcribeAudioChunk(
     },
   });
 
+  const controller = new AbortController();
+  const onParentAbort = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(options.signal?.reason || new DOMException('Cancelled by caller', 'AbortError'));
+    }
+  };
+  if (options.signal) {
+    if (options.signal.aborted) {
+      onParentAbort();
+    } else {
+      options.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException('Audio transcription timed out', 'TimeoutError'));
+    }
+  }, Math.max(1000, options.timeoutMs ?? TRANSCRIPTION_TIMEOUT_MS));
+
   try {
     const response = await ai.models.generateContent({
       model: TRANSCRIPTION_MODEL,
@@ -214,6 +236,9 @@ export async function transcribeAudioChunk(
           },
         ],
       },
+      config: {
+        abortSignal: controller.signal,
+      },
     });
 
     const text = cleanTranscriptOutput(response.text);
@@ -223,6 +248,20 @@ export async function transcribeAudioChunk(
       durationMs: Date.now() - startedAt,
     };
   } catch (error: any) {
+    if (options.signal?.aborted) {
+      throw new AudioTranscriptionError(
+        'Audio transcription was cancelled.',
+        'TRANSCRIPTION_FAILED',
+        499,
+      );
+    }
+    if (error?.name === 'TimeoutError' || controller.signal.aborted) {
+      throw new AudioTranscriptionError(
+        'Audio transcription timed out. Please try a shorter clip.',
+        'TRANSCRIPTION_FAILED',
+        504,
+      );
+    }
     const status = Number(error?.status || error?.statusCode || 0);
     const rawMessage = typeof error?.message === 'string' ? error.message : '';
     const lower = rawMessage.toLowerCase();
@@ -248,5 +287,10 @@ export async function transcribeAudioChunk(
       'TRANSCRIPTION_FAILED',
       status >= 400 && status < 600 ? status : 502,
     );
+  } finally {
+    clearTimeout(timer);
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onParentAbort);
+    }
   }
 }

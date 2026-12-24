@@ -96,7 +96,10 @@ async function getShikiHighlighter(): Promise<HighlighterCore> {
       loadedThemes.add('github-light');
       loadedThemes.add('dark-plus');
       return highlighter;
-    })();
+    })().catch((err) => {
+      highlighterPromise = null;
+      throw err;
+    });
   }
   return highlighterPromise;
 }

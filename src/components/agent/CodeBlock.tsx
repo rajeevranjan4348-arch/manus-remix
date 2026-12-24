@@ -53,7 +53,7 @@ export const CodeBlock = memo(function CodeBlock({
 }: CodeBlockProps) {
   const { resolvedTheme } = useTheme();
   const [copied, setCopied] = useState(false);
-  const [shikiHtml, setShikiHtml] = useState<string | null>(null);
+  const [shikiState, setShikiState] = useState<{ key: string; html: string } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -99,6 +99,9 @@ export const CodeBlock = memo(function CodeBlock({
     };
   }, [fullCode, isExpanded]);
 
+  const shikiKey = `${language.shikiLang}\0${visibleCode}`;
+  const shikiHtml = shikiState && shikiState.key === shikiKey ? shikiState.html : null;
+
   // Synchronous semantic syntax highlighting so code is colored on frame 0 with zero flash
   const instantHtml = useMemo(
     () => highlightCodeInstantHtml(visibleCode, language.id),
@@ -118,14 +121,15 @@ export const CodeBlock = memo(function CodeBlock({
   useEffect(() => {
     let cancelled = false;
     if (isStreaming || isGenerating || !visibleCode || language.shikiLang === 'text') {
-      setShikiHtml(null);
+      setShikiState(null);
       return;
     }
+    setShikiState((prev) => (prev && prev.key === shikiKey ? prev : null));
 
     const timer = setTimeout(() => {
       void highlightCodeWithShiki(visibleCode, language.shikiLang).then((html) => {
-        if (!cancelled) {
-          setShikiHtml(html);
+        if (!cancelled && html) {
+          setShikiState({ key: shikiKey, html });
         }
       });
     }, 35);
@@ -134,7 +138,7 @@ export const CodeBlock = memo(function CodeBlock({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [visibleCode, language.shikiLang, isStreaming, isGenerating]);
+  }, [shikiKey, visibleCode, language.shikiLang, isStreaming, isGenerating]);
 
   const handleCopyCode = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();

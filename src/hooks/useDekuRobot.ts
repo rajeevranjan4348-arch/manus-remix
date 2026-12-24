@@ -65,8 +65,8 @@ export function useDekuRobot(options: UseDekuRobotOptions = {}): UseDekuRobotRet
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onSettingsChanged = () => setSettingsVersion((v) => v + 1);
-    window.addEventListener('manus_settings_changed', onSettingsChanged);
-    return () => window.removeEventListener('manus_settings_changed', onSettingsChanged);
+    window.addEventListener('manus_settings_updated', onSettingsChanged);
+    return () => window.removeEventListener('manus_settings_updated', onSettingsChanged);
   }, []);
 
   const settingsSnapshot = useMemo(() => {

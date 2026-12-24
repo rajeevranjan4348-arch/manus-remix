@@ -9,12 +9,24 @@ import { BrowserlessProvider } from './browserlessProvider';
 import { HttpBrowserProvider } from './httpBrowserProvider';
 import { BrowserProviderError, type BrowserProviderAdapter } from './types';
 
+let cachedBrowserless: { key: string; instance: BrowserlessProvider } | null = null;
+
+function getBrowserlessProvider(): BrowserlessProvider {
+  const url = (process.env.BROWSERLESS_URL ?? '').trim().replace(/\/$/, '');
+  const token = (process.env.BROWSERLESS_TOKEN ?? process.env.BROWSERLESS_API_KEY ?? '').trim();
+  const key = `${url}|${token}`;
+  if (!cachedBrowserless || cachedBrowserless.key !== key) {
+    cachedBrowserless = { key, instance: new BrowserlessProvider({ baseUrl: url, token }) };
+  }
+  return cachedBrowserless.instance;
+}
+
 export function resolveBrowserProvider(preferredProvider?: string): BrowserProviderAdapter {
   const configuredName = (preferredProvider || process.env.BROWSER_PROVIDER || '').trim().toLowerCase();
 
   if (configuredName) {
     if (configuredName === 'browserless') {
-      const provider = new BrowserlessProvider();
+      const provider = getBrowserlessProvider();
       if (!provider.isConfigured()) {
         throw new BrowserProviderError({
           code: 'BROWSER_PROVIDER_UNAVAILABLE',
@@ -59,7 +71,7 @@ export function resolveBrowserProvider(preferredProvider?: string): BrowserProvi
 
   const candidates: BrowserProviderAdapter[] = [
     new HttpBrowserProvider(),
-    new BrowserlessProvider(),
+    getBrowserlessProvider(),
     new BrowserbaseProvider(),
   ];
 

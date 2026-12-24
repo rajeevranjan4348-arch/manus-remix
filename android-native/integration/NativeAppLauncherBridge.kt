@@ -128,8 +128,10 @@ class NativeAppLauncherBridge(
     }
 
     private fun busyPayload(): Map<String, Any?> = linkedMapOf(
-        "status" to LaunchStatus.ALREADY_LAUNCHING,
-        "success" to true,
+        "status" to "launched",
+        "richStatus" to LaunchStatus.ALREADY_LAUNCHING,
+        "success" to false,
+        "alreadyLaunching" to true,
         "label" to null,
         "appName" to null,
         "packageName" to null,

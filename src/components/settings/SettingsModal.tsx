@@ -149,7 +149,6 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'general');
   const [isExporting, setIsExporting] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [showAndroidView, setShowAndroidView] = useState(false);
   const [micStatus, setMicStatus] = useState<PermissionState>('prompt');
   const [cameraStatus, setCameraStatus] = useState<PermissionState>('prompt');
   const [permissionsStatus, setPermissionsStatus] = useState<PermissionsStatus>({
@@ -319,6 +318,7 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     const def = resetSettings();
     setSettings(def);
     setTheme('light');
+    applyAccentCombo('mono');
     toast.success('Restored defaults');
   };
 
@@ -337,10 +337,6 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
     { id: 'data', label: 'Data & Privacy', icon: Shield },
     { id: 'about', label: 'About', icon: Info },
   ];
-
-  // if (showAndroidView) {
-  //   return <AndroidGeneralSettings onBack={() => setShowAndroidView(false)} isOpen={isOpen} />;
-  // }
 
   return (
     <AnimatePresence>
@@ -399,14 +395,6 @@ export function SettingsModal({ isOpen, onClose, onBack, initialTab, activeTaskI
               </h2>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                onClick={() => setShowAndroidView(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"
-                title="Switch to Android 15 Edge-to-Edge Settings View"
-              >
-                <Smartphone size={14} />
-                <span>Android 15 View</span>
-              </button>
               <button 
                 onClick={onClose}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/70 active:scale-95 transition-all cursor-pointer"

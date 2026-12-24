@@ -47,13 +47,13 @@ const COMPACTION_MODEL = 'gemini-3.1-flash-lite-preview';
 export function estimateTextTokens(content: string): number {
   const raw = String(content || '');
   if (!raw) return 0;
-  let imageCount = 0;
-  const withoutImages = raw.replace(/\[IMAGE_DATA_URL:[^\]]+\]/gi, () => {
-    imageCount += 1;
+  let attachmentCount = 0;
+  const withoutAttachments = raw.replace(/\[(?:IMAGE|PDF)_DATA_URL:[^\]]+\]/gi, () => {
+    attachmentCount += 1;
     return '';
   });
-  const textTokens = Math.ceil(withoutImages.length / 4);
-  return textTokens + imageCount * 258;
+  const textTokens = Math.ceil(withoutAttachments.length / 4);
+  return textTokens + attachmentCount * 258;
 }
 
 export function estimateConversationTokens(
@@ -82,6 +82,7 @@ export function buildExtractiveCompactionSummary(
   for (const msg of olderMessages) {
     const cleaned = String(msg.content || '')
       .replace(/\[IMAGE_DATA_URL:[^\]]+\]/gi, '[image attachment]')
+      .replace(/\[PDF_DATA_URL:[^\]]+\]/gi, '[pdf attachment]')
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleaned) continue;
@@ -121,9 +122,25 @@ export function buildExtractiveCompactionSummary(
 async function summarizeWithGemini(
   transcript: string,
   maxSummaryChars: number,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) return null;
+  if (!apiKey || signal?.aborted) return null;
+
+  const controller = new AbortController();
+  const onParentAbort = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(signal?.reason || new DOMException('Cancelled by caller', 'AbortError'));
+    }
+  };
+  if (signal) {
+    signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException('Compaction summary timed out', 'TimeoutError'));
+    }
+  }, 4500);
 
   try {
     const ai = new GoogleGenAI({
@@ -141,19 +158,22 @@ async function summarizeWithGemini(
       'decisions, and file paths/code symbols, (3) unresolved questions or next steps. Do not add greetings or fluff.\n\n' +
       `CONVERSATION TRANSCRIPT:\n${transcript.slice(0, 32000)}`;
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: COMPACTION_MODEL,
-        contents: prompt,
-      }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
-    ]);
+    const response = await ai.models.generateContent({
+      model: COMPACTION_MODEL,
+      contents: prompt,
+      config: { abortSignal: controller.signal },
+    });
 
     const summary = response?.text?.trim();
     if (!summary || summary.length < 20) return null;
     return `[COMPACTED EARLIER CONVERSATION CONTEXT]\n${summary.slice(0, maxSummaryChars)}`;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onParentAbort);
+    }
   }
 }
 
@@ -196,7 +216,9 @@ export async function compactConversationMessages(
 
   const transcript = olderTurns
     .map((m, i) => {
-      const sanitized = m.content.replace(/\[IMAGE_DATA_URL:[^\]]+\]/gi, '[image attachment]');
+      const sanitized = m.content
+        .replace(/\[IMAGE_DATA_URL:[^\]]+\]/gi, '[image attachment]')
+        .replace(/\[PDF_DATA_URL:[^\]]+\]/gi, '[pdf attachment]');
       return `[Turn ${i + 1} - ${m.role.toUpperCase()}]: ${sanitized.slice(0, 1500)}`;
     })
     .join('\n\n');
@@ -215,7 +237,7 @@ export async function compactConversationMessages(
       summaryText = null;
     }
   } else if (!options.signal?.aborted) {
-    summaryText = await summarizeWithGemini(transcript, maxSummaryChars);
+    summaryText = await summarizeWithGemini(transcript, maxSummaryChars, options.signal);
     if (summaryText) {
       strategy = 'gemini-summary';
     }
@@ -226,13 +248,26 @@ export async function compactConversationMessages(
     strategy = 'extractive-fallback';
   }
 
+  const dialogWithSummary: CompactableMessage[] =
+    recentTurns.length > 0 && recentTurns[0].role === 'user'
+      ? [
+          {
+            role: 'user',
+            content: `${summaryText}\n\n${recentTurns[0].content}`,
+          },
+          ...recentTurns.slice(1),
+        ]
+      : [
+          {
+            role: 'user',
+            content: summaryText,
+          },
+          ...recentTurns,
+        ];
+
   const compactedMessages: CompactableMessage[] = [
     ...systemMessages,
-    {
-      role: 'assistant',
-      content: summaryText,
-    },
-    ...recentTurns,
+    ...dialogWithSummary,
   ];
 
   const compactedTokens = estimateConversationTokens(compactedMessages, systemInstruction);

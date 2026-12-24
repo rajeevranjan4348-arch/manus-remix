@@ -259,7 +259,7 @@ export class E2BSandboxProvider implements SandboxProviderAdapter {
 
     const stdout = typeof data.stdout === 'string' ? data.stdout : '';
     const stderr = typeof data.stderr === 'string' ? data.stderr : '';
-    const exitCode = typeof data.exitCode === 'number' ? data.exitCode : input.background ? null : 0;
+    const exitCode = typeof data.exitCode === 'number' && Number.isFinite(data.exitCode) ? data.exitCode : null;
 
     if (input.onEvent) {
       const now = new Date().toISOString();
@@ -273,7 +273,7 @@ export class E2BSandboxProvider implements SandboxProviderAdapter {
         type: 'exit',
         executionId: String(data.executionId || data.pid || ''),
         exitCode,
-        status: data.timedOut ? 'timed_out' : exitCode === 0 || exitCode === null ? 'completed' : 'failed',
+        status: data.timedOut ? 'timed_out' : exitCode === 0 || (input.background && exitCode === null) ? 'completed' : 'failed',
         timestamp: now,
       });
     }
@@ -302,9 +302,11 @@ export class E2BSandboxProvider implements SandboxProviderAdapter {
   }
 
   public async listFiles(providerSandboxId: string, absolutePath: string): Promise<WorkspaceFileEntry[]> {
+    const script =
+      'const fs=require("fs"),p=require("path");const dir=process.argv[1];const items=fs.readdirSync(dir,{withFileTypes:true}).map(d=>{const full=p.posix.join(dir,d.name);let st={size:0,mtime:new Date()};try{st=fs.statSync(full);}catch{}return{name:d.name,path:full,type:d.isDirectory()?"directory":"file",size:st.size||0,modifiedAt:st.mtime.toISOString()};});console.log(JSON.stringify(items));';
     const result = await this.executeCommand({
       providerSandboxId,
-      command: `node -e "const fs=require('fs'),p=require('path');const dir=${JSON.stringify(absolutePath)};const items=fs.readdirSync(dir,{withFileTypes:true}).map(d=>{const full=p.posix.join(dir,d.name);let st={size:0,mtime:new Date()};try{st=fs.statSync(full);}catch{}return{name:d.name,path:full,type:d.isDirectory()?'directory':'file',size:st.size||0,modifiedAt:st.mtime.toISOString()};});console.log(JSON.stringify(items));"`,
+      command: `node -e ${shellQuote(script)} -- ${shellQuote(absolutePath)}`,
       cwd: AUTHORIZED_WORKSPACE_ROOT,
       timeoutMs: 15_000,
     });
@@ -335,21 +337,37 @@ export class E2BSandboxProvider implements SandboxProviderAdapter {
   }
 
   public async deletePath(providerSandboxId: string, absolutePath: string): Promise<void> {
-    await this.executeCommand({
+    const res = await this.executeCommand({
       providerSandboxId,
       command: `rm -rf -- ${shellQuote(absolutePath)}`,
       cwd: AUTHORIZED_WORKSPACE_ROOT,
       timeoutMs: 15_000,
     });
+    if (res.exitCode !== 0) {
+      throw new SandboxProviderError({
+        code: 'FILESYSTEM_DELETE_FAILED',
+        message: res.stderr || 'Failed to delete workspace path.',
+        statusCode: 400,
+        provider: this.id,
+      });
+    }
   }
 
   public async makeDirectory(providerSandboxId: string, absolutePath: string): Promise<void> {
-    await this.executeCommand({
+    const res = await this.executeCommand({
       providerSandboxId,
       command: `mkdir -p -- ${shellQuote(absolutePath)}`,
       cwd: AUTHORIZED_WORKSPACE_ROOT,
       timeoutMs: 15_000,
     });
+    if (res.exitCode !== 0) {
+      throw new SandboxProviderError({
+        code: 'FILESYSTEM_MKDIR_FAILED',
+        message: res.stderr || 'Failed to create workspace directory.',
+        statusCode: 400,
+        provider: this.id,
+      });
+    }
   }
 
   public async renamePath(providerSandboxId: string, fromAbsolutePath: string, toAbsolutePath: string): Promise<void> {
@@ -374,21 +392,23 @@ export class E2BSandboxProvider implements SandboxProviderAdapter {
     rootAbsolutePath: string,
     query: string,
   ): Promise<WorkspaceSearchMatch[]> {
+    const script =
+      'const fs=require("fs"),p=require("path");const q=process.argv[1];const root=process.argv[2];const out=[];function walk(dir){if(out.length>=100)return;let ents=[];try{ents=fs.readdirSync(dir,{withFileTypes:true});}catch{return;}for(const d of ents){if(out.length>=100)return;const full=p.posix.join(dir,d.name);if(d.isDirectory()){walk(full);}else if(d.isFile()){let buf;try{buf=fs.readFileSync(full);}catch{continue;}if(buf.includes(0))continue;const lines=buf.toString("utf8").split("\\n");let c=0;for(let i=0;i<lines.length;i++){if(lines[i].includes(q)){out.push({path:full,line:i+1,preview:lines[i].slice(0,240)});c++;if(c>=50||out.length>=100)break;}}}}}walk(root);console.log(JSON.stringify(out));';
     const res = await this.executeCommand({
       providerSandboxId,
-      command: `grep -rnI --max-count=50 -- ${shellQuote(query)} ${shellQuote(rootAbsolutePath)} || true`,
+      command: `node -e ${shellQuote(script)} -- ${shellQuote(query)} ${shellQuote(rootAbsolutePath)}`,
       cwd: AUTHORIZED_WORKSPACE_ROOT,
       timeoutMs: 15_000,
     });
-    const matches: WorkspaceSearchMatch[] = [];
-    for (const line of res.stdout.split('\n')) {
-      const m = line.match(/^([^:]+):(\d+):(.*)$/);
-      if (m) {
-        matches.push({ path: m[1], line: Number(m[2]), preview: m[3].slice(0, 240) });
-      }
-      if (matches.length >= 100) break;
+    if (res.exitCode !== 0) {
+      throw new SandboxProviderError({
+        code: 'FILESYSTEM_SEARCH_FAILED',
+        message: res.stderr || 'Failed to search workspace files.',
+        statusCode: 400,
+        provider: this.id,
+      });
     }
-    return matches;
+    return JSON.parse(res.stdout || '[]') as WorkspaceSearchMatch[];
   }
 
   public async getPreviewUrl(providerSandboxId: string, port: number): Promise<string> {
